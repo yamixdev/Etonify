@@ -1,13 +1,13 @@
 {
   "artifact": "libbox.aar",
-  "sha256": "0fea473f46d10e2f47445242980c692e330155535ae63376606869dd555f34b1",
-  "source_commit": "104cf7916e906138df58dad34fb03c703e21f7c0",
-  "source_version": "v1.15.0-alpha.10-etonify.9",
-  "etonify_version": "v1.15.0-alpha.10-etonify.9",
+  "sha256": "ff313a23b4c627a52d587340f137df73a76da9607f8fd278a5349bdb2fa27d15",
+  "source_commit": "3c09e4378db558d5a64eef23e0ddd25a95d70665",
+  "source_version": "v1.15.0-alpha.10-etonify.10",
+  "etonify_version": "v1.15.0-alpha.10-etonify.10",
   "upstream_commit": "c992297988288565a24a6d36e2cf4d77cb835fcd",
   "go": "go version go1.27.1 linux/amd64",
   "gomobile": "v0.1.13",
-  "java": "openjdk 17.0.21 2026-10-20",
+  "java": "openjdk 17.0.21.1 2026-11-17",
   "android_ndk": "r28",
   "android_api": 24,
   "android_abis": [
@@ -16,7 +16,7 @@
   ],
   "build_tags": "with_quic,with_utls,with_naive_outbound,with_clash_api,badlinkname,tfogo_checklinkname0",
   "sing_tun_repository": "https://github.com/yamixdev/sing-tun.git",
-  "sing_tun_commit": "fba2e835f16af725c7211995391bd43445e86a50",
+  "sing_tun_commit": "ba2a447d038f16baa04544acc09cdd2d6e0ccd06",
   "sing_tun_upstream_commit": "5c2edb183cc92eb190d41c04dedfa5519ca3e78c",
   "sing_tun_module_version": "v0.9.7-0.20261009022811-5c2edb183cc9"
 }
