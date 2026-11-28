@@ -271,6 +271,7 @@ class NetworkServerSettingsMessage {
   NetworkServerSettingsMessage({
     required this.enabled,
     required this.remember,
+    required this.wifiExceptionsEnabled,
     this.configuredWifi,
     this.configuredMobile,
     this.rememberedWifi,
@@ -279,6 +280,7 @@ class NetworkServerSettingsMessage {
 
   bool enabled;
   bool remember;
+  bool wifiExceptionsEnabled;
   String? configuredWifi;
   String? configuredMobile;
   String? rememberedWifi;
@@ -295,6 +297,12 @@ abstract class NetworkServerHostApi {
 
   @asyncCallback
   NetworkServerSettingsMessage setRemember(String profileId, bool remember);
+
+  @asyncCallback
+  NetworkServerSettingsMessage setWifiExceptionsEnabled(
+    String profileId,
+    bool skip,
+  );
 
   @asyncCallback
   NetworkServerSettingsMessage setConfigured(

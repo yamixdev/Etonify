@@ -47,6 +47,8 @@ class _Runtime extends Fake implements SingboxRuntime {
   var stateRevision = 1;
   var runtimeGeneration = 1;
   var prepareCalls = 0;
+  var prepareStartupPingCalls = 0;
+  var statusCalls = 0;
   String? configPath;
   bool rejectExclusions = false;
   final exclusionCalls = <(List<String>, int)>[];
@@ -60,6 +62,8 @@ class _Runtime extends Fake implements SingboxRuntime {
   }
 
   Completer<bool>? prepareGate;
+  Completer<void>? stopGate;
+  Completer<Map<String, dynamic>>? statusGate;
   Map<String, dynamic> externalIpInfo = {};
   NetworkInterfaceSnapshot network = const NetworkInterfaceSnapshot(
     available: true,
@@ -83,6 +87,7 @@ class _Runtime extends Fake implements SingboxRuntime {
     'runtimeStateRevision': stateRevision,
     'runtimeIntentFresh': running,
     'activeRuntimeOwner': running,
+    'recordedServiceAlive': running,
   };
 
   void stopFromNotification() {
@@ -95,7 +100,11 @@ class _Runtime extends Fake implements SingboxRuntime {
   @override
   Stream<Map<String, dynamic>> get events => controller.stream;
   @override
-  Future<Map<String, dynamic>> status() async => snapshot();
+  Future<Map<String, dynamic>> status() async {
+    statusCalls++;
+    return statusGate == null ? snapshot() : statusGate!.future;
+  }
+
   @override
   Future<AppVersionInfo> getAppVersionInfo() async => const AppVersionInfo(
     packageName: 'test',
@@ -107,6 +116,7 @@ class _Runtime extends Fake implements SingboxRuntime {
       LibboxCapabilities.parseOrLegacy('''{
         "api_version":4,"core_version":"1.15.0","tun_stacks":["native","system"],
         "supports_url_test_handoff":true,"supports_group_url_test_sessions":true,
+        "supports_targeted_url_test":true,
         "supports_url_test_concurrency":true,"supports_url_test_timeout":true,
         "supports_url_test_delta_stream":true,"supports_url_test_session_status":true,
         "url_test_completion_model":"session_events"
@@ -148,9 +158,19 @@ class _Runtime extends Fake implements SingboxRuntime {
   @override
   Future<void> stop({String reason = 'unspecified'}) async {
     stopCalls++;
+    await stopGate?.future;
     running = false;
     stateRevision++;
     controller.add({'type': 'state', ...snapshot()});
+  }
+
+  @override
+  Future<Map<String, dynamic>> prepareStartupUrlTest({
+    required int runtimeGeneration,
+    required List<String> coveredTags,
+  }) async {
+    prepareStartupPingCalls++;
+    return {};
   }
 
   @override
@@ -170,7 +190,6 @@ class _Runtime extends Fake implements SingboxRuntime {
       #getPerformanceSnapshot,
       #getPlatformDeviceInfo,
       #getSubscriptionRequestDeviceInfo,
-      #prepareStartupUrlTest,
     ].contains(invocation.memberName)) {
       return Future.value(<String, dynamic>{});
     }
@@ -687,6 +706,155 @@ void main() {
     expect(runtime.startCalls, 0);
     expect(runtime.stopCalls, 0);
   });
+
+  for (final arrivalOrder in [null, 'network first', 'groups first']) {
+    testWidgets(
+      arrivalOrder == null
+          ? 'stop starts without a preflight and ignores late running events'
+          : 'first ping starts immediately once ready ($arrivalOrder)',
+      (tester) async {
+        final state = AppSettingsController()
+            .toState(
+              onboardingCompleted: true,
+              acceptedLegalVersion: '0.2.1',
+              acceptedLegalAtMillis: 1,
+              activeProfileId: _subscription.id,
+              selectedProxyTag: 'test',
+            )
+            .copyWith(
+              localeCode: 'en',
+              autoConnectOnLaunch: false,
+              autoCheckServers: false,
+              autoCheckNoticeAcknowledged: true,
+              hwidDefaultNoticeShown: true,
+            );
+        final container = ProviderContainer(
+          overrides: [singboxRuntimeProvider.overrideWithValue(runtime)],
+        );
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pump(const Duration(seconds: 16));
+          container.dispose();
+        });
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MeowClient(store: MemoryAppSettingsStore(state)),
+          ),
+        );
+        await tester.pumpAndSettle();
+        container
+            .read(subscriptionCatalogProvider.notifier)
+            .replace(
+              subscriptions: [_subscription],
+              activeProfileId: _subscription.id,
+              selectedProxyTag: 'test',
+            );
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<HomePage>(find.byType(HomePage)).state.connected,
+          isTrue,
+        );
+
+        if (arrivalOrder != null) {
+          runtime.stateRevision++;
+          runtime.controller.add({'type': 'state', ...runtime.snapshot()});
+          await tester.pump(const Duration(milliseconds: 16));
+          final groupsFirst = arrivalOrder == 'groups first';
+          final generation = groupsFirst ? 2 : 1;
+          final networkEvent = {
+            'type': 'network',
+            'reason': 'default_interface',
+            'networkGeneration': generation,
+            'interfaceName': groupsFirst ? 'rmnet0' : 'wlan0',
+            'interfaceIndex': generation,
+          };
+          final groupsEvent = {
+            'type': 'groups',
+            'runtimeGeneration': 1,
+            'networkGeneration': generation,
+            'groups': [
+              {
+                'tag': 'select',
+                'selected': 'test',
+                'items': [
+                  {'tag': 'test', 'type': 'socks'},
+                ],
+              },
+            ],
+          };
+          runtime.controller.add(groupsFirst ? groupsEvent : networkEvent);
+          await tester.pump(const Duration(milliseconds: 16));
+          expect(runtime.prepareStartupPingCalls, 0);
+          runtime.controller.add(groupsFirst ? networkEvent : groupsEvent);
+          await tester.pump(const Duration(milliseconds: 16));
+          await tester.pump(const Duration(milliseconds: 16));
+          expect(
+            runtime.prepareStartupPingCalls,
+            1,
+            reason: AppLogStore.entries.value
+                .map((entry) => '${entry.title}: ${entry.message}')
+                .join('\n'),
+          );
+        } else {
+          final statusGate = Completer<Map<String, dynamic>>();
+          final stopGate = Completer<void>();
+          runtime
+            ..statusGate = statusGate
+            ..stopGate = stopGate;
+          final results = <bool>[];
+          unawaited(
+            container
+                .read(vpnLifecycleCommandsProvider)
+                .toggle(source: 'test.stop')
+                .then(results.add),
+          );
+          await tester.pump(const Duration(milliseconds: 16));
+          expect(
+            runtime.stopCalls,
+            1,
+            reason: AppLogStore.entries.value
+                .map((entry) => '${entry.title}: ${entry.message}')
+                .join('\n'),
+          );
+          String connectionStatusLabel() => tester
+              .widget<HomePage>(find.byType(HomePage))
+              .connectionStatusLabel;
+          expect(connectionStatusLabel(), 'Stopping VPN');
+
+          runtime.stateRevision++;
+          runtime.controller.add({'type': 'state', ...runtime.snapshot()});
+          await tester.pump(const Duration(milliseconds: 16));
+          expect(
+            tester.widget<HomePage>(find.byType(HomePage)).state.connected,
+            isFalse,
+          );
+          expect(connectionStatusLabel(), 'Stopping VPN');
+
+          runtime.statusGate = null;
+          statusGate.complete(runtime.snapshot());
+          final statusCallsBeforeStopAck = runtime.statusCalls;
+          stopGate.complete();
+          await tester.pumpAndSettle();
+          // The fake stream controller is created in setUp, outside the
+          // widget clock. Let its subscription cancellation complete there.
+          await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+          await tester.pumpAndSettle();
+          expect(runtime.running, isFalse);
+          expect(runtime.statusCalls, greaterThan(statusCallsBeforeStopAck));
+          expect(
+            results,
+            [true],
+            reason: AppLogStore.entries.value
+                .map((entry) => '${entry.title}: ${entry.message}')
+                .join('\n'),
+          );
+          expect(connectionStatusLabel(), isNot('Stopping VPN'));
+          expect(runtime.startCalls, 0);
+        }
+      },
+    );
+  }
 
   for (final replayStoppedState in [false, true]) {
     testWidgets(

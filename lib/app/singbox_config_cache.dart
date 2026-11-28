@@ -36,10 +36,14 @@ Future<String> singboxConfigFingerprintInBackground(
   debugName: 'meow-config-fingerprint',
 );
 
-Future<String> _configFingerprint(
-  SingboxConfigBuildInput input, {
-  String? selectedProxyTagOverride,
-}) async {
+Future<String> _configFingerprint(SingboxConfigBuildInput input) async =>
+    _hashConfigIdentity(
+      _configIdentity(input, await _hashConfigRuleFiles(input)),
+    );
+
+Future<Map<String, String>> _hashConfigRuleFiles(
+  SingboxConfigBuildInput input,
+) async {
   final rules = <String, String>{};
   for (final path in <String?>[
     input.adBlockBlockRuleSetPath,
@@ -59,13 +63,20 @@ Future<String> _configFingerprint(
         ? (await sha256.bind(file.openRead()).first).toString()
         : 'missing';
   }
+  return rules;
+}
+
+Map<String, Object?> _configIdentity(
+  SingboxConfigBuildInput input,
+  Map<String, String> rules,
+) {
   final sub = input.activeSubscription;
-  final identity = <String, Object?>{
+  return <String, Object?>{
     'schema': _configCacheSchema,
     'coreSettings': input.coreSettings.toMap(),
     'activeSubscription': sub == null ? null : _subscriptionConfigIdentity(sub),
     if (input.includeAndroidProfileId) 'includeAndroidProfileId': true,
-    'selectedProxyTag': selectedProxyTagOverride ?? input.selectedProxyTag,
+    'selectedProxyTag': input.selectedProxyTag,
     'excludedOutboundTags': (input.excludedOutboundTags.toList()..sort()),
     'vpnInboundEnabled': input.vpnInboundEnabled,
     'vpnMtu': input.vpnMtu,
@@ -181,8 +192,10 @@ Future<String> _configFingerprint(
     },
     'ruleContents': rules,
   };
-  return sha256.convert(utf8.encode(jsonEncode(identity))).toString();
 }
+
+String _hashConfigIdentity(Map<String, Object?> identity) =>
+    sha256.convert(utf8.encode(jsonEncode(identity))).toString();
 
 /// Hashing, cache I/O, decoding and generation all stay off the UI isolate.
 /// The active runtime config is never used as the cache: the runtime may have
@@ -191,7 +204,9 @@ Future<SingboxConfigBuildResult> buildOrReuseSingboxConfigInBackground(
   SingboxConfigBuildInput input, {
   required String cachePath,
 }) => Isolate.run(() async {
-  final fingerprint = await _configFingerprint(input);
+  final rules = await _hashConfigRuleFiles(input);
+  final identity = _configIdentity(input, rules);
+  final fingerprint = _hashConfigIdentity(identity);
   Map<String, dynamic>? entry;
   try {
     final envelope =
@@ -218,15 +233,12 @@ Future<SingboxConfigBuildResult> buildOrReuseSingboxConfigInBackground(
       // A changed schema must never break normal config generation.
     }
   }
-  final built = buildSingboxConfig(input);
-  final json = built.configJson.isNotEmpty
-      ? built.configJson
-      : File(built.configPath!).readAsStringSync();
-  final fallbackTag = _startupSelectionFallbackTag(input, built, json);
+  final (result: built, :runtimeConfig, :json) = _buildSingboxConfig(input);
+  final fallbackTag = _startupSelectionFallbackTag(input, built, runtimeConfig);
   final fresh = <String, dynamic>{
     'fingerprint': fingerprint,
     'fallbackFingerprint': fallbackTag != null
-        ? await _configFingerprint(input, selectedProxyTagOverride: fallbackTag)
+        ? _hashConfigIdentity({...identity, 'selectedProxyTag': fallbackTag})
         : null,
     'configJson': json,
     'proxyOutboundTagsByIndex': built.plan.proxyOutboundTagsByIndex.map(
@@ -252,7 +264,8 @@ Future<SingboxConfigBuildResult> buildOrReuseSingboxConfigInBackground(
     'startableOutboundCount': built.startableOutboundCount,
   };
   // Do not publish a build made while a rule file was being replaced.
-  if (await _configFingerprint(input) != fingerprint) {
+  final currentRules = await _hashConfigRuleFiles(input);
+  if (currentRules.entries.any((entry) => rules[entry.key] != entry.value)) {
     throw StateError(
       'Config inputs changed during preparation. Retry connection.',
     );
@@ -275,19 +288,17 @@ Future<SingboxConfigBuildResult> buildOrReuseSingboxConfigInBackground(
     fingerprint,
     false,
     writeCandidate: false,
+    decodedConfig: runtimeConfig,
   );
 }, debugName: 'meow-singbox-config-cache');
 
 String? _startupSelectionFallbackTag(
   SingboxConfigBuildInput input,
   SingboxConfigBuildResult built,
-  String json,
+  Map<String, dynamic> config,
 ) {
   final selectedTag = input.selectedProxyTag.trim();
   if (selectedTag.isEmpty) return null;
-  final config = built.hasReturnedConfig
-      ? built.plan.config
-      : jsonDecode(json) as Map<String, dynamic>;
   final experimental = config['experimental'] as Map<String, dynamic>?;
   final excludedTags =
       experimental?['url_test_excluded_tags'] as List<dynamic>?;
@@ -315,6 +326,7 @@ SingboxConfigBuildResult _restoreConfigEntry(
   String fingerprint,
   bool reused, {
   bool writeCandidate = true,
+  Map<String, dynamic>? decodedConfig,
 }) {
   final json = entry['configJson'] as String;
   final count = entry['configOutboundCount'] as int;
@@ -322,7 +334,9 @@ SingboxConfigBuildResult _restoreConfigEntry(
   final result = SingboxConfigBuildResult(
     plan: SingboxBuildPlan(
       config: returnConfig
-          ? ((jsonDecode(json) as Map<String, dynamic>)
+          ? ((decodedConfig == null
+                  ? jsonDecode(json) as Map<String, dynamic>
+                  : Map<String, dynamic>.of(decodedConfig))
               ..remove(androidVpnProfileConfigKey))
           : const <String, dynamic>{},
       proxyOutboundTagsByIndex:

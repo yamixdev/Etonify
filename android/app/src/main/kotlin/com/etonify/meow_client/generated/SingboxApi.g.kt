@@ -953,6 +953,7 @@ data class InstalledAppMessage (
 data class NetworkServerSettingsMessage (
   val enabled: Boolean,
   val remember: Boolean,
+  val wifiExceptionsEnabled: Boolean,
   val configuredWifi: String? = null,
   val configuredMobile: String? = null,
   val rememberedWifi: String? = null,
@@ -963,17 +964,19 @@ data class NetworkServerSettingsMessage (
     fun fromList(pigeonVar_list: List<Any?>): NetworkServerSettingsMessage {
       val enabled = pigeonVar_list[0] as Boolean
       val remember = pigeonVar_list[1] as Boolean
-      val configuredWifi = pigeonVar_list[2] as String?
-      val configuredMobile = pigeonVar_list[3] as String?
-      val rememberedWifi = pigeonVar_list[4] as String?
-      val rememberedMobile = pigeonVar_list[5] as String?
-      return NetworkServerSettingsMessage(enabled, remember, configuredWifi, configuredMobile, rememberedWifi, rememberedMobile)
+      val wifiExceptionsEnabled = pigeonVar_list[2] as Boolean
+      val configuredWifi = pigeonVar_list[3] as String?
+      val configuredMobile = pigeonVar_list[4] as String?
+      val rememberedWifi = pigeonVar_list[5] as String?
+      val rememberedMobile = pigeonVar_list[6] as String?
+      return NetworkServerSettingsMessage(enabled, remember, wifiExceptionsEnabled, configuredWifi, configuredMobile, rememberedWifi, rememberedMobile)
     }
   }
   fun toList(): List<Any?> {
     return listOf(
       enabled,
       remember,
+      wifiExceptionsEnabled,
       configuredWifi,
       configuredMobile,
       rememberedWifi,
@@ -988,13 +991,14 @@ data class NetworkServerSettingsMessage (
       return true
     }
     val other = other as NetworkServerSettingsMessage
-    return SingboxApiPigeonUtils.deepEquals(this.enabled, other.enabled) && SingboxApiPigeonUtils.deepEquals(this.remember, other.remember) && SingboxApiPigeonUtils.deepEquals(this.configuredWifi, other.configuredWifi) && SingboxApiPigeonUtils.deepEquals(this.configuredMobile, other.configuredMobile) && SingboxApiPigeonUtils.deepEquals(this.rememberedWifi, other.rememberedWifi) && SingboxApiPigeonUtils.deepEquals(this.rememberedMobile, other.rememberedMobile)
+    return SingboxApiPigeonUtils.deepEquals(this.enabled, other.enabled) && SingboxApiPigeonUtils.deepEquals(this.remember, other.remember) && SingboxApiPigeonUtils.deepEquals(this.wifiExceptionsEnabled, other.wifiExceptionsEnabled) && SingboxApiPigeonUtils.deepEquals(this.configuredWifi, other.configuredWifi) && SingboxApiPigeonUtils.deepEquals(this.configuredMobile, other.configuredMobile) && SingboxApiPigeonUtils.deepEquals(this.rememberedWifi, other.rememberedWifi) && SingboxApiPigeonUtils.deepEquals(this.rememberedMobile, other.rememberedMobile)
   }
 
   override fun hashCode(): Int {
     var result = javaClass.hashCode()
     result = 31 * result + SingboxApiPigeonUtils.deepHash(this.enabled)
     result = 31 * result + SingboxApiPigeonUtils.deepHash(this.remember)
+    result = 31 * result + SingboxApiPigeonUtils.deepHash(this.wifiExceptionsEnabled)
     result = 31 * result + SingboxApiPigeonUtils.deepHash(this.configuredWifi)
     result = 31 * result + SingboxApiPigeonUtils.deepHash(this.configuredMobile)
     result = 31 * result + SingboxApiPigeonUtils.deepHash(this.rememberedWifi)
@@ -1002,7 +1006,7 @@ data class NetworkServerSettingsMessage (
     return result
   }
   override fun toString(): String {
-    return "NetworkServerSettingsMessage(enabled=$enabled, remember=$remember, configuredWifi=$configuredWifi, configuredMobile=$configuredMobile, rememberedWifi=$rememberedWifi, rememberedMobile=$rememberedMobile)"
+    return "NetworkServerSettingsMessage(enabled=$enabled, remember=$remember, wifiExceptionsEnabled=$wifiExceptionsEnabled, configuredWifi=$configuredWifi, configuredMobile=$configuredMobile, rememberedWifi=$rememberedWifi, rememberedMobile=$rememberedMobile)"
   }
 }
 private open class SingboxApiPigeonCodec : StandardMessageCodec() {
@@ -1150,6 +1154,7 @@ interface NetworkServerHostApi {
   fun read(profileId: String, callback: (Result<NetworkServerSettingsMessage>) -> Unit)
   fun setEnabled(profileId: String, enabled: Boolean, callback: (Result<NetworkServerSettingsMessage>) -> Unit)
   fun setRemember(profileId: String, remember: Boolean, callback: (Result<NetworkServerSettingsMessage>) -> Unit)
+  fun setWifiExceptionsEnabled(profileId: String, skip: Boolean, callback: (Result<NetworkServerSettingsMessage>) -> Unit)
   fun setConfigured(profileId: String, network: NetworkServerKind, tag: String?, callback: (Result<NetworkServerSettingsMessage>) -> Unit)
   fun selectManual(profileId: String, tag: String, callback: (Result<Unit>) -> Unit)
   fun reassertAfterStart(tag: String, callback: (Result<Unit>) -> Unit)
@@ -1213,6 +1218,27 @@ interface NetworkServerHostApi {
             val profileIdArg = args[0] as String
             val rememberArg = args[1] as Boolean
             api.setRemember(profileIdArg, rememberArg) { result: Result<NetworkServerSettingsMessage> ->
+              val error = result.exceptionOrNull()
+              if (error != null) {
+                reply.reply(SingboxApiPigeonUtils.wrapError(error))
+              } else {
+                val data = result.getOrNull()
+                reply.reply(SingboxApiPigeonUtils.wrapResult(data))
+              }
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.meow_client.NetworkServerHostApi.setWifiExceptionsEnabled$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val profileIdArg = args[0] as String
+            val skipArg = args[1] as Boolean
+            api.setWifiExceptionsEnabled(profileIdArg, skipArg) { result: Result<NetworkServerSettingsMessage> ->
               val error = result.exceptionOrNull()
               if (error != null) {
                 reply.reply(SingboxApiPigeonUtils.wrapError(error))

@@ -67,6 +67,90 @@ void main() {
     },
   );
 
+  test('start confirmation catches events during the first probe', () async {
+    final probing = Completer<void>();
+    final initialProbe = Completer<Map<String, dynamic>>();
+    final rechecking = Completer<void>();
+    final followUpProbe = Completer<Map<String, dynamic>>();
+    final runtime = _FakeRuntime(running: false, confirmStartImmediately: false)
+      ..statusResponse = () {
+        if (!probing.isCompleted) {
+          probing.complete();
+          return initialProbe.future;
+        }
+        if (!rechecking.isCompleted) rechecking.complete();
+        return followUpProbe.future;
+      };
+    final controller = RuntimeLifecycleController(runtime: runtime);
+    addTearDown(controller.dispose);
+    addTearDown(runtime.dispose);
+    final starting = controller.startRuntimeWithBuild(
+      build: _build(),
+      useVpn: true,
+      promotePreparedConfig: (_) {},
+      cacheStartedBuild: (_) {},
+      logCall: (_, _) {},
+      trimMemory: (_) {},
+      onWatchdogTimeout: (_) {},
+    );
+    await probing.future;
+    expect(runtime.statusCalls, 1);
+
+    // A transient running notification during service registration does
+    // not report ownership yet.
+    runtime.runtimeGeneration = 1;
+    var completed = false;
+    unawaited(
+      starting.then((_) {
+        completed = true;
+      }),
+    );
+    runtime.emitStateEvent(
+      running: true,
+      recordedServiceAlive: true,
+      activeRuntimeOwner: false,
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(completed, isFalse);
+    expect(runtime.statusCalls, 1);
+    initialProbe.complete({'running': false});
+    await rechecking.future.timeout(const Duration(milliseconds: 500));
+
+    runtime.confirmStarted(useVpn: true);
+    final confirmedWhileStatusWasPending = await starting
+        .then((result) => result.success)
+        .timeout(const Duration(milliseconds: 500), onTimeout: () => false);
+    followUpProbe.complete({
+      'running': true,
+      'mode': 'vpn',
+      'runtimeGeneration': runtime.runtimeGeneration,
+      'recordedServiceAlive': true,
+      'activeRuntimeOwner': true,
+    });
+    await starting;
+
+    expect(confirmedWhileStatusWasPending, isTrue);
+  });
+
+  test(
+    'default stop verifies cleanup as soon as native stop returns',
+    () async {
+      final runtime = _FakeRuntime();
+      final controller = RuntimeLifecycleController(runtime: runtime);
+      addTearDown(controller.dispose);
+      addTearDown(runtime.dispose);
+      final stopping = controller.stopRuntime(reason: 'test');
+      final observedBeforeSettleDelay = await stopping.timeout(
+        const Duration(milliseconds: 100),
+        onTimeout: () => false,
+      );
+      await stopping;
+
+      expect(observedBeforeSettleDelay, isTrue);
+      expect(runtime.statusCalls, 1);
+    },
+  );
+
   test(
     'prepared start preserves the operation stop revision across promotion',
     () async {

@@ -28,6 +28,48 @@ AppUpdateInfo _info({
 );
 
 void main() {
+  for (final (token, label, description) in const [
+    ('arm64-v8a', 'ARMv8 (64-bit)', 'For devices with a 64-bit ARM processor.'),
+    (
+      'armeabi-v7a',
+      'ARMv7 (32-bit)',
+      'For devices with a 32-bit ARM processor.',
+    ),
+    (
+      'universal',
+      'Universal',
+      'Includes several architectures, so it works on more devices. The file is usually larger.',
+    ),
+  ]) {
+    testWidgets('package help describes $token without showing the filename', (
+      tester,
+    ) async {
+      final filename = 'Etonify-$token.apk';
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('en'),
+          localizationsDelegates: appLocalizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: AppUpdateOfferSheet(
+              info: _info(version: '0.4.1', apkName: filename),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(label), findsOneWidget);
+      expect(find.text(filename), findsNothing);
+
+      await tester.tap(find.byKey(const ValueKey('update-package-help')));
+      await tester.pumpAndSettle();
+      expect(find.text(description), findsOneWidget);
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+    });
+  }
+
   testWidgets('beta sheet scrolls the changelog above fixed actions', (
     tester,
   ) async {
@@ -172,7 +214,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.byIcon(Icons.science_outlined), findsNothing);
-      expect(find.text('Universal APK'), findsOneWidget);
+      expect(find.text('Universal'), findsOneWidget);
       await tester.tap(find.text('Etonify update'));
       await tester.tap(find.byIcon(Icons.close_rounded));
       expect(opened, isTrue);

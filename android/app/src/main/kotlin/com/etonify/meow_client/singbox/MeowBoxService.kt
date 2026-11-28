@@ -105,7 +105,9 @@ class MeowBoxService(
 
         fun onDefaultNetworkChanged(available: Boolean, committedGeneration: Long? = null) {
             for (boxService in activeServices) {
+                val start = boxService.startRequest.get()
                 if (SingboxController.running && boxService.ownsActiveRuntime() &&
+                    start.startsRuntime && boxService.startTokenCurrent(start.token) &&
                     !boxService.runtimeStarting && boxService.nativeCloseTask == null
                 ) {
                     if (available && committedGeneration != null && boxService.ownsActiveRuntime(RuntimeServiceModeResolver.VPN)) {
@@ -113,14 +115,7 @@ class MeowBoxService(
                             boxService.applyNetworkServerSelection(expectedNetwork = committedGeneration)
                         }
                     }
-                    boxService.showForeground(if (available) "Connected" else "Waiting for network")
-                    boxService.foregroundNotification.onRuntimeReady(
-                        boxService.serviceGeneration, SingboxController.currentNetworkGeneration,
-                        boxService.tileStartedRuntime,
-                    )
-                    SingboxController.replayNotificationGroups(
-                        boxService.serviceGeneration, SingboxController.currentNetworkGeneration,
-                    )
+                    boxService.publishNetworkForeground(available, start.token)
                 }
             }
         }
@@ -266,8 +261,24 @@ class MeowBoxService(
 
         fun prepareStartupUrlTest(runtimeGeneration: Long, tags: Set<String>, callback: (Map<String?, Any?>) -> Unit) {
             val owner = activeServices.firstOrNull { it.ownsActiveRuntime() }
-            if (owner == null) callback(emptyMap()) else
+                ?: activeServices.firstOrNull {
+                    runtimeGeneration == SingboxController.activeRuntimeGeneration &&
+                        it.runtimeStarting && it.hasPendingStart()
+                }
+            if (owner == null) {
+                callback(emptyMap())
+                return
+            }
+            val prepare = {
                 owner.foregroundNotification.prepareStartupUrlTest(runtimeGeneration, tags, callback)
+            }
+            // The core publishes running and groups before the service has
+            // finished initializing the notification's startup ownership.
+            if (owner.runtimeStarting &&
+                !owner.foregroundNotification.canPrepareStartupUrlTest(runtimeGeneration, SingboxController.currentNetworkGeneration) &&
+                owner.submitServiceTask("prepare_startup_url_test", task = prepare)
+            ) return
+            prepare()
         }
 
         internal fun noteNetworkGeneration(networkGeneration: Long) {
@@ -337,6 +348,7 @@ class MeowBoxService(
     private data class StartRequest(val token: Long, val startsRuntime: Boolean)
 
     private val startRequest = AtomicReference(StartRequest(0L, startsRuntime = false))
+    private val foregroundStatusLock = Any()
     private val terminalForceStopScheduled = AtomicBoolean(false)
     @Volatile
     private var terminalForceStopRunnable: Runnable? = null
@@ -402,7 +414,7 @@ class MeowBoxService(
                 // A service started with startForegroundService() must enter the
                 // foreground before any queued native work. JNI cleanup/startup
                 // can legitimately take several seconds during a VPN restart.
-                showForeground("Starting")
+                val token = nextStartToken("sticky_restart", initialForegroundStatus = "Starting")
                 Log.w(TAG, "restoring sticky restart mode=$mode")
                 SingboxController.log(
                     "warning",
@@ -410,7 +422,6 @@ class MeowBoxService(
                         "intent=${MeowApplication.describeRuntimeIntent()} " +
                         "serviceState=${MeowApplication.describeRecordedServiceState()}",
                 )
-                val token = nextStartToken("sticky_restart")
                 submitServiceTask("sticky_restart") { startInternal("sticky_restart", token) }
                 return Service.START_STICKY
             }
@@ -436,8 +447,7 @@ class MeowBoxService(
                     if (!ownsActiveRuntime()) service.stopSelfResult(startId)
                     return Service.START_NOT_STICKY
                 }
-                showForeground("Starting")
-                val token = nextStartToken("always_on_vpn")
+                val token = nextStartToken("always_on_vpn", initialForegroundStatus = "Starting")
                 submitServiceTask("always_on_vpn") { startInternal("always_on_vpn", token) }
                 sticky = true
             }
@@ -451,9 +461,8 @@ class MeowBoxService(
                 if (!scheduledRestart) {
                     tileStartedRuntime = intent.getBooleanExtra(EXTRA_TILE_START, false)
                 }
-                showForeground("Starting")
+                val token = nextStartToken("action_start", initialForegroundStatus = "Starting")
                 sticky = true
-                val token = nextStartToken("action_start")
                 submitServiceTask("action_start") {
                     startInternal("action_start", token, requireRuntimeIntent = scheduledRestart)
                 }
@@ -463,8 +472,7 @@ class MeowBoxService(
                     ?: "unspecified"
                 MeowApplication.clearRuntimeIntent()
                 cancelPendingNetworkHandoverProbe("action_stop:$reason")
-                if (ownsActiveRuntime()) cancelStartRequests("action_stop:$reason")
-                showForeground("Stopping")
+                publishStopRequest("action_stop:$reason", forceForeground = true)
                 submitServiceTask("action_stop:$reason") {
                     stopInternal("action_stop:$reason", startId = startId)
                 }
@@ -478,17 +486,15 @@ class MeowBoxService(
                 return Service.START_STICKY
             }
             ACTION_RESTART_CORE -> {
-                showForeground("Restarting")
+                val token = nextStartToken("action_restart_core", initialForegroundStatus = "Restarting")
                 sticky = true
-                val token = nextStartToken("action_restart_core")
                 submitServiceTask("action_restart_core") {
                     restartCoreInternal("action_restart_core", token)
                 }
             }
             ACTION_RELOAD -> {
-                showForeground("Reloading")
+                val token = nextStartToken("action_reload", initialForegroundStatus = "Reloading")
                 sticky = true
-                val token = nextStartToken("action_reload")
                 submitServiceTask("action_reload") { startOrReloadInternal(token) }
             }
             else -> {
@@ -523,8 +529,28 @@ class MeowBoxService(
 
     fun requestStop(source: String) {
         cancelPendingNetworkHandoverProbe("request_stop:$source")
-        if (ownsActiveRuntime()) cancelStartRequests("request_stop:$source")
+        publishStopRequest("request_stop:$source")
         submitServiceTask("requestStop:$source") { stopInternal(source) }
+    }
+
+    private fun publishStopRequest(source: String, forceForeground: Boolean = false) {
+        synchronized(foregroundStatusLock) {
+            val ownsRuntime = ownsActiveRuntime()
+            val pendingStart = hasPendingStart()
+            if (ownsRuntime) {
+                cancelStartRequests(source)
+            } else if (pendingStart) {
+                // Invalidate only this service until it has acquired a global
+                // runtime generation. A different service may own the core.
+                startRequest.set(StartRequest(Long.MIN_VALUE, startsRuntime = false))
+                cancelPendingStartRetry(source)
+            }
+            if (forceForeground || ownsRuntime || pendingStart) {
+                runCatching { showForeground("Stopping") }.onFailure {
+                    MeowDiagnostics.log(TAG, "unable to publish stopping status source=$source", it)
+                }
+            }
+        }
     }
 
     internal fun hasPendingStart(): Boolean {
@@ -887,14 +913,19 @@ class MeowBoxService(
             MeowApplication.configFile.exists() &&
             MeowApplication.configFile.length() > 0L
 
-    private fun nextStartToken(reason: String): Long {
-        if (destroyed) {
-            MeowDiagnostics.log(TAG, "start token ignored after destroy reason=$reason")
-            return Long.MIN_VALUE
+    private fun nextStartToken(reason: String, initialForegroundStatus: String? = null): Long {
+        synchronized(foregroundStatusLock) {
+            if (destroyed) {
+                MeowDiagnostics.log(TAG, "start token ignored after destroy reason=$reason")
+                return Long.MIN_VALUE
+            }
+            val token = SingboxController.nextStartToken("${service.javaClass.simpleName}:$reason")
+            startRequest.set(StartRequest(token, startsRuntime = true))
+            // onStartCommand must promote the service even if another
+            // service invalidates this token before the startup task runs.
+            if (initialForegroundStatus != null) showForeground(initialForegroundStatus)
+            return token
         }
-        val token = SingboxController.nextStartToken("${service.javaClass.simpleName}:$reason")
-        startRequest.set(StartRequest(token, startsRuntime = true))
-        return token
     }
 
     private fun cancelStartRequests(reason: String): Long {
@@ -906,7 +937,7 @@ class MeowBoxService(
 
     private fun startTokenCurrent(token: Long): Boolean =
         !destroyed &&
-            startRequest.get().token == token &&
+            startRequest.get().let { it.startsRuntime && it.token == token } &&
             SingboxController.isStartTokenCurrent(token)
 
     private fun hasNewerStartRequest(token: Long): Boolean {
@@ -1116,7 +1147,7 @@ class MeowBoxService(
             registerRuntimeReceiver()
             MeowDefaultNetworkMonitor.start()
             requestRuntimeRecovery("existing_runtime:$source")
-            showForeground("Connected")
+            showForeground("Connected", token)
             MeowApplication.writeServiceState(mode)
             MeowQuickSettingsTileService.requestRefresh(service)
             return
@@ -1180,7 +1211,7 @@ class MeowBoxService(
             )
             MeowApplication.ensureLibboxSetup()
             SingboxController.log("info", "native_start_marker phase=after_libbox_setup")
-            showForeground("Starting")
+            showForeground("Starting", token)
             SingboxController.log("info", "native_start_marker phase=foreground_starting")
         } catch (error: Throwable) {
             Log.e(TAG, "startOrReloadInternal setup failed", error)
@@ -1197,7 +1228,7 @@ class MeowBoxService(
                 "network_interface_starting_without_active_transport attempt=$networkWaitAttempt token=$token " +
                     "current=${MeowDefaultNetworkMonitor.describeCurrentState()}",
             )
-            showForeground("Waiting for network")
+            showForeground("Waiting for network", token)
         } else {
             SingboxController.log(
                 "info",
@@ -1336,11 +1367,7 @@ class MeowBoxService(
                     applyNetworkServerSelection(starting = true)
                 }
             }
-            showForeground(if (hasUsableInterface && interfaceApplied) "Connected" else "Waiting for network")
-            foregroundNotification.onRuntimeReady(
-                serviceGeneration, SingboxController.currentNetworkGeneration, tileStartedRuntime,
-            )
-            SingboxController.replayNotificationGroups(serviceGeneration, SingboxController.currentNetworkGeneration)
+            publishNetworkForeground(hasUsableInterface && interfaceApplied, token)
             runningConfigHash = configHash
             SingboxController.log(
                 "info",
@@ -1651,7 +1678,7 @@ class MeowBoxService(
         }
         val task = beginNativeServiceClose(server, "restart:$source")
         task.deferRestart(restart)
-        if (!destroyed && startTokenCurrent(token)) showForeground("Restarting")
+        showForeground("Restarting", token)
         if (!task.awaitClosed(NATIVE_SERVICE_CLOSE_TIMEOUT_MS)) {
             MeowDiagnostics.log(TAG, "core restart waiting for native close completion source=$source")
         }
@@ -1803,14 +1830,25 @@ class MeowBoxService(
         stopInternal("fail")
     }
 
-    private fun showForeground(status: String) {
-        val notification = foregroundNotification.buildForForeground(
-            if (currentMode() == RuntimeServiceModeResolver.PROBE) {
-                if (status == "Stopping") "Остановка проверки…" else "Проверка серверов…"
-            } else status,
-        )
-        service.startForeground(NOTIFICATION_ID, notification)
+    private fun publishNetworkForeground(available: Boolean, startToken: Long) {
+        if (!showForeground(if (available) "Connected" else "Waiting for network", startToken)) return
+        val runtime = serviceGeneration
+        val network = SingboxController.currentNetworkGeneration
+        foregroundNotification.onRuntimeReady(runtime, network, tileStartedRuntime)
+        SingboxController.replayNotificationGroups(runtime, network)
     }
+
+    private fun showForeground(status: String, startToken: Long? = null): Boolean =
+        synchronized(foregroundStatusLock) {
+            if (destroyed || (startToken != null && !startTokenCurrent(startToken))) return@synchronized false
+            val notification = foregroundNotification.buildForForeground(
+                if (currentMode() == RuntimeServiceModeResolver.PROBE) {
+                    if (status == "Stopping") "Остановка проверки…" else "Проверка серверов…"
+                } else status,
+            )
+            service.startForeground(NOTIFICATION_ID, notification)
+            true
+        }
 
     private data class PreparedRuntimeConfig(
         val config: String,

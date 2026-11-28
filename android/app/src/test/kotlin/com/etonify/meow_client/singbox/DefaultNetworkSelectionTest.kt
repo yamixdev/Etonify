@@ -108,6 +108,66 @@ class DefaultNetworkSelectionTest {
     }
 
     @Test
+    fun `wifi exception keeps a usable cellular connection during validation`() {
+        val candidates = listOf(
+            candidate("car", active = true, hasInterface = true, score = 70, transport = ServerNetwork.WIFI),
+            candidate("cell", hasInterface = true, score = 10, transport = ServerNetwork.MOBILE),
+        )
+
+        assertEquals("car", selectDefaultNetworkCandidate(candidates, "cell")?.value)
+        assertEquals(
+            "cell",
+            selectDefaultNetworkCandidate(candidates, "cell", wifiExceptionsEnabled = true)?.value,
+        )
+    }
+
+    @Test
+    fun `wifi exception still selects validated wifi`() {
+        val selected = selectDefaultNetworkCandidate(
+            listOf(
+                candidate("wifi", active = true, validated = true, hasInterface = true, score = 170, transport = ServerNetwork.WIFI),
+                candidate("cell", validated = true, hasInterface = true, score = 110, transport = ServerNetwork.MOBILE),
+            ),
+            current = "cell",
+            wifiExceptionsEnabled = true,
+        )
+        assertEquals("wifi", selected?.value)
+    }
+
+    @Test
+    fun `wifi exception skips a car head unit even when wifi is validated`() {
+        val headUnit = candidate(
+            "car", active = true, validated = true, hasInterface = true, score = 170,
+            transport = ServerNetwork.WIFI, headUnit = true,
+        )
+        val cellular = candidate("cell", hasInterface = true, score = 10, transport = ServerNetwork.MOBILE)
+
+        assertEquals("car", selectDefaultNetworkCandidate(listOf(headUnit, cellular), "cell")?.value)
+        assertEquals(
+            "cell",
+            selectDefaultNetworkCandidate(listOf(headUnit, cellular), "cell", wifiExceptionsEnabled = true)?.value,
+        )
+        assertEquals(
+            "car",
+            selectDefaultNetworkCandidate(listOf(headUnit), null, wifiExceptionsEnabled = true)?.value,
+        )
+    }
+
+    @Test
+    fun `wifi exception preserves wifi when cellular cannot be used`() {
+        val selected = selectDefaultNetworkCandidate(
+            listOf(
+                candidate("wifi", hasInterface = true, score = 30, transport = ServerNetwork.WIFI),
+                candidate("stale-cell", validated = true, score = 110, transport = ServerNetwork.MOBILE),
+                candidate("portal-cell", hasInterface = true, score = 10, captivePortal = true, transport = ServerNetwork.MOBILE),
+            ),
+            current = null,
+            wifiExceptionsEnabled = true,
+        )
+        assertEquals("wifi", selected?.value)
+    }
+
+    @Test
     fun `captive wifi does not displace the only plausible mobile network`() {
         val selected = selectDefaultNetworkCandidate(
             listOf(
@@ -149,6 +209,8 @@ class DefaultNetworkSelectionTest {
         hasInterface: Boolean = false,
         score: Int,
         captivePortal: Boolean = false,
+        transport: ServerNetwork? = null,
+        headUnit: Boolean = false,
     ) = DefaultNetworkCandidate(
         value = value,
         isActive = active,
@@ -156,5 +218,7 @@ class DefaultNetworkSelectionTest {
         hasUsableInterface = hasInterface,
         score = score,
         isCaptivePortal = captivePortal,
+        transport = transport,
+        isHeadUnit = headUnit,
     )
 }

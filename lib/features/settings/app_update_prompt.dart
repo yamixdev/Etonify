@@ -3,12 +3,12 @@ import 'dart:ui' show FontFeature, ImageFilter;
 
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meow_client/core/formatting.dart';
 import 'package:meow_client/core/network/remote_download_error_message.dart';
 import 'package:meow_client/core/network/vpn_aware_remote_download.dart';
 import 'package:meow_client/core/widgets/app_notice.dart';
 import 'package:meow_client/data/local/app_settings_store.dart';
 import 'package:meow_client/data/update/app_update_service.dart';
+import 'package:meow_client/features/settings/update_package_details.dart';
 import 'package:meow_client/l10n/generated/app_localizations.dart';
 import 'package:meow_client/widgets/app_loading_indicator.dart';
 import 'package:meow_client/widgets/release_notes_card.dart';
@@ -59,22 +59,36 @@ class _AppUpdatePromptHostState extends State<AppUpdatePromptHost>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     widget.offer.addListener(_onOfferChanged);
+    widget.service.installerCacheRevision.addListener(_onInstallerCacheCleared);
     _onOfferChanged();
   }
 
   @override
   void didUpdateWidget(covariant AppUpdatePromptHost oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.offer != widget.offer) {
+    final offerChanged = oldWidget.offer != widget.offer;
+    final serviceChanged = oldWidget.service != widget.service;
+    if (offerChanged) {
       oldWidget.offer.removeListener(_onOfferChanged);
       widget.offer.addListener(_onOfferChanged);
-      _onOfferChanged();
     }
+    if (serviceChanged) {
+      oldWidget.service.installerCacheRevision.removeListener(
+        _onInstallerCacheCleared,
+      );
+      widget.service.installerCacheRevision.addListener(
+        _onInstallerCacheCleared,
+      );
+    }
+    if (offerChanged || serviceChanged) _onOfferChanged();
   }
 
   @override
   void dispose() {
     widget.offer.removeListener(_onOfferChanged);
+    widget.service.installerCacheRevision.removeListener(
+      _onInstallerCacheCleared,
+    );
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -101,9 +115,28 @@ class _AppUpdatePromptHostState extends State<AppUpdatePromptHost>
         _dismissed = false;
       }
       _offer = offer;
-      _downloaded = offer?.status == AppUpdateStatus.downloaded;
+      final downloaded = offer?.status == AppUpdateStatus.downloaded;
+      final revision = offer?.installerCacheRevision;
+      _downloaded =
+          downloaded &&
+          (revision == null ||
+              revision == widget.service.installerCacheRevision.value);
+      if (downloaded && !_downloaded && next != null) {
+        _announced = _offerKey(next);
+      }
     });
     _scheduleAnnouncement();
+  }
+
+  void _onInstallerCacheCleared() {
+    final info = _offer?.info;
+    if (!_downloaded || info == null) return;
+    setState(() {
+      _downloaded = false;
+      _autoInstallPending = false;
+      // Keep the existing offer reachable without reopening the sheet.
+      _announced = _offerKey(info);
+    });
   }
 
   void _scheduleAnnouncement() {
@@ -395,13 +428,6 @@ class _AppUpdateHeader extends StatelessWidget {
     final prerelease =
         info.isPrerelease ||
         AppUpdateService.isPrereleaseVersion(info.displayVersion);
-    final abi = switch (info.asset.androidAbi) {
-      'arm64-v8a' => 'ARMv8 (64-bit)',
-      'armeabi-v7a' => 'ARMv7 (32-bit)',
-      'x86_64' => 'x86_64',
-      'universal' => l10n.updatesUniversalApk,
-      _ => 'APK',
-    };
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -438,36 +464,7 @@ class _AppUpdateHeader extends StatelessWidget {
             ],
           ),
         ),
-        DecoratedBox(
-          decoration: BoxDecoration(
-            color: theme.colorScheme.surfaceContainerHigh,
-            borderRadius: BorderRadius.circular(18),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            child: Row(
-              children: [
-                Icon(
-                  Icons.memory_rounded,
-                  size: 18,
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-                const SizedBox(width: 8),
-                Expanded(child: Text(abi, style: theme.textTheme.labelLarge)),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    info.asset.sizeBytes > 0
-                        ? formatBytes(info.asset.sizeBytes.toDouble())
-                        : l10n.updatesUnknownSize,
-                    textAlign: TextAlign.end,
-                    style: theme.textTheme.labelLarge,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
+        UpdatePackageDetails(asset: info.asset),
         const SizedBox(height: 8),
       ],
     );
@@ -578,11 +575,7 @@ class AppUpdateDownloadBar extends StatelessWidget {
             ),
           ),
         ),
-        IconButton(
-          tooltip: l10n.close,
-          onPressed: onDismiss,
-          icon: const Icon(Icons.close_rounded),
-        ),
+        _closeAction(context, label: l10n.close, onPressed: onDismiss),
       ],
     );
   }
@@ -649,12 +642,29 @@ class AppUpdateDownloadBar extends StatelessWidget {
           ),
         ),
         if (operation.canCancel)
-          IconButton(
-            tooltip: l10n.updatesCancelDownload,
+          _closeAction(
+            context,
+            label: l10n.updatesCancelDownload,
             onPressed: operation.cancel,
-            icon: const Icon(Icons.close_rounded),
           ),
       ],
+    );
+  }
+
+  Widget _closeAction(
+    BuildContext context, {
+    required String label,
+    required VoidCallback onPressed,
+  }) {
+    // The app-wide banner is a sibling of the Navigator, outside its overlay.
+    final hasOverlay = Overlay.maybeOf(context) != null;
+    return Semantics(
+      label: hasOverlay ? null : label,
+      child: IconButton(
+        tooltip: hasOverlay ? label : null,
+        onPressed: onPressed,
+        icon: const Icon(Icons.close_rounded),
+      ),
     );
   }
 }

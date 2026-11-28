@@ -125,6 +125,31 @@ void main() {
     expect(decision.retryScheduled, isFalse);
   });
 
+  test('late running observations do not interrupt an explicit stop', () {
+    final coordinator = RuntimeSessionCoordinator();
+    final event = coordinator.decideStateEvent(
+      running: true,
+      hasError: false,
+      transitionInProgress: true,
+      retryScheduled: true,
+      starting: false,
+      stopping: true,
+    );
+    final status = coordinator.decideStatus(
+      running: true,
+      nativeRecoveryPending: false,
+      localTransitionPending: true,
+      retryScheduled: true,
+      stopping: true,
+    );
+
+    expect(event.phase, AppConnectionPhase.stopping);
+    expect(event.clearDisconnectedState, isFalse);
+    expect(event.retryScheduled, isFalse);
+    expect(status.phase, AppConnectionPhase.stopping);
+    expect(status.retryScheduled, isFalse);
+  });
+
   test('late successful cancelled start requires native cleanup', () {
     final disposition = RuntimeSessionCoordinator().classifyStartResult(
       result: const RuntimeLifecycleResult.success(

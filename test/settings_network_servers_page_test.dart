@@ -17,6 +17,7 @@ void main() {
     final writes = <(String, Object?)>[];
     var enabled = false;
     var remember = false;
+    var wifiExceptionsEnabled = false;
     void mock(String method, void Function(List<Object?> arguments) handle) {
       final channel = BasicMessageChannel<Object?>(
         'dev.flutter.pigeon.meow_client.NetworkServerHostApi.$method',
@@ -30,6 +31,7 @@ void main() {
           NetworkServerSettingsMessage(
             enabled: enabled,
             remember: remember,
+            wifiExceptionsEnabled: wifiExceptionsEnabled,
             configuredWifi: 'wifi-proxy',
             configuredMobile: mobile,
           ),
@@ -46,6 +48,10 @@ void main() {
     mock('setRemember', (arguments) {
       remember = arguments[1]! as bool;
       writes.add(('remember', remember));
+    });
+    mock('setWifiExceptionsEnabled', (arguments) {
+      wifiExceptionsEnabled = arguments[1]! as bool;
+      writes.add(('wifiExceptions', wifiExceptionsEnabled));
     });
     mock('setConfigured', (arguments) {
       expect(arguments[1], NetworkServerKind.mobile);
@@ -111,8 +117,19 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    final wifiExceptions = find.widgetWithText(
+      SwitchListTile,
+      'Wi-Fi exceptions',
+    );
+    expect(tester.widget<SwitchListTile>(wifiExceptions).onChanged, isNull);
     await tester.tap(find.text('Switch by network type'));
     await tester.pumpAndSettle();
+    await tester.tap(wifiExceptions);
+    await tester.pumpAndSettle();
+    expect(tester.widget<SwitchListTile>(wifiExceptions).value, isTrue);
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('network-servers-mobile')),
+    );
     await tester.tap(find.byKey(const ValueKey('network-servers-mobile')));
     await tester.pumpAndSettle();
     expect(find.text('cand-07'), findsNothing);
@@ -137,6 +154,7 @@ void main() {
     expect(find.text('LTE - Sweden'), findsOneWidget);
     expect(writes, [
       ('enabled', true),
+      ('wifiExceptions', true),
       ('mobile', 'travel-group'),
       ('remember', true),
     ]);

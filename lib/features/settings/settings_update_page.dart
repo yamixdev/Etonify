@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:gap/gap.dart';
 import 'package:material_ui/material_ui.dart';
@@ -12,6 +11,7 @@ import 'package:meow_client/data/update/app_update_channel.dart';
 import 'package:meow_client/data/update/app_update_service.dart';
 import 'package:meow_client/features/settings/changelog_page.dart';
 import 'package:meow_client/features/settings/settings_ui.dart';
+import 'package:meow_client/features/settings/update_package_details.dart';
 import 'package:meow_client/l10n/generated/app_localizations.dart';
 import 'package:meow_client/singbox/singbox_runtime.dart';
 import 'package:meow_client/widgets/app_loading_indicator.dart';
@@ -171,6 +171,12 @@ class _SettingsUpdatePageState extends State<SettingsUpdatePage>
     AppUpdateInstallMode.auto => l10n.updatesInstallModeAutoSubtitle,
   };
 
+  IconData _installModeIcon(AppUpdateInstallMode mode) => switch (mode) {
+    AppUpdateInstallMode.ask => Icons.tune_rounded,
+    AppUpdateInstallMode.manual => Icons.download_done_rounded,
+    AppUpdateInstallMode.auto => Icons.install_mobile_rounded,
+  };
+
   Future<void> _chooseInstallMode() async {
     if (_checking || _downloading || _installing || _clearingUpdateCache) {
       return;
@@ -179,33 +185,49 @@ class _SettingsUpdatePageState extends State<SettingsUpdatePage>
     final selected = await showModalBottomSheet<AppUpdateInstallMode>(
       context: context,
       showDragHandle: true,
-      builder: (context) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text(
+      useSafeArea: true,
+      isScrollControlled: true,
+      sheetAnimationStyle: MediaQuery.disableAnimationsOf(context)
+          ? AnimationStyle.noAnimation
+          : null,
+      builder: (context) {
+        final theme = Theme.of(context);
+        return SafeArea(
+          top: false,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
                   l10n.updatesInstallModeTitle,
-                  style: Theme.of(context).textTheme.titleLarge,
+                  style: theme.textTheme.titleLarge,
                 ),
-              ),
+                const Gap(12),
+                SettingsTileGroup(
+                  children: [
+                    for (final mode in AppUpdateInstallMode.values)
+                      ListTile(
+                        selected: mode == _installMode,
+                        selectedTileColor: theme.colorScheme.secondaryContainer,
+                        leading: SettingsLeadingIcon(
+                          icon: _installModeIcon(mode),
+                          color: theme.colorScheme.primary,
+                        ),
+                        title: Text(_installModeName(l10n, mode)),
+                        subtitle: Text(_installModeSubtitle(l10n, mode)),
+                        trailing: mode == _installMode
+                            ? const Icon(Icons.check_rounded)
+                            : null,
+                        onTap: () => Navigator.of(context).pop(mode),
+                      ),
+                  ],
+                ),
+              ],
             ),
-            for (final mode in AppUpdateInstallMode.values)
-              ListTile(
-                selected: mode == _installMode,
-                title: Text(_installModeName(l10n, mode)),
-                subtitle: Text(_installModeSubtitle(l10n, mode)),
-                trailing: mode == _installMode
-                    ? const Icon(Icons.check_rounded)
-                    : null,
-                onTap: () => Navigator.of(context).pop(mode),
-              ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
     if (selected == null || selected == _installMode || !mounted) return;
     setState(() => _installMode = selected);
@@ -310,6 +332,11 @@ class _SettingsUpdatePageState extends State<SettingsUpdatePage>
     return showModalBottomSheet<_InstallModeDecision>(
       context: context,
       showDragHandle: true,
+      useSafeArea: true,
+      isScrollControlled: true,
+      sheetAnimationStyle: MediaQuery.disableAnimationsOf(context)
+          ? AnimationStyle.noAnimation
+          : null,
       builder: (context) {
         final theme = Theme.of(context);
         return StatefulBuilder(
@@ -320,16 +347,35 @@ class _SettingsUpdatePageState extends State<SettingsUpdatePage>
               required String title,
               required String subtitle,
             }) {
-              return RadioListTile<AppUpdateInstallMode>(
-                value: value,
-                secondary: Icon(icon),
-                title: Text(title),
-                subtitle: Text(subtitle),
+              final active = selected == value;
+              return Material(
+                animationDuration: MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 180),
+                color: active
+                    ? theme.colorScheme.secondaryContainer
+                    : theme.colorScheme.surfaceContainerHigh,
+                clipBehavior: Clip.antiAlias,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(active ? 24 : 16),
+                ),
+                child: RadioListTile<AppUpdateInstallMode>(
+                  value: value,
+                  selected: active,
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 4,
+                  ),
+                  secondary: Icon(icon, color: theme.colorScheme.primary),
+                  title: Text(title),
+                  subtitle: Text(subtitle),
+                ),
               );
             }
 
             return SafeArea(
-              child: Padding(
+              top: false,
+              child: SingleChildScrollView(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -357,6 +403,7 @@ class _SettingsUpdatePageState extends State<SettingsUpdatePage>
                             title: l10n.updatesInstallMethodManualTitle,
                             subtitle: l10n.updatesInstallMethodManualSubtitle,
                           ),
+                          const Gap(6),
                           option(
                             value: AppUpdateInstallMode.auto,
                             icon: Icons.install_mobile_rounded,
@@ -376,6 +423,9 @@ class _SettingsUpdatePageState extends State<SettingsUpdatePage>
                     ),
                     const Gap(8),
                     FilledButton(
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size.fromHeight(52),
+                      ),
                       onPressed: () => Navigator.of(context).pop(
                         _InstallModeDecision(
                           mode: selected,
@@ -593,6 +643,7 @@ class _SettingsUpdatePageState extends State<SettingsUpdatePage>
     final openSettings = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        icon: const Icon(Icons.install_mobile_rounded),
         title: Text(l10n.updatesInstallPermissionTitle),
         content: Text(l10n.updatesInstallPermissionMessage),
         actions: [
@@ -649,35 +700,65 @@ class _SettingsUpdatePageState extends State<SettingsUpdatePage>
     );
     if (confirmed != true ||
         !mounted ||
+        _checking ||
         _downloading ||
+        _installing ||
+        _clearingUpdateCache ||
         AppUpdateService.instance.activeDownload != null) {
       return;
     }
 
+    final service = AppUpdateService.instance;
+    final cacheRevision = service.installerCacheRevision.value;
+    AppUpdateCheckResult? nextResult;
     setState(() => _clearingUpdateCache = true);
-    final deleted = await AppUpdateService.instance.deleteCachedInstallers(
-      currentVersion: _currentVersion,
-      currentBuildNumber: _currentVersionCode,
-    );
-    final metadata = await AppUpdateService.instance.loadMetadata();
-    if (!mounted) return;
-    setState(() {
-      _clearingUpdateCache = false;
-      _downloadedFilePath = null;
-      _downloadProgress = null;
-      _verification = null;
-      _result = AppUpdateCheckResult(
+    try {
+      final deleted = await service.deleteCachedInstallers(
+        currentVersion: _currentVersion,
+        currentBuildNumber: _currentVersionCode,
+      );
+      final metadata = await service.loadMetadata();
+      if (!mounted) return;
+      nextResult = AppUpdateCheckResult(
         status: metadata.lastStatus,
         checkedAt: metadata.lastCheckAt ?? DateTime.now(),
         info: metadata.latestInfo,
         error: metadata.lastError,
       );
-    });
-    AppNotice.show(
-      context,
-      l10n.updatesDeleteCachedApkDone(deleted),
-      tone: AppNoticeTone.success,
-    );
+      AppNotice.show(
+        context,
+        l10n.updatesDeleteCachedApkDone(deleted),
+        tone: AppNoticeTone.success,
+      );
+    } catch (error) {
+      if (!mounted) return;
+      AppNotice.show(context, error.toString(), tone: AppNoticeTone.error);
+    } finally {
+      if (mounted) {
+        setState(() {
+          _clearingUpdateCache = false;
+          if (service.installerCacheRevision.value == cacheRevision) return;
+          _downloadedFilePath = null;
+          _downloadProgress = null;
+          _verification = null;
+          _pendingAutoInstallInfo = null;
+          final previous = _result;
+          _result =
+              nextResult ??
+              (previous == null
+                  ? null
+                  : AppUpdateCheckResult(
+                      status: previous.status == AppUpdateStatus.downloaded
+                          ? AppUpdateStatus.updateAvailable
+                          : previous.status,
+                      checkedAt: previous.checkedAt,
+                      info: previous.info,
+                      error: previous.error,
+                      fromCache: previous.fromCache,
+                    ));
+        });
+      }
+    }
   }
 
   @override
@@ -686,17 +767,23 @@ class _SettingsUpdatePageState extends State<SettingsUpdatePage>
     final theme = Theme.of(context);
     final result = _result;
     final info = result?.info;
-    final notesInfo = result?.status == AppUpdateStatus.updateAvailable
-        ? info
-        : null;
+    final notesInfo = switch (result?.status) {
+      AppUpdateStatus.updateAvailable ||
+      AppUpdateStatus.downloading ||
+      AppUpdateStatus.downloaded => info,
+      _ => null,
+    };
     final cachedInstallerPath = _cachedInstallerPath;
+    final busy =
+        _checking || _downloading || _installing || _clearingUpdateCache;
+    final operation = _downloadOperation;
 
     return ProgressiveBlurScaffold(
       appBar: AppBar(
         title: Text(l10n.updatesTitle),
         actions: [
           UpdateOverflowMenu(
-            enabled: !_checking && !_downloading && !_installing,
+            enabled: !busy,
             checkLabel: l10n.updatesCheckAction,
             channelLabel: l10n.updatesChannelMenuAction,
             currentChannelLabel: _channelName(l10n, _updateChannel),
@@ -712,11 +799,12 @@ class _SettingsUpdatePageState extends State<SettingsUpdatePage>
             settingsScreenPadding.left,
             progressiveHeaderTopPadding(context, 8),
             settingsScreenPadding.right,
-            appBottomSafePadding(context, 112),
+            appBottomSafePadding(context, 24),
           ),
           children: [
             _UpdateHero(
-              checking: _checking,
+              busy: _checking || _installing,
+              icon: _statusIcon(result?.status),
               title: _titleFor(context, result),
               subtitle: _subtitleFor(context, result),
             ),
@@ -732,25 +820,33 @@ class _SettingsUpdatePageState extends State<SettingsUpdatePage>
                 title: Text(l10n.updatesInstallModeTitle),
                 subtitle: Text(_installModeName(l10n, _installMode)),
                 trailing: const Icon(Icons.chevron_right_rounded),
-                onTap: _chooseInstallMode,
+                onTap: busy ? null : _chooseInstallMode,
               ),
             ),
             const Gap(10),
             _UpdateInfoCard(
               currentVersion: _currentVersion,
-              info: info,
+              info: notesInfo ?? (cachedInstallerPath == null ? null : info),
               checkedAt: result?.checkedAt,
-              action: _UpdateActionButton(
-                result: result,
-                checking: _checking,
-                downloading: _downloading,
-                installing: _installing,
-                onCheck: () => _check(manual: true),
-                onDownload: info == null ? null : () => _startUpdateFlow(info),
-                onInstall: cachedInstallerPath == null
-                    ? null
-                    : _installDownloaded,
-              ),
+              action: _downloading
+                  ? _DownloadProgressCard(
+                      progress: _downloadProgress,
+                      cancelling: operation?.isCancelling ?? false,
+                      onCancel: operation?.canCancel == true
+                          ? operation!.cancel
+                          : null,
+                    )
+                  : _UpdateActionButton(
+                      result: result,
+                      busy: busy,
+                      onCheck: () => _check(manual: true),
+                      onDownload: info == null
+                          ? null
+                          : () => _startUpdateFlow(info),
+                      onInstall: cachedInstallerPath == null
+                          ? null
+                          : _installDownloaded,
+                    ),
               verification: _verification,
               cacheAction: cachedInstallerPath == null
                   ? null
@@ -759,10 +855,6 @@ class _SettingsUpdatePageState extends State<SettingsUpdatePage>
                       onDelete: _deleteCachedInstaller,
                     ),
             ),
-            if (_downloading || _downloadProgress != null) ...[
-              const Gap(12),
-              _DownloadProgressCard(progress: _downloadProgress),
-            ],
             const Gap(10),
             Card(
               margin: EdgeInsets.zero,
@@ -812,7 +904,8 @@ class _SettingsUpdatePageState extends State<SettingsUpdatePage>
 
   String _titleFor(BuildContext context, AppUpdateCheckResult? result) {
     final l10n = AppLocalizations.of(context);
-    if (_checking) return 'Etonify';
+    if (_checking) return l10n.updatesChecking;
+    if (_installing) return l10n.updatesOpeningInstaller;
     if (_downloading) return l10n.updatesDownloadingTitle;
     return switch (result?.status) {
       AppUpdateStatus.updateAvailable => l10n.updatesAvailableTitle,
@@ -823,33 +916,34 @@ class _SettingsUpdatePageState extends State<SettingsUpdatePage>
         l10n.updatesCurrentVersionNewerTitle,
       AppUpdateStatus.noReleaseAvailable => l10n.updatesNoChannelReleaseTitle,
       AppUpdateStatus.error => l10n.updatesErrorTitle,
-      _ => l10n.updatesTitle,
+      _ => 'Etonify',
     };
   }
 
+  IconData _statusIcon(AppUpdateStatus? status) => switch (status) {
+    AppUpdateStatus.downloaded => Icons.install_mobile_rounded,
+    AppUpdateStatus.downloading ||
+    AppUpdateStatus.updateAvailable => Icons.system_update_rounded,
+    AppUpdateStatus.upToDate ||
+    AppUpdateStatus.currentVersionNewer => Icons.check_circle_outline_rounded,
+    AppUpdateStatus.error ||
+    AppUpdateStatus.unsupportedAndroid => Icons.info_outline_rounded,
+    _ => Icons.update_rounded,
+  };
+
   String _subtitleFor(BuildContext context, AppUpdateCheckResult? result) {
     final l10n = AppLocalizations.of(context);
-    if (_checking) return l10n.updatesChecking;
+    if (_checking || _installing) return _channelName(l10n, _updateChannel);
     if (_downloading) return l10n.updatesDownloadWarning;
     final info = result?.info;
     return switch (result?.status) {
-      AppUpdateStatus.updateAvailable when info != null =>
-        l10n.updatesAvailableSubtitle(
-          info.displayVersion,
-          _formatBytes(info.asset.sizeBytes, l10n),
-        ),
+      AppUpdateStatus.updateAvailable => _channelName(l10n, _updateChannel),
       AppUpdateStatus.unsupportedAndroid when info != null =>
         l10n.updatesUnsupportedAndroidSubtitle(
           info.displayVersion,
           info.minimumAndroidSdk ?? 0,
         ),
-      AppUpdateStatus.downloaded => l10n.updatesDownloadedSubtitle(
-        (_downloadedFilePath ?? _downloadProgress?.filePath) == null
-            ? ''
-            : File(
-                (_downloadedFilePath ?? _downloadProgress!.filePath)!,
-              ).uri.pathSegments.last,
-      ),
+      AppUpdateStatus.downloaded => l10n.updatesDownloadedSubtitle,
       AppUpdateStatus.upToDate => l10n.updatesUpToDateSubtitle(_currentVersion),
       AppUpdateStatus.currentVersionNewer when info != null =>
         l10n.updatesCurrentVersionNewerSubtitle(
@@ -973,18 +1067,14 @@ class _UpdateChannelTile extends StatelessWidget {
 class _UpdateActionButton extends StatelessWidget {
   const _UpdateActionButton({
     required this.result,
-    required this.checking,
-    required this.downloading,
-    required this.installing,
+    required this.busy,
     required this.onCheck,
     required this.onDownload,
     required this.onInstall,
   });
 
   final AppUpdateCheckResult? result;
-  final bool checking;
-  final bool downloading;
-  final bool installing;
+  final bool busy;
   final VoidCallback onCheck;
   final VoidCallback? onDownload;
   final VoidCallback? onInstall;
@@ -992,64 +1082,35 @@ class _UpdateActionButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    if (downloading || installing) {
-      return Text(
-        installing ? l10n.updatesOpeningInstaller : l10n.updatesDownloadWarning,
-        textAlign: TextAlign.center,
-        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
-        ),
-      );
-    }
     if (result?.status == AppUpdateStatus.downloaded) {
       return FilledButton.icon(
-        onPressed: checking ? null : onInstall,
+        onPressed: busy ? null : onInstall,
         style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(56)),
         icon: const Icon(Icons.install_mobile_rounded),
-        label: Text(
-          l10n.updatesInstallAction,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
+        label: Text(l10n.updatesInstallAction),
       );
     }
     if (result?.status == AppUpdateStatus.updateAvailable) {
-      return FilledButton(
-        onPressed: checking ? null : onDownload,
+      return FilledButton.icon(
+        onPressed: busy ? null : onDownload,
         style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(56)),
-        child: Text(
-          l10n.updatesDownloadAction,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
+        icon: const Icon(Icons.arrow_downward_rounded),
+        label: Text(l10n.updatesDownloadAction),
       );
     }
     if (result?.status == AppUpdateStatus.error) {
-      return FilledButton.tonal(
-        onPressed: checking ? null : onCheck,
+      return FilledButton.tonalIcon(
+        onPressed: busy ? null : onCheck,
         style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(56)),
-        child: Text(
-          l10n.updatesRetryAction,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
+        icon: const Icon(Icons.refresh_rounded),
+        label: Text(l10n.updatesRetryAction),
       );
     }
-    if (result?.status == AppUpdateStatus.unsupportedAndroid) {
-      return OutlinedButton(
-        onPressed: checking ? null : onCheck,
-        style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52)),
-        child: Text(l10n.updatesCheckAction),
-      );
-    }
-    return OutlinedButton(
-      onPressed: checking ? null : onCheck,
-      style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52)),
-      child: Text(
-        l10n.updatesCheckAction,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      ),
+    return FilledButton.tonalIcon(
+      onPressed: busy ? null : onCheck,
+      style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+      icon: const Icon(Icons.refresh_rounded),
+      label: Text(l10n.updatesCheckAction),
     );
   }
 }
@@ -1086,12 +1147,14 @@ class _CachedInstallerButton extends StatelessWidget {
 
 class _UpdateHero extends StatelessWidget {
   const _UpdateHero({
-    required this.checking,
+    required this.busy,
+    required this.icon,
     required this.title,
     required this.subtitle,
   });
 
-  final bool checking;
+  final bool busy;
+  final IconData icon;
   final String title;
   final String subtitle;
 
@@ -1099,48 +1162,67 @@ class _UpdateHero extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(4, 8, 4, 14),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(top: 2),
-            child: AppAnimatedSwitcher(
-              child: checking
-                  ? const AppLoadingIndicator(
-                      key: ValueKey('update-checking'),
-                      size: 24,
-                    )
-                  : Icon(
-                      Icons.system_update_rounded,
-                      key: const ValueKey('update-idle'),
-                      color: cs.primary,
-                    ),
-            ),
-          ),
-          const Gap(12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: theme.textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.w800,
+    return Material(
+      color: cs.primaryContainer,
+      borderRadius: BorderRadius.circular(26),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Row(
+          children: [
+            SizedBox.square(
+              dimension: 46,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: cs.onPrimaryContainer.withValues(alpha: .09),
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Center(
+                  child: AppAnimatedSwitcher(
+                    child: busy
+                        ? AppLoadingIndicator(
+                            key: const ValueKey('update-checking'),
+                            size: 26,
+                            color: cs.onPrimaryContainer,
+                          )
+                        : Icon(
+                            icon,
+                            key: ValueKey(icon),
+                            color: cs.onPrimaryContainer,
+                          ),
                   ),
                 ),
-                const Gap(4),
-                Text(
-                  subtitle,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: cs.onSurfaceVariant,
+              ),
+            ),
+            const Gap(12),
+            Expanded(
+              child: Semantics(
+                liveRegion: true,
+                child: AppAnimatedSwitcher(
+                  child: Column(
+                    key: ValueKey(title),
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        title,
+                        style: theme.textTheme.titleLarge?.copyWith(
+                          color: cs.onPrimaryContainer,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const Gap(2),
+                      Text(
+                        subtitle,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: cs.onPrimaryContainer,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -1171,14 +1253,23 @@ class _UpdateInfoCard extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _InfoRow(label: l10n.updatesCurrentVersion, value: currentVersion),
-            const Gap(8),
-            _InfoRow(
-              label: l10n.updatesLatestVersion,
-              value: info?.displayVersion ?? '—',
-            ),
+            if (info case final release?) ...[
+              const Gap(8),
+              _InfoRow(
+                label: l10n.updatesLatestVersion,
+                value: release.displayVersion,
+              ),
+              const Gap(12),
+              Text(
+                l10n.updatesAsset,
+                style: Theme.of(context).textTheme.labelMedium,
+              ),
+              const Gap(6),
+              UpdatePackageDetails(asset: release.asset),
+            ],
             const Gap(14),
             action,
             if (cacheAction != null) ...[const Gap(8), cacheAction!],
@@ -1194,13 +1285,6 @@ class _UpdateInfoCard extends StatelessWidget {
                 valueMaxLines: 2,
               ),
             ],
-            const Gap(8),
-            _InfoRow(
-              label: l10n.updatesAsset,
-              value: info?.asset.name ?? '—',
-              valueMaxLines: 2,
-              vertical: true,
-            ),
             if (checkedAt != null) ...[
               const Gap(8),
               Text(
@@ -1218,16 +1302,21 @@ class _UpdateInfoCard extends StatelessWidget {
 }
 
 class _DownloadProgressCard extends StatelessWidget {
-  const _DownloadProgressCard({required this.progress});
+  const _DownloadProgressCard({
+    required this.progress,
+    required this.cancelling,
+    required this.onCancel,
+  });
 
   final AppUpdateDownloadProgress? progress;
+  final bool cancelling;
+  final VoidCallback? onCancel;
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final theme = Theme.of(context);
-    final value = progress?.fraction;
-    final downloaded = _formatBytes(progress?.downloadedBytes ?? 0, l10n);
+    final downloaded = formatBytes((progress?.downloadedBytes ?? 0).toDouble());
     final total = progress?.totalBytes != null && progress!.totalBytes > 0
         ? _formatBytes(progress!.totalBytes, l10n)
         : l10n.updatesUnknownSize;
@@ -1237,51 +1326,70 @@ class _DownloadProgressCard extends StatelessWidget {
         stage == AppUpdateDownloadStage.downloading ||
         (stage == AppUpdateDownloadStage.retryingWithoutVpn &&
             (progress?.downloadedBytes ?? 0) > 0);
-    final title = switch (stage) {
-      AppUpdateDownloadStage.cleaning => l10n.updatesStageCleaning,
-      AppUpdateDownloadStage.retryingWithoutVpn =>
-        l10n.remoteDownloadRetryWithoutVpn,
-      AppUpdateDownloadStage.downloading => l10n.updatesDownloadingTitle,
-      AppUpdateDownloadStage.verifying => l10n.updatesStageVerifying,
-      AppUpdateDownloadStage.ready => l10n.updatesDownloadedTitle,
-    };
-    return Card(
-      margin: EdgeInsets.zero,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+    final value = showTransfer && !cancelling ? progress?.fraction : null;
+    final title = cancelling
+        ? l10n.updatesCancellingDownload
+        : switch (stage) {
+            AppUpdateDownloadStage.cleaning => l10n.updatesStageCleaning,
+            AppUpdateDownloadStage.retryingWithoutVpn =>
+              l10n.remoteDownloadRetryWithoutVpn,
+            AppUpdateDownloadStage.downloading => l10n.updatesDownloadingTitle,
+            AppUpdateDownloadStage.verifying => l10n.updatesStageVerifying,
+            AppUpdateDownloadStage.ready => l10n.updatesDownloadedTitle,
+          };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
           children: [
-            Text(
-              title,
-              style: theme.textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w800,
+            Expanded(
+              child: Text(
+                title,
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w800,
+                ),
               ),
             ),
-            const Gap(12),
-            AppLinearProgressIndicator(value: value, semanticsLabel: title),
-            const Gap(10),
-            if (stage == AppUpdateDownloadStage.retryingWithoutVpn)
-              Text(l10n.remoteDownloadRetryWithoutVpnHint),
-            if (showTransfer)
-              Text(l10n.updatesProgressBytes(downloaded, total)),
-            if (showTransfer &&
-                progress != null &&
-                progress!.bytesPerSecond > 0) ...[
-              const Gap(4),
+            if (value != null) ...[
+              const Gap(8),
               Text(
-                l10n.updatesProgressSpeedEta(
-                  _formatBytes(progress!.bytesPerSecond.round(), l10n),
-                  eta,
-                ),
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
+                '${(value * 100).round()}%',
+                style: theme.textTheme.labelLarge?.copyWith(
+                  fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
             ],
           ],
         ),
-      ),
+        const Gap(10),
+        AppLinearProgressIndicator(
+          value: value,
+          semanticsLabel: title,
+          minHeight: 8,
+        ),
+        const Gap(8),
+        if (stage == AppUpdateDownloadStage.retryingWithoutVpn)
+          Text(l10n.remoteDownloadRetryWithoutVpnHint),
+        if (showTransfer) Text(l10n.updatesProgressBytes(downloaded, total)),
+        if (showTransfer && progress != null && progress!.bytesPerSecond > 0)
+          Text(
+            l10n.updatesProgressSpeedEta(
+              _formatBytes(progress!.bytesPerSecond.round(), l10n),
+              eta,
+            ),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        if (onCancel != null)
+          Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: TextButton(
+              onPressed: onCancel,
+              child: Text(l10n.updatesCancelDownload),
+            ),
+          ),
+      ],
     );
   }
 }
@@ -1291,13 +1399,11 @@ class _InfoRow extends StatelessWidget {
     required this.label,
     required this.value,
     this.valueMaxLines = 1,
-    this.vertical = false,
   });
 
   final String label;
   final String value;
   final int valueMaxLines;
-  final bool vertical;
 
   @override
   Widget build(BuildContext context) {
@@ -1308,21 +1414,6 @@ class _InfoRow extends StatelessWidget {
     final valueStyle = theme.textTheme.bodyMedium?.copyWith(
       fontWeight: FontWeight.w700,
     );
-    if (vertical) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label, style: labelStyle),
-          const Gap(4),
-          Text(
-            value,
-            maxLines: valueMaxLines,
-            overflow: TextOverflow.ellipsis,
-            style: valueStyle,
-          ),
-        ],
-      );
-    }
     return Row(
       children: [
         Expanded(child: Text(label, style: labelStyle)),

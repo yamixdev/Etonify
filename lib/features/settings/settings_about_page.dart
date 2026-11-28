@@ -107,55 +107,91 @@ class _SettingsAboutPageState extends State<SettingsAboutPage> {
       body: ListView(
         padding: EdgeInsets.fromLTRB(
           0,
-          progressiveHeaderTopPadding(context, 20),
+          progressiveHeaderTopPadding(context, 8),
           0,
           appBottomSafePadding(context, 24),
         ),
         children: [
-          Padding(
-            padding: settingsScreenPadding,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _AboutBrandHero(versionLabel: widget.versionLabel),
-                const Gap(22),
-                Text(
-                  l10n.aboutContributorsTitle,
-                  style: theme.textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.w800,
+          Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 600),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Theme(
+                  data: settingsTileTheme(context),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _AboutBrandHero(versionLabel: widget.versionLabel),
+                      const Gap(12),
+                      SettingsTileGroup(
+                        children: [
+                          _AboutLink(
+                            icon: Icons.system_update_rounded,
+                            title: l10n.updatesTitle,
+                            onTap: _openUpdatePage,
+                          ),
+                          _AboutLink(
+                            icon: Icons.help_outline_rounded,
+                            title: l10n.aboutDocumentationTitle,
+                            onTap: _openDocumentationPage,
+                          ),
+                          _AboutLink(
+                            icon: Icons.memory_rounded,
+                            title: l10n.diagnosticsTitle,
+                            onTap: _openDiagnosticsPage,
+                          ),
+                        ],
+                      ),
+                      const Gap(16),
+                      Padding(
+                        padding: const EdgeInsetsDirectional.only(start: 12),
+                        child: Text(
+                          l10n.aboutContributorsTitle,
+                          style: theme.textTheme.titleSmall,
+                        ),
+                      ),
+                      const Gap(6),
+                      SettingsTileGroup(
+                        key: const ValueKey('about-contributors'),
+                        children: [
+                          _DeveloperTile(
+                            profile: yamixdev,
+                            onTap: () =>
+                                showDeveloperProfileSheet(context, yamixdev),
+                          ),
+                          _DeveloperTile(
+                            profile: dudosxdev,
+                            onTap: () =>
+                                showDeveloperProfileSheet(context, dudosxdev),
+                          ),
+                        ],
+                      ),
+                      const Gap(12),
+                      SettingsTileGroup(
+                        key: const ValueKey('about-contact-card'),
+                        children: [
+                          _AboutLink(
+                            icon: Icons.send_rounded,
+                            title: l10n.telegramChannelLabel,
+                            subtitle: '@etonify',
+                            external: true,
+                            onTap: () =>
+                                _openUri(SettingsAboutPage._telegramUri),
+                          ),
+                          _AboutLink(
+                            icon: Icons.forum_outlined,
+                            title: l10n.aboutContactLabel,
+                            external: true,
+                            onTap: () =>
+                                _openUri(SettingsAboutPage._contactUri),
+                          ),
+                        ],
+                      ),
+                    ],
                   ),
                 ),
-                const Gap(10),
-                Column(
-                  key: const ValueKey('about-contributors'),
-                  children: [
-                    _DeveloperCard(
-                      profile: yamixdev,
-                      onTap: () => showDeveloperProfileSheet(context, yamixdev),
-                    ),
-                    const Gap(10),
-                    _DeveloperCard(
-                      profile: dudosxdev,
-                      onTap: () =>
-                          showDeveloperProfileSheet(context, dudosxdev),
-                    ),
-                  ],
-                ),
-                const Gap(20),
-                _AboutUpdatesCard(onOpenUpdates: _openUpdatePage),
-                const Gap(12),
-                _AboutDocumentationCard(
-                  onOpenDocumentation: _openDocumentationPage,
-                ),
-                const Gap(12),
-                _AboutDiagnosticsCard(onOpenDiagnostics: _openDiagnosticsPage),
-                const Gap(12),
-                _AboutInfoCard(
-                  onOpenTelegram: () =>
-                      _openUri(SettingsAboutPage._telegramUri),
-                  onOpenContact: () => _openUri(SettingsAboutPage._contactUri),
-                ),
-              ],
+              ),
             ),
           ),
         ],
@@ -517,64 +553,57 @@ class _AboutBrandHero extends StatelessWidget {
     return Card(
       key: const ValueKey('about-brand'),
       margin: EdgeInsets.zero,
+      color: cs.primaryContainer,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
       child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        padding: const EdgeInsets.all(14),
+        child: Row(
           children: [
-            Row(
-              children: [
-                Container(
-                  width: 72,
-                  height: 72,
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: cs.primaryContainer,
-                    borderRadius: BorderRadius.circular(22),
+            Container(
+              width: 60,
+              height: 60,
+              padding: const EdgeInsets.all(13),
+              decoration: BoxDecoration(
+                color: cs.onPrimaryContainer.withValues(alpha: .09),
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: ExcludeSemantics(
+                child: SvgPicture.asset(
+                  'assets/images/logo.svg',
+                  key: const ValueKey('about-logo'),
+                  colorFilter: ColorFilter.mode(
+                    cs.onPrimaryContainer,
+                    BlendMode.srcIn,
                   ),
-                  child: ExcludeSemantics(
-                    child: SvgPicture.asset(
-                      'assets/images/logo.svg',
-                      key: const ValueKey('about-logo'),
-                      colorFilter: ColorFilter.mode(
-                        cs.onPrimaryContainer,
-                        BlendMode.srcIn,
-                      ),
+                ),
+              ),
+            ),
+            const Gap(14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Etonify',
+                    style: theme.textTheme.headlineSmall?.copyWith(
+                      color: cs.onPrimaryContainer,
+                      fontWeight: FontWeight.w900,
                     ),
                   ),
-                ),
-                const Gap(16),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Etonify',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.headlineSmall?.copyWith(
-                          fontWeight: FontWeight.w900,
-                        ),
-                      ),
-                      const Gap(4),
-                      Text(
-                        versionLabel,
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          color: cs.onSurfaceVariant,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ],
+                  Text(
+                    l10n.aboutHeroSubtitle,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: cs.onPrimaryContainer,
+                    ),
                   ),
-                ),
-              ],
-            ),
-            const Gap(16),
-            Text(
-              l10n.aboutHeroSubtitle,
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: cs.onSurfaceVariant,
-                height: 1.4,
+                  const Gap(4),
+                  Text(
+                    versionLabel,
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      color: cs.onPrimaryContainer,
+                    ),
+                  ),
+                ],
               ),
             ),
           ],
@@ -584,193 +613,35 @@ class _AboutBrandHero extends StatelessWidget {
   }
 }
 
-class _AboutInfoCard extends StatelessWidget {
-  const _AboutInfoCard({
-    required this.onOpenTelegram,
-    required this.onOpenContact,
-  });
-
-  final VoidCallback onOpenTelegram;
-  final VoidCallback onOpenContact;
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
-    return Card(
-      key: const ValueKey('about-contact-card'),
-      margin: EdgeInsets.zero,
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _AboutOverviewRow(
-            label: l10n.telegramChannelLabel,
-            value: '@etonify',
-            trailingIcon: Icons.open_in_new_rounded,
-            onTap: onOpenTelegram,
-          ),
-          const Divider(height: 1),
-          _AboutOverviewRow(
-            label: l10n.aboutContactLabel,
-            trailingIcon: Icons.forum_outlined,
-            onTap: onOpenContact,
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _AboutOverviewRow extends StatelessWidget {
-  const _AboutOverviewRow({
-    required this.label,
-    this.value,
-    this.trailingIcon,
-    this.onTap,
-  });
-
-  final String label;
-  final String? value;
-  final IconData? trailingIcon;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    return InkWell(
-      onTap: onTap,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 58),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  label,
-                  style: theme.textTheme.bodyLarge?.copyWith(
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
-              ),
-              if (value != null) ...[
-                const Gap(12),
-                Text(
-                  value!,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.end,
-                  style: theme.textTheme.bodyLarge?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ],
-              if (trailingIcon != null) ...[
-                const Gap(8),
-                Icon(trailingIcon, size: 20, color: colors.onSurfaceVariant),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _AboutDocumentationCard extends StatelessWidget {
-  const _AboutDocumentationCard({required this.onOpenDocumentation});
-
-  final VoidCallback onOpenDocumentation;
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
-    return _AboutNavigationCard(
-      icon: Icons.help_outline_rounded,
-      title: l10n.aboutDocumentationTitle,
-      subtitle: l10n.aboutDocumentationSubtitle,
-      onTap: onOpenDocumentation,
-    );
-  }
-}
-
-class _AboutUpdatesCard extends StatelessWidget {
-  const _AboutUpdatesCard({required this.onOpenUpdates});
-
-  final VoidCallback onOpenUpdates;
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
-    return _AboutNavigationCard(
-      icon: Icons.system_update_rounded,
-      title: l10n.updatesTitle,
-      subtitle: l10n.updatesSubtitle,
-      onTap: onOpenUpdates,
-    );
-  }
-}
-
-class _AboutDiagnosticsCard extends StatelessWidget {
-  const _AboutDiagnosticsCard({required this.onOpenDiagnostics});
-
-  final VoidCallback onOpenDiagnostics;
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
-    return _AboutNavigationCard(
-      icon: Icons.memory_rounded,
-      title: l10n.diagnosticsTitle,
-      subtitle: l10n.diagnosticsSubtitle,
-      onTap: onOpenDiagnostics,
-    );
-  }
-}
-
-class _AboutNavigationCard extends StatelessWidget {
-  const _AboutNavigationCard({
+class _AboutLink extends StatelessWidget {
+  const _AboutLink({
     required this.icon,
     required this.title,
-    required this.subtitle,
     required this.onTap,
+    this.subtitle,
+    this.external = false,
   });
 
   final IconData icon;
   final String title;
-  final String subtitle;
+  final String? subtitle;
+  final bool external;
   final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-    return Card(
-      margin: EdgeInsets.zero,
-      child: ListTile(
-        onTap: onTap,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
-        leading: SettingsLeadingIcon(
-          icon: icon,
-          color: cs.onSurfaceVariant,
-          size: 46,
-          iconSize: 22,
-        ),
-        title: Text(
-          title,
-          style: theme.textTheme.titleMedium?.copyWith(
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-        subtitle: Padding(
-          padding: const EdgeInsets.only(top: 4),
-          child: Text(subtitle),
-        ),
-        trailing: const Icon(Icons.chevron_right_rounded),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => ListTile(
+    onTap: onTap,
+    leading: SettingsLeadingIcon(
+      icon: icon,
+      color: Theme.of(context).colorScheme.primary,
+      size: 38,
+    ),
+    title: Text(title),
+    subtitle: subtitle == null ? null : Text(subtitle!),
+    trailing: Icon(
+      external ? Icons.open_in_new_rounded : Icons.chevron_right_rounded,
+    ),
+  );
 }
 
 class _AboutResourcesCard extends StatelessWidget {
@@ -1044,8 +915,8 @@ class _AboutInfoRow extends StatelessWidget {
   }
 }
 
-class _DeveloperCard extends StatelessWidget {
-  const _DeveloperCard({required this.profile, required this.onTap});
+class _DeveloperTile extends StatelessWidget {
+  const _DeveloperTile({required this.profile, required this.onTap});
 
   final DeveloperProfile profile;
   final VoidCallback onTap;
@@ -1053,41 +924,38 @@ class _DeveloperCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Card(
-      margin: EdgeInsets.zero,
-      child: ListTile(
-        onTap: onTap,
-        leading: CircleAvatar(
-          radius: 22,
-          backgroundImage: ResizeImage(
-            AssetImage(profile.avatarAsset),
-            width: 128,
-            height: 128,
+    return ListTile(
+      onTap: onTap,
+      leading: CircleAvatar(
+        radius: 22,
+        backgroundImage: ResizeImage(
+          AssetImage(profile.avatarAsset),
+          width: 128,
+          height: 128,
+        ),
+        backgroundColor: theme.colorScheme.surfaceContainerHighest,
+      ),
+      title: Row(
+        children: [
+          Flexible(
+            child: Text(
+              profile.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
           ),
-          backgroundColor: theme.colorScheme.surfaceContainerHighest,
-        ),
-        title: Row(
-          children: [
-            Flexible(
-              child: Text(
-                profile.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-            const Gap(5),
-            Icon(
-              Icons.verified_rounded,
-              size: 18,
-              color: theme.colorScheme.primary,
-            ),
-          ],
-        ),
-        subtitle: Text(profile.role),
-        trailing: const Icon(Icons.chevron_right_rounded),
-        titleTextStyle: theme.textTheme.titleMedium?.copyWith(
-          fontWeight: FontWeight.w800,
-        ),
+          const Gap(5),
+          Icon(
+            Icons.verified_rounded,
+            size: 18,
+            color: theme.colorScheme.primary,
+          ),
+        ],
+      ),
+      subtitle: Text(profile.role),
+      trailing: const Icon(Icons.chevron_right_rounded),
+      titleTextStyle: theme.textTheme.titleMedium?.copyWith(
+        fontWeight: FontWeight.w800,
       ),
     );
   }

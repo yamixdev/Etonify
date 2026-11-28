@@ -3,11 +3,6 @@ package com.etonify.meow_client.singbox
 import com.etonify.meow_client.MeowApplication
 import org.json.JSONObject
 
-internal enum class ServerNetwork(val key: String) {
-    WIFI("wifi"),
-    MOBILE("mobile"),
-}
-
 internal data class ServerNetworkSnapshot(val network: ServerNetwork, val generation: Long)
 
 internal data class NetworkServerPolicy(
@@ -15,6 +10,7 @@ internal data class NetworkServerPolicy(
     val remember: Boolean = false,
     val configured: Map<ServerNetwork, String> = emptyMap(),
     val remembered: Map<ServerNetwork, String> = emptyMap(),
+    val wifiExceptionsEnabled: Boolean = false,
 ) {
     fun target(network: ServerNetwork?, selectableTags: Set<String>): String? {
         if (!enabled || network == null) return null
@@ -39,6 +35,7 @@ internal data class NetworkServerPolicy(
 
 internal object NetworkServerPreferences {
     private val preferences get() = MeowApplication.application.getSharedPreferences("network_servers", 0)
+    private const val WIFI_EXCEPTIONS_ENABLED = "wifi_exceptions_enabled"
 
     @Synchronized
     fun read(profileId: String): NetworkServerPolicy = NetworkServerPolicy(
@@ -46,7 +43,12 @@ internal object NetworkServerPreferences {
         remember = preferences.getBoolean("remember", false),
         configured = choices(profileId, "configured"),
         remembered = choices(profileId, "remembered"),
+        wifiExceptionsEnabled = preferences.getBoolean(WIFI_EXCEPTIONS_ENABLED, false),
     )
+
+    fun wifiExceptionsActive(): Boolean = with(preferences) {
+        getBoolean("enabled", false) && getBoolean(WIFI_EXCEPTIONS_ENABLED, false)
+    }
 
     private fun choices(profileId: String, source: String): Map<ServerNetwork, String> =
         ServerNetwork.entries.mapNotNull { network ->
@@ -65,6 +67,12 @@ internal object NetworkServerPreferences {
     @Synchronized
     fun setRemember(profileId: String, remember: Boolean): NetworkServerPolicy {
         preferences.edit().putBoolean("remember", remember).apply()
+        return read(profileId)
+    }
+
+    @Synchronized
+    fun setWifiExceptionsEnabled(profileId: String, skip: Boolean): NetworkServerPolicy {
+        preferences.edit().putBoolean(WIFI_EXCEPTIONS_ENABLED, skip).apply()
         return read(profileId)
     }
 

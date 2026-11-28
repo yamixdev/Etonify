@@ -40,6 +40,21 @@ import org.robolectric.util.ReflectionHelpers
 @Config(application = MeowApplication::class, sdk = [28], manifest = Config.NONE,
     shadows = [DefaultInterfaceReassertTest.BindingShadow::class])
 class DefaultInterfaceReassertTest {
+    @Test fun `heartbeat keeps a usable upstream when Android has no active network`() {
+        shadowOf(MeowApplication.connectivity).setActiveNetworkInfo(null)
+        MeowDefaultNetworkMonitor.start()
+        installInterface {}
+        val upstream = ShadowNetwork.newInstance(101)
+        assertEquals(null, MeowApplication.connectivity.activeNetwork)
+        assertEquals(upstream, MeowDefaultNetworkMonitor.selectedVpnUpstream())
+        val generation = notifyGeneration()
+
+        ReflectionHelpers.callInstanceMethod<Unit>(MeowDefaultNetworkMonitor, "heartbeatTick")
+
+        assertEquals(upstream, MeowDefaultNetworkMonitor.selectedVpnUpstream())
+        assertEquals(generation, notifyGeneration())
+    }
+
     @Test fun `same network address change advances generation only once despite forced reassertions`() {
         installInterface {}
         val before = MeowDefaultNetworkMonitor.currentInterfaceState().generation

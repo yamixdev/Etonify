@@ -165,7 +165,7 @@ class RuntimeLifecycleController {
     // release. Keep the Dart RPC deadline longer than the native contract.
     this.stopTimeout = const Duration(seconds: 12),
     this.stopVerificationTimeout = const Duration(seconds: 2),
-    this.stopSettleDelay = const Duration(milliseconds: 200),
+    this.stopSettleDelay = Duration.zero,
     this.healthCheckTimeout = const Duration(seconds: 6),
   }) : _runtime = runtime ?? SingboxRuntimeLifecycleRuntime();
 
@@ -300,42 +300,60 @@ class RuntimeLifecycleController {
       return false;
     }
 
-    // 1. Probe immediate status first: if already confirmed running, return immediately.
-    var lastStatus = const <String, dynamic>{};
-    try {
-      final probeTimeout = initialRemaining < const Duration(seconds: 1)
-          ? initialRemaining
-          : const Duration(seconds: 1);
-      lastStatus = await _runtime.status().timeout(probeTimeout);
-      if (_isStartedRuntimeStatus(lastStatus, useVpn: useVpn)) {
-        AppLogStore.info(
-          'runtime',
-          'runtime start confirmed immediately mode=${lastStatus['mode']} '
-              'generation=${lastStatus['runtimeGeneration']}',
-        );
-        return true;
-      }
-    } catch (error) {
-      AppLogStore.warning(
-        'runtime',
-        'initial status probe during start check was non-fatal: $error',
-      );
-    }
-
-    // 2. Reactively await start event from the runtime event stream.
     final completer = Completer<bool>();
+    var lastStatus = const <String, dynamic>{};
+    var probing = false;
+    var disposed = false;
+    var sawIncompleteRunningEvent = false;
+    var recheckAfterProbe = false;
     StreamSubscription<Map<String, dynamic>>? subscription;
     Timer? fallbackTimer;
+    const followUpProbeTimeout = Duration(milliseconds: 800);
 
-    void completeOnce(bool result) {
-      if (!completer.isCompleted) {
-        completer.complete(result);
+    Future<void> probeStatus(Duration maximumTimeout) async {
+      if (disposed || completer.isCompleted || probing) return;
+      final remaining = deadline.difference(DateTime.now());
+      if (remaining <= Duration.zero) {
+        completer.complete(false);
+        return;
+      }
+      probing = true;
+      try {
+        final status = await _runtime.status().timeout(
+          remaining < maximumTimeout ? remaining : maximumTimeout,
+        );
+        if (disposed || completer.isCompleted) return;
+        lastStatus = status;
+        if (_isStartedRuntimeStatus(status, useVpn: useVpn)) {
+          AppLogStore.info(
+            'runtime',
+            'runtime start confirmed via status mode=${status['mode']} '
+                'generation=${status['runtimeGeneration']}',
+          );
+          completer.complete(true);
+        }
+      } catch (error) {
+        if (!disposed && !completer.isCompleted) {
+          AppLogStore.warning(
+            'runtime',
+            'status probe during start check was non-fatal: $error',
+          );
+        }
+      } finally {
+        probing = false;
+        if (recheckAfterProbe) {
+          recheckAfterProbe = false;
+          unawaited(probeStatus(followUpProbeTimeout));
+        }
       }
     }
 
     try {
+      // A running event can arrive while the first platform status is pending.
+      // Let whichever confirmation arrives first advance startup.
       subscription = _runtime.events.listen(
         (event) {
+          if (completer.isCompleted) return;
           final type = event['type']?.toString() ?? '';
           if (type == pigeon.runtimeEventState) {
             final running = event['running'] == true;
@@ -345,12 +363,26 @@ class RuntimeLifecycleController {
             if (running &&
                 runtimeModeMatches(mode, useVpn: useVpn) &&
                 runtimeGeneration > 0) {
+              if (event['recordedServiceAlive'] == false ||
+                  event['activeRuntimeOwner'] == false) {
+                if (!sawIncompleteRunningEvent) {
+                  // Android can emit running before publishing service
+                  // ownership. Verify again without waiting for the heartbeat.
+                  sawIncompleteRunningEvent = true;
+                  if (probing) {
+                    recheckAfterProbe = true;
+                  } else {
+                    unawaited(probeStatus(followUpProbeTimeout));
+                  }
+                }
+                return;
+              }
               AppLogStore.info(
                 'runtime',
                 'runtime start confirmed via event mode=$mode '
                     'generation=$runtimeGeneration',
               );
-              completeOnce(true);
+              completer.complete(true);
             }
           }
         },
@@ -361,36 +393,11 @@ class RuntimeLifecycleController {
           );
         },
       );
+      unawaited(probeStatus(const Duration(seconds: 1)));
 
       // Low-frequency heartbeat (1.5s) to guard against dropped stream frames
-      fallbackTimer = Timer.periodic(const Duration(milliseconds: 1500), (
-        _,
-      ) async {
-        if (completer.isCompleted) return;
-        final currentRemaining = deadline.difference(DateTime.now());
-        if (currentRemaining <= Duration.zero) {
-          completeOnce(false);
-          return;
-        }
-        try {
-          final status = await _runtime.status().timeout(
-            const Duration(milliseconds: 800),
-          );
-          lastStatus = status;
-          if (_isStartedRuntimeStatus(status, useVpn: useVpn)) {
-            AppLogStore.info(
-              'runtime',
-              'runtime start confirmed via heartbeat poll mode=${status['mode']} '
-                  'generation=${status['runtimeGeneration']}',
-            );
-            completeOnce(true);
-          }
-        } catch (error) {
-          AppLogStore.warning(
-            'runtime',
-            'fallback heartbeat poll failed: $error',
-          );
-        }
+      fallbackTimer = Timer.periodic(const Duration(milliseconds: 1500), (_) {
+        unawaited(probeStatus(followUpProbeTimeout));
       });
 
       final remainingWait = deadline.difference(DateTime.now());
@@ -415,6 +422,7 @@ class RuntimeLifecycleController {
       }
       return confirmed;
     } finally {
+      disposed = true;
       fallbackTimer?.cancel();
       await subscription?.cancel();
     }

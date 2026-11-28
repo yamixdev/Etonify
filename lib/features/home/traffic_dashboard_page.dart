@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/foundation.dart';
 import 'package:gap/gap.dart';
@@ -811,7 +810,7 @@ class _TrafficGraphState extends State<_TrafficGraph>
     with SingleTickerProviderStateMixin {
   late final AnimationController _animation = AnimationController(
     vsync: this,
-    duration: const Duration(seconds: 1),
+    duration: const Duration(milliseconds: 350),
     value: 1,
   );
   List<Offset> _download = const [];
@@ -959,17 +958,43 @@ class _TrafficChartPainter extends CustomPainter {
   final Color downloadColor;
   final Color uploadColor;
   final Color gridColor;
+  late final Paint _gridPaint = Paint()
+    ..color = gridColor
+    ..strokeWidth = 1;
+  late final Paint _downloadPaint = _linePaint(downloadColor, 2.5);
+  late final Paint _uploadPaint = _linePaint(uploadColor, 2);
+  final Paint _fillPaint = Paint();
+  final Path _seriesPath = Path();
+  final Path _areaPath = Path();
+  Rect? _shadeBounds;
+
+  static Paint _linePaint(Color color, double width) => Paint()
+    ..color = color
+    ..strokeWidth = width
+    ..style = PaintingStyle.stroke
+    ..strokeCap = StrokeCap.round
+    ..strokeJoin = StrokeJoin.round;
+
+  void _updateFill(Rect rect) {
+    if (_shadeBounds == rect) return;
+    _shadeBounds = rect;
+    _fillPaint.shader = LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      colors: [
+        downloadColor.withValues(alpha: .18),
+        downloadColor.withValues(alpha: .015),
+      ],
+    ).createShader(rect);
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
     final rect = Rect.fromLTWH(0, 4, size.width, math.max(1, size.height - 8));
     final progress = animation.value;
-    final gridPaint = Paint()
-      ..color = gridColor
-      ..strokeWidth = 1;
     for (var i = 0; i < 3; i++) {
       final y = rect.top + rect.height * i / 2;
-      canvas.drawLine(Offset(rect.left, y), Offset(rect.right, y), gridPaint);
+      canvas.drawLine(Offset(rect.left, y), Offset(rect.right, y), _gridPaint);
     }
     canvas.save();
     canvas.clipRect(Offset.zero & size);
@@ -979,7 +1004,7 @@ class _TrafficChartPainter extends CustomPainter {
       previousDownload,
       download,
       progress,
-      downloadColor,
+      _downloadPaint,
       fill: true,
     );
     _drawSeries(
@@ -988,7 +1013,7 @@ class _TrafficChartPainter extends CustomPainter {
       previousUpload,
       upload,
       progress,
-      uploadColor,
+      _uploadPaint,
       fill: false,
     );
     canvas.restore();
@@ -1000,22 +1025,26 @@ class _TrafficChartPainter extends CustomPainter {
     List<Offset> previous,
     List<Offset> next,
     double progress,
-    Color color, {
+    Paint paint, {
     required bool fill,
   }) {
     if (next.isEmpty) return;
     Offset point(int i) {
-      final target = next[i];
-      final old = previous.isEmpty ? target : previous[i];
-      final x = lerpDouble(old.dx, target.dx, progress)!;
-      final y = lerpDouble(old.dy, target.dy, progress)!;
-      return Offset(rect.left + rect.width * x, rect.bottom - rect.height * y);
+      final target = progress == 1 || previous.isEmpty
+          ? next[i]
+          : Offset.lerp(previous[i], next[i], progress)!;
+      return Offset(
+        rect.left + rect.width * target.dx,
+        rect.bottom - rect.height * target.dy,
+      );
     }
 
     final first = point(0);
-    final path = Path()..moveTo(first.dx, first.dy);
+    final path = _seriesPath
+      ..reset()
+      ..moveTo(first.dx, first.dy);
+    var current = next.length > 1 ? point(1) : first;
     for (var i = 1; i < next.length - 1; i++) {
-      final current = point(i);
       final following = point(i + 1);
       path.quadraticBezierTo(
         current.dx,
@@ -1023,36 +1052,20 @@ class _TrafficChartPainter extends CustomPainter {
         (current.dx + following.dx) / 2,
         (current.dy + following.dy) / 2,
       );
+      current = following;
     }
-    final last = point(next.length - 1);
-    path.lineTo(last.dx, last.dy);
+    path.lineTo(current.dx, current.dy);
     if (fill) {
-      final area = Path.from(path)
-        ..lineTo(last.dx, rect.bottom)
+      _updateFill(rect);
+      final area = _areaPath
+        ..reset()
+        ..addPath(path, Offset.zero)
+        ..lineTo(current.dx, rect.bottom)
         ..lineTo(first.dx, rect.bottom)
         ..close();
-      canvas.drawPath(
-        area,
-        Paint()
-          ..shader = LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              color.withValues(alpha: .18),
-              color.withValues(alpha: .015),
-            ],
-          ).createShader(rect),
-      );
+      canvas.drawPath(area, _fillPaint);
     }
-    canvas.drawPath(
-      path,
-      Paint()
-        ..color = color
-        ..strokeWidth = fill ? 2.5 : 2
-        ..style = PaintingStyle.stroke
-        ..strokeCap = StrokeCap.round
-        ..strokeJoin = StrokeJoin.round,
-    );
+    canvas.drawPath(path, paint);
   }
 
   @override

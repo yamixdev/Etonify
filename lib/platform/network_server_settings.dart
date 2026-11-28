@@ -6,6 +6,7 @@ class NetworkServerSettings {
   NetworkServerSettings._(NetworkServerSettingsMessage value)
     : enabled = value.enabled,
       remember = value.remember,
+      wifiExceptionsEnabled = value.wifiExceptionsEnabled,
       configured = _choices(value.configuredWifi, value.configuredMobile),
       remembered = _choices(value.rememberedWifi, value.rememberedMobile);
 
@@ -13,6 +14,7 @@ class NetworkServerSettings {
 
   final bool enabled;
   final bool remember;
+  final bool wifiExceptionsEnabled;
   final Map<ServerNetwork, String> configured;
   final Map<ServerNetwork, String> remembered;
 
@@ -34,6 +36,13 @@ class NetworkServerSettings {
     bool remember,
   ) async =>
       NetworkServerSettings._(await _api.setRemember(profileId, remember));
+
+  static Future<NetworkServerSettings> setWifiExceptionsEnabled(
+    String profileId,
+    bool skip,
+  ) async => NetworkServerSettings._(
+    await _api.setWifiExceptionsEnabled(profileId, skip),
+  );
 
   static Future<NetworkServerSettings> setConfigured(
     String profileId,

@@ -1,6 +1,6 @@
 import 'dart:async';
-import 'dart:math';
 
+import 'package:meow_client/app/bounded_task_runner.dart';
 import 'package:meow_client/app/subscription_runtime_controller.dart';
 import 'package:meow_client/data/subscription/subscription_store.dart';
 import 'package:meow_client/logging/app_log_store.dart';
@@ -78,7 +78,11 @@ class SubscriptionCoordinator {
       return null;
     }
     final subscription = await _loadSubscription(id);
-    return subscription == null ? null : runtimeFingerprint(subscription);
+    return subscription == null
+        ? null
+        : SubscriptionRuntimeController.runtimeFingerprintInBackground(
+            subscription,
+          );
   }
 
   Future<String> metadataFingerprint() async {
@@ -182,21 +186,11 @@ class SubscriptionCoordinator {
       'auto-refresh begin due=${dueSubscriptions.length} '
           'ids=${dueSubscriptions.map((subscription) => subscription.id).take(6).join(', ')}',
     );
-    final activeBeforeFingerprint = activeSubscription == null
-        ? null
-        : runtimeFingerprint(activeSubscription);
     Subscription? refreshedActiveSubscription;
     final entries = <SubscriptionRefreshEntry>[];
-    final refreshLimit = max(1, min(concurrency, dueSubscriptions.length));
-
-    for (
-      var offset = 0;
-      offset < dueSubscriptions.length;
-      offset += refreshLimit
-    ) {
-      final batch = dueSubscriptions.skip(offset).take(refreshLimit);
-      await Future.wait(
-        batch.map((subscription) async {
+    final results = await runBoundedTasks<void>([
+      for (final subscription in dueSubscriptions)
+        () async {
           try {
             AppLogStore.info(
               'subscription refresh',
@@ -259,8 +253,10 @@ class SubscriptionCoordinator {
                   'backoff=${backoff?.backoffMinutes ?? 0}m: $error',
             );
           }
-        }),
-      );
+        },
+    ], concurrency: concurrency.clamp(1, dueSubscriptions.length));
+    for (final failure in results.whereType<BoundedTaskFailure<void>>()) {
+      Error.throwWithStackTrace(failure.error, failure.stackTrace);
     }
 
     final refreshedActive = refreshedActiveSubscription;
@@ -270,8 +266,11 @@ class SubscriptionCoordinator {
       refreshedActiveSubscription: refreshedActive,
       activeRuntimeChanged:
           refreshedActive != null &&
-          activeBeforeFingerprint != null &&
-          activeBeforeFingerprint != runtimeFingerprint(refreshedActive),
+          activeSubscription != null &&
+          await SubscriptionRuntimeController.runtimeChangedInBackground(
+            activeSubscription,
+            refreshedActive,
+          ),
     );
   }
 

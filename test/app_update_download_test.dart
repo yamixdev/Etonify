@@ -16,11 +16,16 @@ import 'package:meow_client/widgets/app_loading_indicator.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 
 class _UpdatePaths extends PathProviderPlatform {
-  _UpdatePaths(this.root);
+  _UpdatePaths(this.root, {this.failSupportLookup = false});
   final String root;
+  final bool failSupportLookup;
 
   @override
-  Future<String?> getApplicationSupportPath() async => root;
+  Future<String?> getApplicationSupportPath() async {
+    if (failSupportLookup) throw StateError('Update directory unavailable');
+    return root;
+  }
+
   @override
   Future<String?> getApplicationDocumentsPath() async => root;
   @override
@@ -28,6 +33,42 @@ class _UpdatePaths extends PathProviderPlatform {
 }
 
 class _RealHttp extends HttpOverrides {}
+
+class _UpdateDirectoryWithEntries implements Directory {
+  _UpdateDirectoryWithEntries(this.path, this.files);
+
+  @override
+  final String path;
+
+  final List<File> files;
+
+  @override
+  bool existsSync() => true;
+
+  @override
+  Stream<FileSystemEntity> list({
+    bool recursive = false,
+    bool followLinks = true,
+  }) => Stream.fromIterable(files);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _LockedInstaller implements File {
+  _LockedInstaller(this.uri);
+
+  @override
+  final Uri uri;
+
+  @override
+  Future<File> delete({bool recursive = false}) => Future.error(
+    FileSystemException('Installer is locked', uri.toFilePath()),
+  );
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 class _DownloadServer {
   _DownloadServer(this.server) {
@@ -261,6 +302,71 @@ void main() {
     expect(deletionOutcome, isA<StateError>());
   });
 
+  testWidgets('deleting the cached APK restores the download offer', (
+    tester,
+  ) async {
+    final service = AppUpdateService.instance;
+    final navigatorKey = GlobalKey<NavigatorState>();
+    final offer = ValueNotifier<AppUpdateCheckResult?>(null);
+    addTearDown(offer.dispose);
+    server.finish();
+    offer.value = await tester.runAsync(() async {
+      final download = service.startDownload(server.info);
+      await download.completed;
+      return service.checkForUpdates(currentVersion: '0.3.0');
+    });
+    final cachedPath = offer.value!.downloadedFilePath!;
+    var installerLaunches = 0;
+
+    Widget host(Key key) => MaterialApp(
+      navigatorKey: navigatorKey,
+      locale: const Locale('en'),
+      supportedLocales: AppLocalizations.supportedLocales,
+      localizationsDelegates: appLocalizationsDelegates,
+      home: const Scaffold(),
+      builder: (context, child) => AppUpdatePromptHost(
+        key: key,
+        offer: offer,
+        service: service,
+        navigatorKey: navigatorKey,
+        installMode: AppUpdateInstallMode.manual,
+        install: () async {
+          installerLaunches++;
+        },
+        child: child!,
+      ),
+    );
+    await tester.pumpWidget(host(const ValueKey('initial')));
+    await tester.pumpAndSettle();
+    expect(find.text('Update now'), findsOneWidget);
+
+    await tester.runAsync(() async {
+      expect(await service.deleteCachedInstallers(currentVersion: '0.3.0'), 1);
+      expect(File(cachedPath).existsSync(), isFalse);
+    });
+    await tester.pumpAndSettle();
+
+    expect(find.text('Update now'), findsNothing);
+    expect(find.byType(AppUpdateOfferSheet), findsNothing);
+    await tester.pumpWidget(host(const ValueKey('remounted')));
+    await tester.pumpAndSettle();
+    expect(find.text('Update now'), findsNothing);
+    expect(find.byType(AppUpdateOfferSheet), findsNothing);
+    await tester.tap(find.text('Etonify update'));
+    await tester.pumpAndSettle();
+    expect(find.text('Download update'), findsOneWidget);
+    await tester.tap(find.text('Later'));
+    await tester.pumpAndSettle();
+    expect(installerLaunches, 0);
+
+    offer.value = await tester.runAsync(() async {
+      await service.startDownload(server.info).completed;
+      return service.checkForUpdates(currentVersion: '0.3.0');
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('Update now'), findsOneWidget);
+  });
+
   test(
     'channel checks and installed cleanup do not disturb a download',
     () async {
@@ -408,6 +514,165 @@ void main() {
     expect(retry, isNull);
   });
 
+  test('installer launch and cache deletion cannot overlap', () async {
+    final service = AppUpdateService.instance;
+    final held = Completer<void>();
+    final launch = service.launchInstaller(() => held.future);
+    try {
+      await expectLater(
+        service.deleteCachedInstallers(currentVersion: '0.3.0'),
+        throwsStateError,
+      );
+    } finally {
+      held.complete();
+      await launch;
+    }
+
+    final deletion = service.deleteCachedInstallers(currentVersion: '0.3.0');
+    await expectLater(service.launchInstaller(() async {}), throwsStateError);
+    await deletion;
+  });
+
+  test(
+    'explicit cache clearance reports an installer deletion failure',
+    () async {
+      final service = AppUpdateService.instance;
+      final initialRevision = service.installerCacheRevision.value;
+      final updates = Directory('${root.path}${Platform.pathSeparator}updates');
+      final removable = await File.fromUri(
+        updates.uri.resolve('removable.apk'),
+      ).writeAsBytes([1]);
+      final locked = await File.fromUri(
+        updates.uri.resolve('locked.apk'),
+      ).writeAsBytes([2]);
+      final lockedInstaller = _LockedInstaller(locked.uri);
+
+      Future<int> clear(List<File> files) => IOOverrides.runZoned(
+        () => service.deleteCachedInstallers(currentVersion: '0.3.0'),
+        createDirectory: (path) => _UpdateDirectoryWithEntries(path, files),
+      );
+
+      await expectLater(
+        clear([lockedInstaller]),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(locked.existsSync(), isTrue);
+      expect(service.installerCacheRevision.value, initialRevision);
+
+      await expectLater(
+        clear([removable, lockedInstaller]),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(removable.existsSync(), isFalse);
+      expect(locked.existsSync(), isTrue);
+      expect(service.installerCacheRevision.value, initialRevision + 1);
+    },
+  );
+
+  testWidgets('cache deletion errors leave the update page usable', (
+    tester,
+  ) async {
+    late AppUpdateDownloadOperation download;
+    await tester.runAsync(() async {
+      download = AppUpdateService.instance.startDownload(server.info);
+      await server.started.future;
+    });
+    await tester.pumpWidget(
+      const MaterialApp(
+        locale: Locale('en'),
+        supportedLocales: AppLocalizations.supportedLocales,
+        localizationsDelegates: appLocalizationsDelegates,
+        home: SettingsUpdatePage(currentVersion: '0.3.0'),
+      ),
+    );
+    server.finish();
+    await tester.runAsync(() => download.completed);
+    await tester.pumpAndSettle();
+    final deleteInstaller = find.widgetWithText(
+      OutlinedButton,
+      'Delete installer APK',
+    );
+    await tester.ensureVisible(deleteInstaller);
+    await tester.tap(deleteInstaller);
+    await tester.pumpAndSettle();
+    expect(find.text('Delete installer APK?'), findsOneWidget);
+
+    final paths = PathProviderPlatform.instance;
+    PathProviderPlatform.instance = _UpdatePaths(
+      root.path,
+      failSupportLookup: true,
+    );
+    addTearDown(() => PathProviderPlatform.instance = paths);
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(tester.widget<OutlinedButton>(deleteInstaller).onPressed, isNotNull);
+    expect(File(download.progress.filePath!).existsSync(), isTrue);
+  });
+
+  testWidgets('installation choices scroll on a short screen with large text', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 480);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+    await tester.runAsync(() async {
+      await AppUpdateService.instance.loadMetadata();
+      await Hive.box<dynamic>('app_update_state').putAll(
+        AppUpdateMetadata(
+          lastCheckAtMillis: DateTime.now().millisecondsSinceEpoch,
+          lastStatus: AppUpdateStatus.updateAvailable,
+          latestInfo: AppUpdateInfo(
+            version: '0.4.1',
+            tagName: 'v0.4.1',
+            title: 'Etonify 0.4.1',
+            body: '',
+            htmlUrl: '',
+            publishedAt: null,
+            asset: AppUpdateAsset(
+              name: 'Etonify-armeabi-v7a.apk',
+              downloadUrl: 'https://example.com/etonify.apk',
+              sizeBytes: 1024,
+              digestSha256: '0' * 64,
+            ),
+          ),
+        ).toMap(),
+      );
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          locale: Locale('en'),
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: appLocalizationsDelegates,
+          home: SettingsUpdatePage(currentVersion: '0.4.0'),
+        ),
+      );
+      final result = await AppUpdateService.instance.checkForUpdates(
+        currentVersion: '0.4.0',
+      );
+      expect(result.status, AppUpdateStatus.updateAvailable);
+    });
+    await tester.pumpAndSettle();
+    final download = find.text('Download update');
+    await tester.scrollUntilVisible(download, 140);
+    await tester.pumpAndSettle();
+    await tester.tap(download);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Download only'), findsOneWidget);
+    expect(find.text('Download and install'), findsOneWidget);
+    final next = find.widgetWithText(FilledButton, 'Continue');
+    await tester.ensureVisible(next);
+    await tester.pumpAndSettle();
+    expect(next.hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('reopened update page attaches to the active download', (
     tester,
   ) async {
@@ -446,7 +711,10 @@ void main() {
 
     expect(menuDisabled, isTrue);
     expect(server.requests, 1);
-    expect(find.text('Install APK'), findsOneWidget);
+    expect(find.text('Install update'), findsOneWidget);
+    expect(find.text('Update package'), findsOneWidget);
+    expect(find.text('For Android'), findsOneWidget);
+    expect(find.textContaining('test.apk'), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
@@ -532,7 +800,7 @@ void main() {
       await tester.pump();
       final installButton = tester.widget<FilledButton>(
         find.ancestor(
-          of: find.text('Install APK'),
+          of: find.text('Install update'),
           matching: find.byType(FilledButton),
         ),
       );
@@ -551,7 +819,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       final retryButton = tester.widget<FilledButton>(
         find.ancestor(
-          of: find.text('Install APK'),
+          of: find.text('Install update'),
           matching: find.byType(FilledButton),
         ),
       );

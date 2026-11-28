@@ -784,8 +784,7 @@ class AppLocalizationsEn extends AppLocalizations {
       'Version, contributors, help, and diagnostics.';
 
   @override
-  String get aboutHeroSubtitle =>
-      'An Android VPN client we are building to be fast, understandable, and reliable for everyday use.';
+  String get aboutHeroSubtitle => 'VPN client';
 
   @override
   String get aboutContributorsTitle => 'Contributors';
@@ -1100,8 +1099,7 @@ class AppLocalizationsEn extends AppLocalizations {
       'Core, networking, and custom protocols';
 
   @override
-  String get teamDeveloperYamixdevRole =>
-      'Android client, interface, core, and releases';
+  String get teamDeveloperYamixdevRole => 'Etonify client and releases';
 
   @override
   String get teamDeveloperVerificationInfo => 'Etonify contributor.';
@@ -1279,7 +1277,39 @@ class AppLocalizationsEn extends AppLocalizations {
   String get updatesLaterAction => 'Later';
 
   @override
-  String get updatesUniversalApk => 'Universal APK';
+  String get updatesUniversalApk => 'Universal';
+
+  @override
+  String get updatesPackageArm64 => 'ARMv8 (64-bit)';
+
+  @override
+  String get updatesPackageArm32 => 'ARMv7 (32-bit)';
+
+  @override
+  String get updatesPackageAndroid => 'For Android';
+
+  @override
+  String get updatesPackageHelp => 'About this package';
+
+  @override
+  String get updatesPackageArm64Help =>
+      'For devices with a 64-bit ARM processor.';
+
+  @override
+  String get updatesPackageArm32Help =>
+      'For devices with a 32-bit ARM processor.';
+
+  @override
+  String get updatesPackageX64Help =>
+      'For devices and emulators that use 64-bit x86.';
+
+  @override
+  String get updatesPackageUniversalHelp =>
+      'Includes several architectures, so it works on more devices. The file is usually larger.';
+
+  @override
+  String get updatesPackageAndroidHelp =>
+      'Android checks whether this package can be installed on your device.';
 
   @override
   String get updatesEtonifyTitle => 'Etonify update';
@@ -1291,7 +1321,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get updatesCancellingDownload => 'Cancelling download…';
 
   @override
-  String get updatesInstallAction => 'Install APK';
+  String get updatesInstallAction => 'Install update';
 
   @override
   String get updatesUpdateNow => 'Update now';
@@ -1305,14 +1335,14 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get updatesInstallPermissionHint =>
-      'Allow APK installs for Etonify, then tap “Install APK” again.';
+      'Allow installs from Etonify, then tap “Install update” again.';
 
   @override
   String get updatesInstallPermissionTitle => 'Permission required';
 
   @override
   String get updatesInstallPermissionMessage =>
-      'Allow Etonify to install unknown apps before it can open the downloaded APK installer. Without this permission you can only download the file manually.';
+      'Allow Etonify to install apps in Android settings, then return here.';
 
   @override
   String get updatesInstallPermissionOpen => 'Open settings';
@@ -1329,39 +1359,39 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get updatesInstallModeAskSubtitle =>
-      'Etonify will ask whether to download manually or install automatically.';
+      'Choose whether to open the installer after downloading.';
 
   @override
   String get updatesInstallModeManual => 'Manual';
 
   @override
   String get updatesInstallModeManualSubtitle =>
-      'The client downloads the APK and shows an install button.';
+      'Download first and install later.';
 
   @override
   String get updatesInstallModeAuto => 'Automatic';
 
   @override
   String get updatesInstallModeAutoSubtitle =>
-      'The client downloads the APK and opens the Android installer.';
+      'Open the Android installer after downloading.';
 
   @override
   String get updatesInstallMethodTitle =>
       'How should this update be installed?';
 
   @override
-  String get updatesInstallMethodManualTitle => 'Download manually';
+  String get updatesInstallMethodManualTitle => 'Download only';
 
   @override
   String get updatesInstallMethodManualSubtitle =>
-      'The APK is saved in the update cache. You can install it later.';
+      'Install the update later from this screen.';
 
   @override
   String get updatesInstallMethodAutoTitle => 'Download and install';
 
   @override
   String get updatesInstallMethodAutoSubtitle =>
-      'After download, Etonify opens the Android system installer.';
+      'Opens the Android installer when the download finishes.';
 
   @override
   String get updatesInstallMethodRemember => 'Remember this choice';
@@ -1433,11 +1463,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get updatesAvailableTitle => 'Update available';
 
   @override
-  String updatesAvailableSubtitle(String version, String size) {
-    return '$version · $size';
-  }
-
-  @override
   String get updatesAvailableSnack => 'Client update available';
 
   @override
@@ -1461,9 +1486,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get updatesDownloadedTitle => 'Update downloaded';
 
   @override
-  String updatesDownloadedSubtitle(String fileName) {
-    return 'Saved to app update cache: $fileName';
-  }
+  String get updatesDownloadedSubtitle =>
+      'Confirm the update in the Android installer.';
 
   @override
   String get updatesErrorTitle => 'Could not check updates';
@@ -1479,7 +1503,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get updatesLatestVersion => 'Latest version';
 
   @override
-  String get updatesAsset => 'APK';
+  String get updatesAsset => 'Update package';
 
   @override
   String updatesLastChecked(String time) {
@@ -3968,6 +3992,13 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get networkServersRememberDescription =>
       'Save manual selections separately for Wi-Fi and mobile data.';
+
+  @override
+  String get networkServersWifiExceptions => 'Wi-Fi exceptions';
+
+  @override
+  String get networkServersWifiExceptionsDescription =>
+      'When mobile data is available, skip Wi-Fi marked as a car head unit and Wi-Fi without confirmed internet access.';
 
   @override
   String get networkServersKeepCurrent => 'Keep current server';

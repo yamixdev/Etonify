@@ -286,6 +286,7 @@ class AppUpdateCheckResult {
     this.error,
     this.fromCache = false,
     this.downloadedFilePath,
+    this.installerCacheRevision,
   });
 
   final AppUpdateStatus status;
@@ -294,6 +295,7 @@ class AppUpdateCheckResult {
   final String? error;
   final bool fromCache;
   final String? downloadedFilePath;
+  final int? installerCacheRevision;
 }
 
 class AppUpdateDownloadProgress {
@@ -420,11 +422,15 @@ class AppUpdateService {
   final Map<AppUpdateChannel, Future<AppUpdateCheckResult>> _checksInFlight =
       <AppUpdateChannel, Future<AppUpdateCheckResult>>{};
   final Set<Future<void>> _cacheMutations = {};
+  final _installerCacheRevision = ValueNotifier<int>(0);
   AppUpdateDownloadOperation? _activeDownload;
   Future<void>? _automaticSubscriptionApply;
   Future<void>? _installerLaunch;
+  Future<int>? _installerCacheDeletion;
 
   AppUpdateDownloadOperation? get activeDownload => _activeDownload;
+
+  ValueListenable<int> get installerCacheRevision => _installerCacheRevision;
 
   /// Reserve an Android runtime apply after the caller has waited for any
   /// active APK download. Subsequent downloads wait until the apply settles.
@@ -446,6 +452,9 @@ class AppUpdateService {
   Future<void> launchInstaller(Future<void> Function() launch) {
     final active = _installerLaunch;
     if (active != null) return active;
+    if (_installerCacheDeletion != null) {
+      return Future.error(StateError('The update cache is being cleared.'));
+    }
     // Defer the callback so the slot is reserved even for a synchronous launch.
     final operation = Future<void>.microtask(launch).whenComplete(() {
       _installerLaunch = null;
@@ -498,12 +507,31 @@ class AppUpdateService {
     }
     final inFlight = _checksInFlight[channel];
     if (inFlight != null) return inFlight;
-    final operation = _checkForUpdates(
-      currentVersion: currentVersion,
-      currentBuildNumber: currentBuildNumber,
-      manual: manual,
-      channel: channel,
-    );
+    final cacheRevision = _installerCacheRevision.value;
+    final operation =
+        _checkForUpdates(
+          currentVersion: currentVersion,
+          currentBuildNumber: currentBuildNumber,
+          manual: manual,
+          channel: channel,
+        ).then((result) {
+          if (result.status != AppUpdateStatus.downloaded) return result;
+          final installerIsCurrent =
+              cacheRevision == _installerCacheRevision.value;
+          return AppUpdateCheckResult(
+            status: installerIsCurrent
+                ? AppUpdateStatus.downloaded
+                : AppUpdateStatus.updateAvailable,
+            checkedAt: result.checkedAt,
+            info: result.info,
+            error: result.error,
+            fromCache: result.fromCache,
+            downloadedFilePath: installerIsCurrent
+                ? result.downloadedFilePath
+                : null,
+            installerCacheRevision: installerIsCurrent ? cacheRevision : null,
+          );
+        });
     _checksInFlight[channel] = operation;
     return operation.whenComplete(() {
       if (identical(_checksInFlight[channel], operation)) {
@@ -1233,7 +1261,10 @@ class AppUpdateService {
     return work;
   }
 
-  Future<int> _deleteCachedUpdateFiles({String? keepPath}) async {
+  Future<int> _deleteCachedUpdateFiles({
+    String? keepPath,
+    bool explicitlyRequested = false,
+  }) async {
     // Keep the reservation for the entire cleanup call, even if a download
     // completes while directory enumeration is awaiting filesystem events.
     final protectedName = _activeDownload == null
@@ -1242,34 +1273,46 @@ class AppUpdateService {
     final directory = await _updatesDirectory();
     final keep = keepPath?.trim();
     var deleted = 0;
-    if (!directory.existsSync()) return deleted;
-    await for (final entity in directory.list(followLinks: false)) {
-      if (entity is! File) continue;
-      final name = entity.uri.pathSegments.last.toLowerCase();
-      final activeName = _activeDownload == null
-          ? null
-          : sanitizeAssetFileName(
-              _activeDownload!.info.asset.name,
-            ).toLowerCase();
-      if (protectedName != null &&
-          (name == protectedName || name == '$protectedName.part')) {
-        continue;
+    var completed = false;
+    try {
+      if (directory.existsSync()) {
+        await for (final entity in directory.list(followLinks: false)) {
+          if (entity is! File) continue;
+          final name = entity.uri.pathSegments.last.toLowerCase();
+          final activeName = _activeDownload == null
+              ? null
+              : sanitizeAssetFileName(
+                  _activeDownload!.info.asset.name,
+                ).toLowerCase();
+          if (protectedName != null &&
+              (name == protectedName || name == '$protectedName.part')) {
+            continue;
+          }
+          if (name == activeName || name == '$activeName.part') continue;
+          // This directory belongs exclusively to the updater. Do not depend on
+          // a release asset naming convention: older or manually renamed assets
+          // must not survive forever as stale installer files.
+          final matches = name.endsWith('.apk') || name.endsWith('.apk.part');
+          if (!matches) continue;
+          if (keep != null && entity.path == keep) continue;
+          try {
+            await entity.delete();
+            deleted++;
+          } catch (error) {
+            if (error is PathNotFoundException) continue;
+            if (explicitlyRequested) rethrow;
+            AppLogStore.warning(
+              'updates',
+              'Failed to delete cached update APK: $error',
+            );
+          }
+        }
       }
-      if (name == activeName || name == '$activeName.part') continue;
-      // This directory belongs exclusively to the updater. Do not depend on
-      // a release asset naming convention: older or manually renamed assets
-      // must not survive forever as stale installer files.
-      final matches = name.endsWith('.apk') || name.endsWith('.apk.part');
-      if (!matches) continue;
-      if (keep != null && entity.path == keep) continue;
-      try {
-        await entity.delete();
-        deleted++;
-      } catch (error) {
-        AppLogStore.warning(
-          'updates',
-          'Failed to delete cached update APK: $error',
-        );
+      completed = true;
+    } finally {
+      // Notify even if updating Hive later fails or a partial clear throws.
+      if (explicitlyRequested && (completed || deleted > 0)) {
+        _installerCacheRevision.value++;
       }
     }
     return deleted;
@@ -1279,24 +1322,31 @@ class AppUpdateService {
     required String currentVersion,
     int? currentBuildNumber,
   }) {
+    final activeDeletion = _installerCacheDeletion;
+    if (activeDeletion != null) return activeDeletion;
     if (_activeDownload != null) {
       return Future.error(
         StateError('Cannot delete an active update download.'),
       );
     }
-    return _trackCacheMutation(
+    if (_installerLaunch != null) {
+      return Future.error(StateError('An update installer is opening.'));
+    }
+    final deletion = _trackCacheMutation(
       () => _deleteCachedInstallers(
         currentVersion: currentVersion,
         currentBuildNumber: currentBuildNumber,
       ),
-    );
+    ).whenComplete(() => _installerCacheDeletion = null);
+    _installerCacheDeletion = deletion;
+    return deletion;
   }
 
   Future<int> _deleteCachedInstallers({
     required String currentVersion,
     int? currentBuildNumber,
   }) async {
-    final deleted = await _deleteCachedUpdateFiles();
+    final deleted = await _deleteCachedUpdateFiles(explicitlyRequested: true);
     final metadata = await loadMetadata();
     final info = metadata.latestInfo;
     final relation = info == null

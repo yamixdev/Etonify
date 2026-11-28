@@ -784,8 +784,7 @@ class AppLocalizationsRu extends AppLocalizations {
       'Версия, контрибьюторы, справка и диагностика.';
 
   @override
-  String get aboutHeroSubtitle =>
-      'VPN-клиент для Android: быстрый, понятный и надёжный для повседневного использования.';
+  String get aboutHeroSubtitle => 'VPN-клиент';
 
   @override
   String get aboutContributorsTitle => 'Контрибьюторы';
@@ -1098,8 +1097,7 @@ class AppLocalizationsRu extends AppLocalizations {
   String get teamDeveloperDdosxdRole => 'Ядро, сеть и собственные протоколы';
 
   @override
-  String get teamDeveloperYamixdevRole =>
-      'Android-клиент, интерфейс, ядро и релизы';
+  String get teamDeveloperYamixdevRole => 'Клиент Etonify и выпуск обновлений';
 
   @override
   String get teamDeveloperVerificationInfo => 'Участник проекта Etonify.';
@@ -1277,7 +1275,39 @@ class AppLocalizationsRu extends AppLocalizations {
   String get updatesLaterAction => 'Позже';
 
   @override
-  String get updatesUniversalApk => 'Универсальный APK';
+  String get updatesUniversalApk => 'Универсальный';
+
+  @override
+  String get updatesPackageArm64 => 'ARMv8 (64 бита)';
+
+  @override
+  String get updatesPackageArm32 => 'ARMv7 (32 бита)';
+
+  @override
+  String get updatesPackageAndroid => 'Для Android';
+
+  @override
+  String get updatesPackageHelp => 'О пакете обновления';
+
+  @override
+  String get updatesPackageArm64Help =>
+      'Для устройств с 64-битным процессором ARM.';
+
+  @override
+  String get updatesPackageArm32Help =>
+      'Для устройств с 32-битным процессором ARM.';
+
+  @override
+  String get updatesPackageX64Help =>
+      'Для устройств и эмуляторов с 64-битным процессором x86.';
+
+  @override
+  String get updatesPackageUniversalHelp =>
+      'Включает несколько архитектур и подходит большему числу устройств. Такой файл обычно больше.';
+
+  @override
+  String get updatesPackageAndroidHelp =>
+      'Android проверит, можно ли установить этот пакет на вашем устройстве.';
 
   @override
   String get updatesEtonifyTitle => 'Обновление Etonify';
@@ -1289,7 +1319,7 @@ class AppLocalizationsRu extends AppLocalizations {
   String get updatesCancellingDownload => 'Отменяем скачивание…';
 
   @override
-  String get updatesInstallAction => 'Установить APK';
+  String get updatesInstallAction => 'Установить обновление';
 
   @override
   String get updatesUpdateNow => 'Обновить сейчас';
@@ -1303,14 +1333,14 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get updatesInstallPermissionHint =>
-      'Разрешите установку APK для Etonify, затем нажмите «Установить APK» ещё раз.';
+      'Разрешите установку приложений из Etonify, затем снова нажмите «Установить обновление».';
 
   @override
   String get updatesInstallPermissionTitle => 'Нужно разрешение';
 
   @override
   String get updatesInstallPermissionMessage =>
-      'Чтобы Etonify мог открыть установку скачанного APK, разрешите установку неизвестных приложений для клиента. Без этого можно только скачать файл вручную.';
+      'Разрешите Etonify установку приложений в настройках Android, затем вернитесь сюда.';
 
   @override
   String get updatesInstallPermissionOpen => 'Открыть настройки';
@@ -1327,38 +1357,38 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get updatesInstallModeAskSubtitle =>
-      'Перед скачиванием Etonify предложит ручную или автоматическую установку.';
+      'Выбирайте, открывать ли установщик после загрузки.';
 
   @override
   String get updatesInstallModeManual => 'Вручную';
 
   @override
   String get updatesInstallModeManualSubtitle =>
-      'Клиент скачает APK и покажет кнопку установки.';
+      'Скачать сейчас, установить позже.';
 
   @override
   String get updatesInstallModeAuto => 'Автоматически';
 
   @override
   String get updatesInstallModeAutoSubtitle =>
-      'Клиент скачает APK и сразу откроет системный установщик.';
+      'Открыть установщик Android после загрузки.';
 
   @override
   String get updatesInstallMethodTitle => 'Как установить обновление?';
 
   @override
-  String get updatesInstallMethodManualTitle => 'Скачать вручную';
+  String get updatesInstallMethodManualTitle => 'Только скачать';
 
   @override
   String get updatesInstallMethodManualSubtitle =>
-      'APK сохранится в кэше обновлений. Установку можно запустить позже.';
+      'Установить обновление можно позже с этого экрана.';
 
   @override
   String get updatesInstallMethodAutoTitle => 'Скачать и установить';
 
   @override
   String get updatesInstallMethodAutoSubtitle =>
-      'После загрузки Etonify сразу откроет системный установщик Android.';
+      'После загрузки откроется установщик Android.';
 
   @override
   String get updatesInstallMethodRemember => 'Запомнить выбор';
@@ -1429,11 +1459,6 @@ class AppLocalizationsRu extends AppLocalizations {
   String get updatesAvailableTitle => 'Доступно обновление';
 
   @override
-  String updatesAvailableSubtitle(String version, String size) {
-    return '$version · $size';
-  }
-
-  @override
   String get updatesAvailableSnack => 'Доступно обновление клиента';
 
   @override
@@ -1457,9 +1482,8 @@ class AppLocalizationsRu extends AppLocalizations {
   String get updatesDownloadedTitle => 'Обновление скачано';
 
   @override
-  String updatesDownloadedSubtitle(String fileName) {
-    return 'Сохранено в кэше обновлений: $fileName';
-  }
+  String get updatesDownloadedSubtitle =>
+      'Подтвердите обновление в установщике Android.';
 
   @override
   String get updatesErrorTitle => 'Не удалось проверить обновления';
@@ -1475,7 +1499,7 @@ class AppLocalizationsRu extends AppLocalizations {
   String get updatesLatestVersion => 'Новая версия';
 
   @override
-  String get updatesAsset => 'APK';
+  String get updatesAsset => 'Пакет обновления';
 
   @override
   String updatesLastChecked(String time) {
@@ -3973,6 +3997,13 @@ class AppLocalizationsRu extends AppLocalizations {
   @override
   String get networkServersRememberDescription =>
       'Сохранять ручной выбор отдельно для Wi-Fi и мобильной сети.';
+
+  @override
+  String get networkServersWifiExceptions => 'Исключения для Wi-Fi';
+
+  @override
+  String get networkServersWifiExceptionsDescription =>
+      'При доступной мобильной сети VPN пропускает Wi-Fi автомобильной системы и Wi-Fi без подтверждённого интернета.';
 
   @override
   String get networkServersKeepCurrent => 'Оставлять текущий сервер';

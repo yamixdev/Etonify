@@ -1082,6 +1082,7 @@ class NetworkServerSettingsMessage {
   NetworkServerSettingsMessage({
     required this.enabled,
     required this.remember,
+    required this.wifiExceptionsEnabled,
     this.configuredWifi,
     this.configuredMobile,
     this.rememberedWifi,
@@ -1091,6 +1092,8 @@ class NetworkServerSettingsMessage {
   bool enabled;
 
   bool remember;
+
+  bool wifiExceptionsEnabled;
 
   String? configuredWifi;
 
@@ -1104,6 +1107,7 @@ class NetworkServerSettingsMessage {
     return <Object?>[
       enabled,
       remember,
+      wifiExceptionsEnabled,
       configuredWifi,
       configuredMobile,
       rememberedWifi,
@@ -1120,10 +1124,11 @@ class NetworkServerSettingsMessage {
     return NetworkServerSettingsMessage(
       enabled: result[0]! as bool,
       remember: result[1]! as bool,
-      configuredWifi: result[2] as String?,
-      configuredMobile: result[3] as String?,
-      rememberedWifi: result[4] as String?,
-      rememberedMobile: result[5] as String?,
+      wifiExceptionsEnabled: result[2]! as bool,
+      configuredWifi: result[3] as String?,
+      configuredMobile: result[4] as String?,
+      rememberedWifi: result[5] as String?,
+      rememberedMobile: result[6] as String?,
     );
   }
 
@@ -1139,6 +1144,7 @@ class NetworkServerSettingsMessage {
     }
     return _deepEquals(enabled, other.enabled) &&
         _deepEquals(remember, other.remember) &&
+        _deepEquals(wifiExceptionsEnabled, other.wifiExceptionsEnabled) &&
         _deepEquals(configuredWifi, other.configuredWifi) &&
         _deepEquals(configuredMobile, other.configuredMobile) &&
         _deepEquals(rememberedWifi, other.rememberedWifi) &&
@@ -1151,7 +1157,7 @@ class NetworkServerSettingsMessage {
 
   @override
   String toString() {
-    return 'NetworkServerSettingsMessage(enabled: $enabled, remember: $remember, configuredWifi: $configuredWifi, configuredMobile: $configuredMobile, rememberedWifi: $rememberedWifi, rememberedMobile: $rememberedMobile)';
+    return 'NetworkServerSettingsMessage(enabled: $enabled, remember: $remember, wifiExceptionsEnabled: $wifiExceptionsEnabled, configuredWifi: $configuredWifi, configuredMobile: $configuredMobile, rememberedWifi: $rememberedWifi, rememberedMobile: $rememberedMobile)';
   }
 }
 
@@ -1326,6 +1332,30 @@ class NetworkServerHostApi {
     );
     final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
       <Object?>[profileId, remember],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return pigeonVar_replyValue! as NetworkServerSettingsMessage;
+  }
+
+  Future<NetworkServerSettingsMessage> setWifiExceptionsEnabled(
+    String profileId,
+    bool skip,
+  ) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.meow_client.NetworkServerHostApi.setWifiExceptionsEnabled$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[profileId, skip],
     );
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
 

@@ -23,7 +23,11 @@ internal object NetworkServerChannel : NetworkServerHostApi {
         callback: (Result<NetworkServerSettingsMessage>) -> Unit,
     ) {
         MeowBoxService.updateNetworkServerPolicy(
-            update = { NetworkServerPreferences.setEnabled(profileId, enabled) },
+            update = {
+                NetworkServerPreferences.setEnabled(profileId, enabled).also {
+                    if (it.wifiExceptionsEnabled) MeowDefaultNetworkMonitor.refreshPhysicalDefault()
+                }
+            },
             callback = policyResult(callback),
         )
     }
@@ -37,6 +41,19 @@ internal object NetworkServerChannel : NetworkServerHostApi {
             update = { NetworkServerPreferences.setRemember(profileId, remember) },
             callback = policyResult(callback),
         )
+    }
+
+    override fun setWifiExceptionsEnabled(
+        profileId: String,
+        skip: Boolean,
+        callback: (Result<NetworkServerSettingsMessage>) -> Unit,
+    ) {
+        val result = runCatching {
+            NetworkServerPreferences.setWifiExceptionsEnabled(profileId, skip).also {
+                MeowDefaultNetworkMonitor.refreshPhysicalDefault()
+            }
+        }
+        policyResult(callback)(result)
     }
 
     override fun setConfigured(
@@ -109,5 +126,6 @@ internal object NetworkServerChannel : NetworkServerHostApi {
         configuredMobile = configured[ServerNetwork.MOBILE],
         rememberedWifi = remembered[ServerNetwork.WIFI],
         rememberedMobile = remembered[ServerNetwork.MOBILE],
+        wifiExceptionsEnabled = wifiExceptionsEnabled,
     )
 }

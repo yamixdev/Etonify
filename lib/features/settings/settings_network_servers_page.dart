@@ -176,6 +176,22 @@ class _SettingsNetworkServersPageState
                             ),
                           ),
                   ),
+                  SwitchListTile(
+                    title: Text(l10n.networkServersWifiExceptions),
+                    subtitle: Text(
+                      l10n.networkServersWifiExceptionsDescription,
+                    ),
+                    value: settings.wifiExceptionsEnabled,
+                    onChanged: _busy || !settings.enabled
+                        ? null
+                        : (value) => _update(
+                            () =>
+                                NetworkServerSettings.setWifiExceptionsEnabled(
+                                  _profileId,
+                                  value,
+                                ),
+                          ),
+                  ),
                   if (_profileId.isEmpty)
                     ListTile(title: Text(l10n.noSubscriptions))
                   else

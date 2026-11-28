@@ -85,29 +85,53 @@ class _ChangelogPageState extends State<ChangelogPage> {
       appBar: AppBar(title: Text(l10n.updatesReleaseNotesTitle)),
       body: ListView(
         padding: EdgeInsets.fromLTRB(
-          10,
+          16,
           progressiveHeaderTopPadding(context, 8),
-          10,
+          16,
           MediaQuery.paddingOf(context).bottom + 24,
         ),
         children: [
-          if (_body case final body?) ...[
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 18),
-              child: Text(
-                widget.initialInfo?.displayVersion ?? widget.currentVersion,
-                style: theme.textTheme.titleMedium?.copyWith(
-                  color: cs.onSurfaceVariant,
-                  fontWeight: FontWeight.w700,
-                ),
+          Material(
+            color: cs.secondaryContainer,
+            borderRadius: BorderRadius.circular(24),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              child: Row(
+                children: [
+                  Icon(Icons.article_outlined, color: cs.onSecondaryContainer),
+                  const Gap(12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          widget.initialInfo == null
+                              ? l10n.updatesCurrentVersion
+                              : l10n.updatesLatestVersion,
+                          style: theme.textTheme.labelLarge?.copyWith(
+                            color: cs.onSecondaryContainer,
+                          ),
+                        ),
+                        Text(
+                          widget.initialInfo?.displayVersion ??
+                              widget.currentVersion,
+                          style: theme.textTheme.titleLarge?.copyWith(
+                            color: cs.onSecondaryContainer,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
             ),
-            const Gap(8),
+          ),
+          const Gap(10),
+          if (_body case final body?) ...[
             if (_contentReady)
               ReleaseNotesCard(
                 body: body,
                 showHeading: false,
-                useCard: false,
                 limitBody: false,
                 allowImages: true,
               )

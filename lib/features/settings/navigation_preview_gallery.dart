@@ -78,9 +78,6 @@ class NavigationPreviewGallery extends StatelessWidget {
                     key: ValueKey('navigation-preview-${option.id}'),
                     width: width,
                     label: option.label,
-                    badge: option.id == 'floating'
-                        ? l10n.navigationExperimentalBadge
-                        : null,
                     selected:
                         mode == option.mode &&
                         (mode == HomeNavigationMode.panel ||
@@ -108,7 +105,6 @@ class _NavigationCard extends StatelessWidget {
     super.key,
     required this.width,
     required this.label,
-    required this.badge,
     required this.selected,
     required this.onTap,
     required this.child,
@@ -116,7 +112,6 @@ class _NavigationCard extends StatelessWidget {
 
   final double width;
   final String label;
-  final String? badge;
   final bool selected;
   final VoidCallback? onTap;
   final Widget child;
@@ -130,7 +125,7 @@ class _NavigationCard extends StatelessWidget {
       selected: selected,
       enabled: onTap != null,
       inMutuallyExclusiveGroup: true,
-      label: badge == null ? label : '$label, $badge',
+      label: label,
       child: SizedBox(
         width: width,
         child: Material(
@@ -152,30 +147,13 @@ class _NavigationCard extends StatelessWidget {
                   Expanded(child: child),
                   Padding(
                     padding: const EdgeInsets.all(10),
-                    child: Wrap(
-                      alignment: WrapAlignment.center,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      spacing: 6,
-                      runSpacing: 4,
-                      children: [
-                        Text(
-                          label,
-                          textAlign: TextAlign.center,
-                          style: theme.textTheme.labelLarge?.copyWith(
-                            color: selected ? cs.primary : cs.onSurface,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        if (badge != null)
-                          Tooltip(
-                            message: badge!,
-                            child: Icon(
-                              Icons.science_outlined,
-                              size: 18,
-                              color: cs.onSurfaceVariant,
-                            ),
-                          ),
-                      ],
+                    child: Text(
+                      label,
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.labelLarge?.copyWith(
+                        color: selected ? cs.primary : cs.onSurface,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
                 ],

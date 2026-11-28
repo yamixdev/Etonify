@@ -1032,7 +1032,15 @@ Future<SingboxConfigBuildResult> buildSingboxConfigInBackground(
   );
 }
 
-SingboxConfigBuildResult buildSingboxConfig(SingboxConfigBuildInput input) {
+SingboxConfigBuildResult buildSingboxConfig(SingboxConfigBuildInput input) =>
+    _buildSingboxConfig(input).result;
+
+({
+  SingboxConfigBuildResult result,
+  Map<String, dynamic> runtimeConfig,
+  String json,
+})
+_buildSingboxConfig(SingboxConfigBuildInput input) {
   final validation = validateStartupOutbounds(
     StartupValidationInput(
       subscription: input.activeSubscription,
@@ -1106,7 +1114,7 @@ SingboxConfigBuildResult buildSingboxConfig(SingboxConfigBuildInput input) {
   ).buildPlan();
   final config = plan.config;
   final profile = input.activeSubscription;
-  final configJson = jsonEncode({
+  final runtimeConfig = <String, dynamic>{
     if (input.includeAndroidProfileId && profile != null) ...{
       androidVpnProfileConfigKey: profile.id,
       _androidVpnServerLabelsConfigKey: {
@@ -1116,7 +1124,8 @@ SingboxConfigBuildResult buildSingboxConfig(SingboxConfigBuildInput input) {
       },
     },
     ...config,
-  });
+  };
+  final configJson = jsonEncode(runtimeConfig);
   final outputConfigPath = input.outputConfigPath?.trim();
   final writtenConfigPath = outputConfigPath == null || outputConfigPath.isEmpty
       ? null
@@ -1135,7 +1144,7 @@ SingboxConfigBuildResult buildSingboxConfig(SingboxConfigBuildInput input) {
               plan.trafficRuleOverridesByRouteIndex,
           trafficRuleOverridesByDnsIndex: plan.trafficRuleOverridesByDnsIndex,
         );
-  return SingboxConfigBuildResult(
+  final result = SingboxConfigBuildResult(
     plan: resultPlan,
     configJson: shouldReturnConfig ? configJson : '',
     configPath: writtenConfigPath,
@@ -1151,6 +1160,7 @@ SingboxConfigBuildResult buildSingboxConfig(SingboxConfigBuildInput input) {
         invalidOutboundTags.contains(input.selectedProxyTag),
     startableOutboundCount: validation.startableCount,
   );
+  return (result: result, runtimeConfig: runtimeConfig, json: configJson);
 }
 
 String _writeConfigJsonAtomically(String path, String configJson) {

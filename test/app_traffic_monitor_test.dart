@@ -224,6 +224,19 @@ void main() {
       },
     );
 
+    test('identical idle events share the traffic update interval', () {
+      monitor.openDashboard();
+      final event = {'downlink': 0, 'uplink': 0, 'trafficAvailable': true};
+      monitor.applyStatus(monitor.reduceRuntimeStatus(event));
+
+      monitor.handleTrafficStatusEvent(event);
+      monitor.handleTrafficStatusEvent(event);
+      expect(monitor.samplesCount, 1);
+
+      monitor.flushPendingTrafficStatusEvent();
+      expect(monitor.samplesCount, 2);
+    });
+
     test('suspendForegroundWork cancels timers and pending events', () {
       monitor.suspendForegroundWork();
       expect(monitor.isTrafficDashboardOpen, isFalse);

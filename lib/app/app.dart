@@ -237,8 +237,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
   final ActiveProxyIpController _activeProxyIpController =
       ActiveProxyIpController();
   late final AppBootstrapController _bootstrapController;
-  final RuntimeLifecycleController _runtimeLifecycle =
-      RuntimeLifecycleController();
+  late final RuntimeLifecycleController _runtimeLifecycle;
   final RuntimeConnectionController _runtimeConnection =
       RuntimeConnectionController();
   final RuntimeIntentController _runtimeIntent = RuntimeIntentController();
@@ -2204,7 +2203,8 @@ class _MeowClientState extends ConsumerState<MeowClient>
 
   void _ensureActiveLookupCaches() {
     final subscription = _activeSubscription;
-    if (identical(subscription, _activeLookupSubscription)) {
+    final previous = _activeLookupSubscription;
+    if (identical(subscription, previous)) {
       return;
     }
     _activeLookupSubscription = subscription;
@@ -2212,6 +2212,11 @@ class _MeowClientState extends ConsumerState<MeowClient>
       _activeVisibleOutboundsLookup = const [];
       _activeOutboundByTagLookup = const {};
       _activeGroupByTagLookup = const {};
+      return;
+    }
+    if (previous != null &&
+        identical(previous.outbounds, subscription.outbounds) &&
+        identical(previous.groups, subscription.groups)) {
       return;
     }
     final visibleOutbounds = <Outbound>[];
@@ -2455,6 +2460,9 @@ class _MeowClientState extends ConsumerState<MeowClient>
     });
     ref.read(appSettingsProvider);
     _singboxRuntime = ref.read(singboxRuntimeProvider);
+    _runtimeLifecycle = RuntimeLifecycleController(
+      runtime: SingboxRuntimeLifecycleRuntime(_singboxRuntime),
+    );
     _appUpdateService = ref.read(appUpdateServiceProvider);
     _russiaRouteDataService = ref.read(russiaRouteDataServiceProvider);
     _vpnLifecycleCommands = ref.read(vpnLifecycleCommandsProvider);
@@ -3058,9 +3066,6 @@ class _MeowClientState extends ConsumerState<MeowClient>
     }
 
     _haptic();
-    final beforeFingerprint = _subscriptionCoordinator.runtimeFingerprint(
-      subscription,
-    );
     setState(() {
       _activeProfileRefreshInFlight = true;
     });
@@ -3075,26 +3080,13 @@ class _MeowClientState extends ConsumerState<MeowClient>
         slowMessage: l10n.subscriptionOperationSlowWarning,
         timeoutMessage: l10n.subscriptionOperationTimeout,
       );
-      final afterFingerprint = _subscriptionCoordinator.runtimeFingerprint(
-        updated,
-      );
-      final runtimeChanged = beforeFingerprint != afterFingerprint;
-      final preferredTag = _validSelectedProxyTagForSubscription(
-        updated,
-        _selectedProxyTag,
-      );
-      await _reloadSubscriptions(
-        preferredSubscriptionId: updated.id,
-        preferredProxyTag: preferredTag,
-        resetRuntimeState: runtimeChanged,
-        restartRuntimeOnApply: _connected && runtimeChanged,
-        urlTestAfterApply: _connected && runtimeChanged,
-      );
+      await _reloadRefreshedActiveSubscription(subscription, updated);
       if (!mounted) {
         return;
       }
       _showAppSnackBar(l10n.activeSubscriptionRefreshComplete(updated.name));
-      if (!SubscriptionStore.isLocalFileImportUrl(updated.url)) {
+      if (_activeProfileId == updated.id &&
+          !SubscriptionStore.isLocalFileImportUrl(updated.url)) {
         await _offerLikelyHwidFix(updated);
       }
     } catch (error) {
@@ -3108,6 +3100,49 @@ class _MeowClientState extends ConsumerState<MeowClient>
         });
       }
     }
+  }
+
+  Future<void> _reloadRefreshedActiveSubscription(
+    Subscription before,
+    Subscription updated,
+  ) async {
+    if (!mounted || _activeProfileId != updated.id) return;
+    final runtimeChanged =
+        await SubscriptionRuntimeController.runtimeChangedInBackground(
+          before,
+          updated,
+        );
+    if (!mounted || _activeProfileId != updated.id) return;
+    // Labels and country policy can change the generated config without
+    // changing the runtime fingerprint used to decide whether to restart.
+    final applyRuntime =
+        runtimeChanged ||
+        before.payloadRevision.isEmpty ||
+        before.payloadRevision != updated.payloadRevision ||
+        before.markAllServersRussia != updated.markAllServersRussia ||
+        !listEquals(
+          [
+            for (final chain in before.proxyChains)
+              (chain.name, chain.targetName, chain.targetCountry),
+          ],
+          [
+            for (final chain in updated.proxyChains)
+              (chain.name, chain.targetName, chain.targetCountry),
+          ],
+        );
+    await _reloadSubscriptions(
+      expectedActiveProfileId: updated.id,
+      preferredSubscriptionId: updated.id,
+      preferredProxyTag: _validSelectedProxyTagForSubscription(
+        updated,
+        _selectedProxyTag,
+      ),
+      applyRuntime: applyRuntime,
+      logSkippedRuntimeConfig: false,
+      resetRuntimeState: runtimeChanged,
+      restartRuntimeOnApply: _connected && runtimeChanged,
+      urlTestAfterApply: _connected && runtimeChanged,
+    );
   }
 
   String _validSelectedProxyTagForSubscription(
@@ -3197,10 +3232,6 @@ class _MeowClientState extends ConsumerState<MeowClient>
     if (current == null) {
       return;
     }
-    final wasActive = current.id == _activeProfileId;
-    final beforeFingerprint = _subscriptionCoordinator.runtimeFingerprint(
-      current,
-    );
     final info = current.info ?? const SubscriptionInfo();
     await SubscriptionStore.saveMetadata(
       current.copyWith(info: info.copyWith(requireHwid: true)),
@@ -3223,24 +3254,13 @@ class _MeowClientState extends ConsumerState<MeowClient>
       slowMessage: l10n.subscriptionOperationSlowWarning,
       timeoutMessage: l10n.subscriptionOperationTimeout,
     );
-    final runtimeChanged =
-        wasActive &&
-        beforeFingerprint !=
-            _subscriptionCoordinator.runtimeFingerprint(updated);
-    await _reloadSubscriptions(
-      preferredSubscriptionId: updated.id,
-      preferredProxyTag: wasActive
-          ? _validSelectedProxyTagForSubscription(updated, _selectedProxyTag)
-          : null,
-      resetRuntimeState: runtimeChanged,
-      restartRuntimeOnApply: _connected && runtimeChanged,
-      urlTestAfterApply: _connected && runtimeChanged,
-    );
+    await _reloadRefreshedActiveSubscription(current, updated);
     if (!mounted) {
       return;
     }
     _showAppSnackBar(l10n.subscriptionHwidEnabledAndUpdated);
-    if (SubscriptionStore.likelyRequiresHwidEnable(updated)) {
+    if (_activeProfileId == updated.id &&
+        SubscriptionStore.likelyRequiresHwidEnable(updated)) {
       unawaited(_offerLikelyHwidFix(updated));
     }
   }
@@ -4400,7 +4420,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
     _autoRefreshInFlight = true;
     try {
       final activeBefore = _activeSubscription;
-      const refreshLimit = 1;
+      const refreshLimit = 2;
       final result = await _subscriptionCoordinator.refreshDue(
         subscriptions: _subscriptions,
         activeSubscription: activeBefore,
@@ -4641,6 +4661,10 @@ class _MeowClientState extends ConsumerState<MeowClient>
       );
       return;
     }
+    if (_connectionPhase == AppConnectionPhase.connected) {
+      await _stopRuntime(reason: 'toggle_connection');
+      return;
+    }
     final runtimeStateKnown = await _syncRuntimeState();
     if (!mounted || (!runtimeStateKnown && !_connected && !_starting)) return;
     if (_runtimeActiveOrRequested) {
@@ -4682,9 +4706,6 @@ class _MeowClientState extends ConsumerState<MeowClient>
     _groupUrlTestScheduler.cancel();
     _activeProxyIpController.cancelPending();
     _networkRecovery.cancelDecision();
-    await _latencyCoordinator.cancelAndWait(
-      maxWait: const Duration(seconds: 2),
-    );
     if (mounted) {
       setState(() {
         _setConnectionPhase(AppConnectionPhase.stopping);
@@ -4692,6 +4713,9 @@ class _MeowClientState extends ConsumerState<MeowClient>
     } else {
       _setConnectionPhase(AppConnectionPhase.stopping);
     }
+    await _latencyCoordinator.cancelAndWait(
+      maxWait: const Duration(seconds: 2),
+    );
 
     final stopped = await _runtimeLifecycle.stopRuntime(reason: reason);
     if (!mounted) {
@@ -5026,22 +5050,17 @@ class _MeowClientState extends ConsumerState<MeowClient>
     }
 
     final previousTag = _selectedProxyTag;
-    final previousProxy = _displayProxyForSelectedTag(previousTag);
-    final requestedProxy = _displayProxyForSelectedTag(tag);
+    final previousPendingTag = _proxySelection.pendingRuntimeSelectTag;
     AppLogStore.info(
       'proxy',
       'user requested new outbound '
           'from=${previousTag.isEmpty ? '<none>' : previousTag}'
-          '${previousProxy == null ? '' : ' (${previousProxy.displayName})'} '
-          'to=$tag'
-          '${requestedProxy == null ? '' : ' (${requestedProxy.displayName})'} '
+          ' to=$tag '
           'subscription=${activeSubscription.id} '
           'connected=$_connected',
     );
     _haptic();
-    final updatedSubscription = _withSelectedOutbound(activeSubscription, tag);
     _runtimeOperations.beginSelection(tag);
-    _resetActiveProxyIpState(rebuild: false);
     final selectInRuntime = _proxySelection.runtimeSelectionUpdatesAllowed(
       connected: _connected,
       connectionStable: _connectionPhase == AppConnectionPhase.connected,
@@ -5051,6 +5070,9 @@ class _MeowClientState extends ConsumerState<MeowClient>
         ? _beginRuntimeProxySelectionGuard(tag, previousTag)
         : _beginLocalProxySelection();
     final requireRuntimeConfirmation = selectInRuntime && Platform.isAndroid;
+    if (requireRuntimeConfirmation) {
+      _activeProxyIpController.cancelPending();
+    }
     if (Platform.isAndroid &&
         !_runtimeActiveOrRequested &&
         !_runtimeIntent.explicitStopInProgress) {
@@ -5063,46 +5085,35 @@ class _MeowClientState extends ConsumerState<MeowClient>
         }),
       );
     }
-    setState(() {
-      if (requireRuntimeConfirmation) return;
-      _subscriptions = _replaceSubscription(updatedSubscription);
-      _activeLookupSubscription = null;
-      _selectedProxyTag = tag;
-      _displayProxyCache =
-          _displayProxyForSelectedTag(tag) ?? _displayProxyCache;
-    });
-    // A selection changes at most the old and the new visible rows. Rebuilding
-    // every proxy summary here turns a Wi-Fi/LTE handover plus one tap into a
-    // multi-thousand-row synchronous allocation burst.
-    final selectedActiveOutboundTag = _currentResolvedActiveOutboundTag();
-    final logicalSession = _offlineUrlTestSession;
-    if (_offlineProbeRunning &&
-        logicalSession != null &&
-        !logicalSession.isTerminal &&
-        selectedActiveOutboundTag != null &&
-        logicalSession.pendingTags.contains(selectedActiveOutboundTag)) {
-      unawaited(() async {
-        await _latencyCoordinator.runTarget(
-          targetOutboundTag: selectedActiveOutboundTag,
-          reason: 'offline_selection_priority',
-          force: false,
-        );
-      }());
-    }
-    _publishProxyRuntimeVisualStatesForTags(<String>{
-      previousTag,
-      tag,
-      ?selectedActiveOutboundTag,
-    });
-    _scheduleVpnNotificationSync();
-    AppLogStore.info(
-      'proxy',
-      'local selected outbound updated tag=$tag '
-          'display=${_displayProxyCache?.displayName ?? tag}',
-    );
-    unawaited(_syncQuickSettingsTileLabel());
-    _saveStateSoon();
     if (!requireRuntimeConfirmation) {
+      final updatedSubscription = _withSelectedOutbound(
+        activeSubscription,
+        tag,
+      );
+      setState(() {
+        _subscriptions = _replaceSubscription(updatedSubscription);
+        _selectedProxyTag = tag;
+        _displayProxyCache =
+            _displayProxyForSelectedTag(tag) ?? _displayProxyCache;
+      });
+      _resetActiveProxyIpState(rebuild: false);
+      final logicalSession = _offlineUrlTestSession;
+      if (_offlineProbeRunning &&
+          logicalSession != null &&
+          !logicalSession.isTerminal) {
+        final target = _currentResolvedActiveOutboundTag();
+        if (target != null && logicalSession.pendingTags.contains(target)) {
+          unawaited(
+            _latencyCoordinator.runTarget(
+              targetOutboundTag: target,
+              reason: 'offline_selection_priority',
+              force: false,
+            ),
+          );
+        }
+      }
+      _scheduleVpnNotificationSync();
+      unawaited(_syncQuickSettingsTileLabel());
       unawaited(
         _proxySelection.enqueuePersistence(
           generation: selectionGeneration,
@@ -5116,6 +5127,11 @@ class _MeowClientState extends ConsumerState<MeowClient>
         ),
       );
     }
+    _publishProxyRuntimeVisualStatesForTags({
+      previousTag,
+      tag,
+      ?previousPendingTag,
+    });
     if (selectInRuntime) {
       unawaited(() async {
         try {
@@ -5463,6 +5479,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
       canRun: () {
         if (!mounted ||
             _automaticSubscriptionApplyInFlight ||
+            _manualUrlTestPreparing ||
             (_latencyCoordinator.isCurrentSessionManual &&
                 reason != 'selection') ||
             _offlineUrlTestSession?.suppressesAutomaticCheck(
@@ -5584,6 +5601,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
         _foregroundLifecycleActive &&
         !_runtimeTransitionInProgress &&
         _runtimeOperations.diagnosticsReady &&
+        !_manualUrlTestPreparing &&
         !_latencyCoordinator.isCurrentSessionManual &&
         runtimeGeneration == _runtimeOperations.nativeRuntimeGeneration &&
         operationGeneration == _runtimeOperations.urlTestGeneration &&
@@ -6347,9 +6365,11 @@ class _MeowClientState extends ConsumerState<MeowClient>
   }
 
   Future<void> _reloadSubscriptions({
+    String? expectedActiveProfileId,
     String? preferredSubscriptionId,
     String? preferredProxyTag,
     bool applyRuntime = true,
+    bool logSkippedRuntimeConfig = true,
     bool resetRuntimeState = false,
     bool restartRuntimeOnApply = false,
     bool urlTestAfterApply = false,
@@ -6366,9 +6386,11 @@ class _MeowClientState extends ConsumerState<MeowClient>
     }
     try {
       Future<void> reload() => _reloadSubscriptionsNow(
+        expectedActiveProfileId: expectedActiveProfileId,
         preferredSubscriptionId: preferredSubscriptionId,
         preferredProxyTag: preferredProxyTag,
         applyRuntime: applyRuntime,
+        logSkippedRuntimeConfig: logSkippedRuntimeConfig,
         resetRuntimeState: resetRuntimeState,
         restartRuntimeOnApply: restartRuntimeOnApply,
         urlTestAfterApply: urlTestAfterApply,
@@ -6388,9 +6410,11 @@ class _MeowClientState extends ConsumerState<MeowClient>
   }
 
   Future<void> _reloadSubscriptionsNow({
+    String? expectedActiveProfileId,
     String? preferredSubscriptionId,
     String? preferredProxyTag,
     required bool applyRuntime,
+    required bool logSkippedRuntimeConfig,
     required bool resetRuntimeState,
     required bool restartRuntimeOnApply,
     required bool urlTestAfterApply,
@@ -6404,7 +6428,11 @@ class _MeowClientState extends ConsumerState<MeowClient>
     final subscriptions = resolved.subscriptions;
     final normalized = resolved.normalized;
 
-    if (!mounted) {
+    bool canReload() =>
+        mounted &&
+        (expectedActiveProfileId == null ||
+            expectedActiveProfileId == _activeProfileId);
+    if (!canReload()) {
       return;
     }
 
@@ -6417,7 +6445,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
       if (!await _cancelOfflineProbeForConfigChange('subscription_changed')) {
         return;
       }
-      if (!mounted) return;
+      if (!canReload()) return;
     }
     final preserveLatencyDuringReload =
         resetRuntimeState && !activeChanged && _connected;
@@ -6476,6 +6504,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
         preserveRuntimeState:
             !shouldResetRuntimeState || preserveLatencyDuringReload,
         applyRuntime: applyRuntime,
+        logSkippedRuntimeConfig: logSkippedRuntimeConfig,
         restartRuntimeOnApply: restartRuntimeOnApply,
         urlTestAfterApply: urlTestAfterApply,
       );
@@ -6489,7 +6518,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
         'subscriptions reloaded',
         restartRuntime: restartRuntimeOnApply,
       );
-    } else {
+    } else if (logSkippedRuntimeConfig) {
       unawaited(
         _configCoordinator.logCurrentSingboxConfig(
           'subscriptions reloaded (runtime skipped)',
@@ -6506,6 +6535,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
     required String selectedProxyTag,
     required bool preserveRuntimeState,
     required bool applyRuntime,
+    required bool logSkippedRuntimeConfig,
     bool restartRuntimeOnApply = false,
     bool urlTestAfterApply = false,
   }) {
@@ -6610,7 +6640,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
             delay: const Duration(milliseconds: 2500),
           );
         }
-      } else {
+      } else if (logSkippedRuntimeConfig) {
         unawaited(
           _configCoordinator.logCurrentSingboxConfig(
             'subscriptions reloaded (runtime skipped)',
@@ -8390,7 +8420,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
   }
 
   void _setConfigCoordinatorPhase(SingboxConfigCoordinatorPhase phase) {
-    if (!mounted) {
+    if (!mounted || _runtimeIntent.explicitStopInProgress) {
       return;
     }
     if (phase == SingboxConfigCoordinatorPhase.reconfiguring ||
@@ -8426,15 +8456,13 @@ class _MeowClientState extends ConsumerState<MeowClient>
   }
 
   int _beginRuntimeProxySelectionGuard(String tag, String previousTag) {
-    final generation = _proxySelection.beginRuntimeSelection(
+    return _proxySelection.beginRuntimeSelection(
       tag: tag,
       previousTag: previousTag,
       onTimeout: _handleRuntimeProxySelectionTimeout,
       confirmationTimeout:
           _runtimeCommands.selectionTimeout + const Duration(seconds: 5),
     );
-    _publishProxyRuntimeVisualStates();
-    return generation;
   }
 
   void _handleRuntimeProxySelectionTimeout(ProxySelectionTimeout timeout) {
@@ -8513,9 +8541,11 @@ class _MeowClientState extends ConsumerState<MeowClient>
     if (mounted && snapshotNetwork > _networkInterfaceGeneration) {
       await _networkInterfaceUsable(reason: 'runtime_selector_confirmation');
     }
-    if (!mounted ||
-        !_connected ||
-        subscriptionId != _activeSubscription?.id ||
+    if (!mounted) return;
+    final activeSubscription = _activeSubscription;
+    if (!_connected ||
+        activeSubscription == null ||
+        subscriptionId != activeSubscription.id ||
         runtimeGeneration != _runtimeOperations.nativeRuntimeGeneration ||
         !_proxySelection.isCurrentGeneration(generation) ||
         (!_proxySelection.hasPendingRuntimeSelection &&
@@ -8531,9 +8561,9 @@ class _MeowClientState extends ConsumerState<MeowClient>
     );
     var actual = actualFromQuery ?? _currentNativeNetworkServerTag();
     if (actual != null &&
-        _activeSubscription != null &&
+        actual != _proxySelection.pendingRuntimeSelectTag &&
         _proxySelection.validSelectedProxyTagForSubscription(
-              _activeSubscription!,
+              activeSubscription,
               actual,
             ) !=
             actual) {
@@ -8545,7 +8575,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
     );
     if (actual != null) {
       final confirmedTag = actual;
-      final updated = _withSelectedOutbound(_activeSubscription!, confirmedTag);
+      final updated = _withSelectedOutbound(activeSubscription, confirmedTag);
       final revision = snapshot['runtimeStateRevision'];
       if (actualFromQuery != null && revision is int) {
         _lastNativeRuntimeStateRevision = revision;
@@ -8553,7 +8583,6 @@ class _MeowClientState extends ConsumerState<MeowClient>
       _runtimeOperations.synchronizeSelection(confirmedTag);
       setState(() {
         _subscriptions = _replaceSubscription(updated);
-        _activeLookupSubscription = null;
         _selectedProxyTag = confirmedTag;
         _displayProxyCache =
             _displayProxyForSelectedTag(confirmedTag) ?? _displayProxyCache;
@@ -8575,15 +8604,16 @@ class _MeowClientState extends ConsumerState<MeowClient>
       } else if (actualFromQuery == null) {
         _restoreRuntimeDiagnosticsFromGroups(updated.id, confirmedTag);
       }
-      await _proxySelection.enqueuePersistence(
-        generation: generation,
-        action: () => _persistSelectedProxySelection(
-          updated,
+      unawaited(
+        _proxySelection.enqueuePersistence(
           generation: generation,
-          prepareConfigSnapshot: true,
+          action: () => _persistSelectedProxySelection(
+            updated,
+            generation: generation,
+            prepareConfigSnapshot: true,
+          ),
         ),
       );
-      if (!mounted || !_proxySelection.isCurrentGeneration(generation)) return;
       _scheduleActiveOutboundIpRefresh();
     } else {
       setState(() {});
@@ -8887,7 +8917,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
           _runtimeIntent.explicitStopInProgress ||
           _connectionPhase == AppConnectionPhase.stopping,
     );
-    if (!mounted) return;
+    if (!mounted || decision.phase == AppConnectionPhase.stopping) return;
     var shouldSyncQuickSettingsTile = false;
     var shouldCancelLatency = false;
     setState(() {
@@ -9154,10 +9184,14 @@ class _MeowClientState extends ConsumerState<MeowClient>
         reason: 'default_interface_changed',
         networkGeneration: networkGeneration,
       );
-      _scheduleGroupUrlTest(
-        reason: 'network_changed',
-        delay: const Duration(milliseconds: 2500),
-      );
+      // Replaying groups above can make a new runtime ready on this event.
+      // Its first probe already covers the now-current physical transport.
+      if (_groupUrlTestScheduler.pendingReason != 'runtime_diagnostics_ready') {
+        _scheduleGroupUrlTest(
+          reason: 'network_changed',
+          delay: const Duration(milliseconds: 2500),
+        );
+      }
       return;
     }
     _networkRecovery.cancelDecision();
@@ -9476,6 +9510,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
             _runtimeIntent.explicitStopInProgress ||
             _connectionPhase == AppConnectionPhase.stopping,
       );
+      if (decision.phase == AppConnectionPhase.stopping) return true;
       if (nativeRecoveryPending) {
         _logRuntimeRecoveryStatus(status);
       }
@@ -10257,8 +10292,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
           'networkGeneration=$_networkInterfaceGeneration '
           'selected=$_selectedProxyTag',
     );
-    // Diagnostics are not a startup requirement. Let real application traffic
-    // use the newly established TUN before opening probe/provider connections.
+    // Defer the external IP provider lookup independently of the first ping.
     _scheduleActiveOutboundIpRefresh(delay: const Duration(seconds: 5));
     final nativeGeneration = _runtimeOperations.nativeRuntimeGeneration;
     if (nativeGeneration > 0 &&
@@ -10266,7 +10300,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
       _startupGroupUrlTestNativeGeneration = nativeGeneration;
       _scheduleGroupUrlTest(
         reason: 'runtime_diagnostics_ready',
-        delay: const Duration(milliseconds: 1200),
+        delay: Duration.zero,
       );
     }
     if (_autoCheckServers) {

@@ -368,7 +368,47 @@ class SubscriptionRuntimeController {
     }, debugName: 'meow-active-subscription');
   }
 
-  String subscriptionRuntimeFingerprint(Subscription subscription) {
+  String subscriptionRuntimeFingerprint(Subscription subscription) =>
+      _subscriptionRuntimeFingerprint(subscription);
+
+  static Future<String> runtimeFingerprintInBackground(
+    Subscription subscription,
+  ) {
+    final snapshot = _runtimeFingerprintSnapshot(subscription);
+    return Isolate.run(
+      () => _subscriptionRuntimeFingerprint(snapshot),
+      debugName: 'meow-subscription-runtime-fingerprint',
+    );
+  }
+
+  static Future<bool> runtimeChangedInBackground(
+    Subscription before,
+    Subscription after,
+  ) {
+    if (identical(before, after)) return Future.value(false);
+    final previous = _runtimeFingerprintSnapshot(before);
+    final current = _runtimeFingerprintSnapshot(after);
+    return Isolate.run(
+      () =>
+          _subscriptionRuntimeFingerprint(previous) !=
+          _subscriptionRuntimeFingerprint(current),
+      debugName: 'meow-subscription-runtime-compare',
+    );
+  }
+
+  static Subscription _runtimeFingerprintSnapshot(Subscription subscription) =>
+      Subscription(
+        id: subscription.id,
+        name: subscription.name,
+        url: subscription.url,
+        selectedProxyTag: subscription.selectedProxyTag,
+        outbounds: subscription.outbounds,
+        groups: subscription.groups,
+        proxyChains: subscription.proxyChains,
+        urlTestConfig: subscription.urlTestConfig,
+      );
+
+  static String _subscriptionRuntimeFingerprint(Subscription subscription) {
     return jsonEncode(
       stableRuntimeFingerprintValue({
         'selected': subscription.selectedProxyTag,

@@ -122,7 +122,7 @@ object MeowDefaultNetworkMonitor {
         override fun onLost(network: Network) = refreshPhysicalDefault()
     }
 
-    private fun refreshPhysicalDefault() {
+    internal fun refreshPhysicalDefault() {
         // Query outside the callback itself, after Android publishes the new default.
         networkHandler.post {
             val preferred = resolveBestNetwork()
@@ -206,30 +206,18 @@ object MeowDefaultNetworkMonitor {
     }
 
     private fun heartbeatTick() {
-        val currentlyStarted = synchronized(lock) { started }
-        if (!currentlyStarted) return
-        val active = MeowApplication.connectivity.activeNetwork
-        val cached = synchronized(lock) { currentNetwork }
+        val cached = synchronized(lock) {
+            if (!started) return
+            currentNetwork
+        }
         val best = resolveBestNetwork()
-        if (best != null && best != cached) {
+        if (best != cached) {
+            synchronized(lock) {
+                if (!started || currentNetwork != cached) return
+                currentNetwork = best
+            }
             Log.i(TAG, "heartbeat divergence cached=$cached best=$best")
-            synchronized(lock) {
-                if (started) currentNetwork = best
-            }
-            notifyListener()
-        } else if (best == null && cached != null) {
-            Log.i(TAG, "heartbeat lost selectable default cached=$cached")
-            synchronized(lock) {
-                if (started) currentNetwork = null
-            }
-            notifyListener(force = true)
-        } else if (active == null && cached != null) {
-            Log.i(TAG, "heartbeat lost cached=$cached")
-            val replacement = resolveBestNetwork(exclude = cached)
-            synchronized(lock) {
-                if (started) currentNetwork = replacement
-            }
-            notifyListener(force = true)
+            notifyListener(force = best == null)
         } else if (cached != null && listenerInterfaceLikelyStale(cached)) {
             Log.i(TAG, "heartbeat re-assert cached=$cached")
             notifyListener(force = true)
@@ -419,15 +407,16 @@ object MeowDefaultNetworkMonitor {
         return ServerNetworkSnapshot(type, network.networkHandle)
     }
 
-    private fun serverNetworkType(network: Network): ServerNetwork? {
-        val capabilities = MeowApplication.connectivity.getNetworkCapabilities(network) ?: return null
-        return when {
+    private fun serverNetworkType(network: Network): ServerNetwork? =
+        MeowApplication.connectivity.getNetworkCapabilities(network)?.let(::serverNetworkType)
+
+    private fun serverNetworkType(capabilities: NetworkCapabilities): ServerNetwork? =
+        when {
             capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> null
             capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> ServerNetwork.WIFI
             capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> ServerNetwork.MOBILE
             else -> null
         }
-    }
 
     fun awaitUsableDefaultInterface(timeoutMs: Long = 1_500L): Boolean {
         val deadline = System.currentTimeMillis() + timeoutMs
@@ -952,9 +941,13 @@ object MeowDefaultNetworkMonitor {
                     hasUsableInterface = hasUsableNetworkInterface(candidate.network),
                     score = candidate.score,
                     isCaptivePortal = candidate.capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL),
+                    transport = serverNetworkType(candidate.capabilities),
+                    isHeadUnit = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                        candidate.capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_HEAD_UNIT),
                 )
             },
             current = current,
+            wifiExceptionsEnabled = NetworkServerPreferences.wifiExceptionsActive(),
         )?.value
         val selected = candidates.firstOrNull { it.network == selectedNetwork }
         if (selected == null && candidates.isNotEmpty()) {

@@ -232,6 +232,7 @@ internal class MeowForegroundNotification(
     private var measurementNotBeforeSeconds = 0L
     private var historyNotBeforeSeconds = 0L
     private var displayedMeasurementMillis = 0L
+    private var latencyDeadlineExpired = false
     private var lastGroupsRevision = 0L
     private var pendingSelectionLookup: Any? = null
     private var latencyTimeoutRunnable: Runnable? = null
@@ -387,6 +388,7 @@ internal class MeowForegroundNotification(
         notificationGeneration++
         refreshPending = false
         latencyChecking = false
+        latencyDeadlineExpired = false
         latencyActionInFlight = false
         latencyActionGeneration++
         startupRuntimeGeneration = 0L
@@ -492,7 +494,9 @@ internal class MeowForegroundNotification(
                 delayMillis.takeIf { it > 0L }, measuredAtMillis, status.orEmpty(), revision, sessionId, error,
                 if (groupResult) this.selectionEpoch else selectionEpoch ?: this.selectionEpoch,
                 )) startupMeasurementFinished = true
-                clientStartupRequest = null
+                if (isMeasurement || clientStartupRequest?.logicalSessionId == logicalSessionId) {
+                    clientStartupRequest = null
+                }
             }
             persistPresentation(presentation)
             refreshLocked()
@@ -580,12 +584,13 @@ internal class MeowForegroundNotification(
                     return true
                 }
             }
-            if (onComplete != null && clientStartupRequest?.let {
+            if (onComplete != null && tileStartup && clientStartupRequest?.let {
                     it.runtime == startupRuntimeGeneration && it.network == startupNetworkGeneration &&
                         coversPingTarget(it.group, it.target, it.included, it.excluded)
                 } == true) return false
             latencyActionInFlight = true
             latencyChecking = true
+            latencyDeadlineExpired = false
             if (!startup) nativeStartupToken = null
             actionGeneration = ++latencyActionGeneration
             val startedAt = System.currentTimeMillis()
@@ -611,7 +616,7 @@ internal class MeowForegroundNotification(
             latencyCompletionObservers.clear()
             onComplete?.let(latencyCompletionObservers::add)
             latencyTimeoutRunnable?.let(mainHandler::removeCallbacks)
-            timeoutCallback = Runnable { completeLatencyAction(actionGeneration) }
+            timeoutCallback = Runnable { completeLatencyAction(actionGeneration, deadlineExpired = true) }
             latencyTimeoutRunnable = timeoutCallback
             refreshLocked()
         }
@@ -788,13 +793,14 @@ internal class MeowForegroundNotification(
         }
     }
 
-    private fun completeLatencyAction(actionGeneration: Long) {
+    private fun completeLatencyAction(actionGeneration: Long, deadlineExpired: Boolean = false) {
         synchronized(this) {
             if (!latencyActionInFlight || latencyActionGeneration != actionGeneration) {
                 return
             }
             latencyActionInFlight = false
             latencyChecking = false
+            latencyDeadlineExpired = deadlineExpired
             dispatchLatencyCompletionLocked(NetworkHandoverProbeOutcome.INCONCLUSIVE)
             nativeStartupToken?.let { token ->
                 // Dispatch failure and no-result deadline both release the
@@ -950,6 +956,7 @@ internal class MeowForegroundNotification(
         measurementNotBeforeSeconds = System.currentTimeMillis() / 1_000L
         val measurement = continuingGroup?.autoGroup?.measurements?.get(target)
         displayedMeasurementMillis = measurement?.measuredAt ?: 0L
+        latencyDeadlineExpired = false
         presentation = presentation.copy(
             latencyMillis = measurement?.delay,
             urlTestRequest = request,
@@ -991,8 +998,8 @@ internal class MeowForegroundNotification(
                     if (presentation.latencyMillis != delay) {
                         presentation = presentation.copy(latencyMillis = delay)
                         persistPresentation(presentation)
-                        refreshLocked()
                     }
+                    refreshLocked()
                 }
             }
             requestStartupLatencyIfReady()
@@ -1020,6 +1027,7 @@ internal class MeowForegroundNotification(
 
     fun onRuntimeReady(runtimeGeneration: Long, networkGeneration: Long, tileStartup: Boolean) {
         synchronized(this) {
+            if (lifecycleStatus != "Connected" && lifecycleStatus != "Waiting for network") return
             if (networkGeneration < startupNetworkGeneration) return
             if (runtimeGeneration != this.startupRuntimeGeneration) {
                 this.startupRuntimeGeneration = runtimeGeneration
@@ -1104,6 +1112,11 @@ internal class MeowForegroundNotification(
         }
     }
 
+    internal fun canPrepareStartupUrlTest(runtime: Long, network: Long): Boolean = synchronized(this) {
+        startupRuntimeGeneration == runtime && startupNetworkGeneration == network &&
+            lifecycleStatus == "Connected" && (!tileStartup || selectedOutboundsReady)
+    }
+
     fun prepareStartupUrlTest(runtimeGeneration: Long, tags: Set<String>, callback: (Map<String?, Any?>) -> Unit) {
         synchronized(this) {
             updateStartupContext()
@@ -1151,7 +1164,7 @@ internal class MeowForegroundNotification(
         deadlineMillis: Int = 20_000, requestId: String = "",
     ): Long? {
         synchronized(this) {
-            if (!tileStartup || startupRuntimeGeneration <= 0L ||
+            if (!foregroundStarted || lifecycleStatus != "Connected" || startupRuntimeGeneration <= 0L ||
                 (selectedOutboundsReady && !coversPingTarget(group, target, included, excluded))
             ) return null
             val request = ClientStartupRequest(
@@ -1161,17 +1174,11 @@ internal class MeowForegroundNotification(
                 requestId,
             )
             clientStartupRequest = request
+            refreshLocked()
             mainHandler.postDelayed({
                 synchronized(this) {
                     if (clientStartupRequest?.id != request.id) return@synchronized
-                    request.ownershipToken?.let { token ->
-                        if (startupOwnership.expireClient(token)) {
-                            clientStartupRequest = null
-                            // Non-force native refresh joins a still-capable
-                            // full session; it does not create a parallel leaf.
-                            requestStartupLatencyIfReady()
-                        }
-                    }
+                    finishClientUrlTestLocked(request)
                 }
             }, (if (deadlineMillis > 0) deadlineMillis.toLong() else 120_000L) + 1_000L)
             return request.id
@@ -1220,13 +1227,17 @@ internal class MeowForegroundNotification(
             val request = clientStartupRequest?.takeIf {
                 requestId.isNotEmpty() && it.logicalSessionId == requestId && it.runtime == runtime && it.network == network
             } ?: return
-            request.ownershipToken?.let { token ->
-                if (startupOwnership.expireClient(token)) {
-                    clientStartupRequest = null
-                    requestStartupLatencyIfReady()
-                }
-            }
+            finishClientUrlTestLocked(request)
         }
+    }
+
+    private fun finishClientUrlTestLocked(request: ClientStartupRequest) {
+        clientStartupRequest = null
+        request.ownershipToken?.let { token ->
+            // A non-force tile fallback can join a still-running core test.
+            if (startupOwnership.expireClient(token)) requestStartupLatencyIfReady()
+        }
+        refreshLocked()
     }
 
     private fun coversPingTarget(group: String, target: String, included: List<String>, excluded: String): Boolean {
@@ -1245,6 +1256,7 @@ internal class MeowForegroundNotification(
             val request = clientStartupRequest?.takeIf { it.id == token } ?: return
             clientStartupRequest = null
             request.ownershipToken?.let { if (startupOwnership.clientFailed(it)) requestStartupLatencyIfReady() }
+            refreshLocked()
         }
     }
 
@@ -1372,7 +1384,12 @@ internal class MeowForegroundNotification(
         val latency = when {
             latencyChecking || pendingSelectionLookup != null -> presentation.checkingText
             presentation.latencyMillis != null -> "${presentation.latencyMillis} мс"
-            else -> presentation.unavailableText
+            clientStartupRequest?.let {
+                it.runtime == startupRuntimeGeneration && it.network == startupNetworkGeneration &&
+                    coversPingTarget(it.group, it.target, it.included, it.excluded)
+            } == true -> presentation.checkingText
+            displayedMeasurementMillis > 0L || latencyDeadlineExpired -> presentation.unavailableText
+            else -> "—"
         }
         return notificationDetailedContent(
             trafficDisplayMode = presentation.trafficDisplayMode,

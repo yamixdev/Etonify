@@ -133,6 +133,7 @@ void main() {
 
     expect(find.byKey(const ValueKey('about-logo')), findsOneWidget);
     expect(find.text('yamixdev'), findsOneWidget);
+    expect(find.text('Etonify client and releases'), findsOneWidget);
     expect(find.text('dudosxdev'), findsOneWidget);
   });
 
@@ -167,6 +168,10 @@ void main() {
     expect(contributors, findsOneWidget);
     expect(
       tester.getBottomLeft(brand).dy,
+      lessThan(tester.getTopLeft(contributors).dy),
+    );
+    expect(
+      tester.getTopLeft(find.text('Обновления')).dy,
       lessThan(tester.getTopLeft(contributors).dy),
     );
     expect(tester.takeException(), isNull);

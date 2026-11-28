@@ -1,5 +1,10 @@
 package com.etonify.meow_client.singbox
 
+internal enum class ServerNetwork(val key: String) {
+    WIFI("wifi"),
+    MOBILE("mobile"),
+}
+
 internal data class DefaultNetworkCandidate<T>(
     val value: T,
     val isActive: Boolean,
@@ -7,6 +12,8 @@ internal data class DefaultNetworkCandidate<T>(
     val hasUsableInterface: Boolean,
     val score: Int,
     val isCaptivePortal: Boolean = false,
+    val transport: ServerNetwork? = null,
+    val isHeadUnit: Boolean = false,
 )
 
 /**
@@ -16,13 +23,19 @@ internal data class DefaultNetworkCandidate<T>(
 internal fun <T> selectDefaultNetworkCandidate(
     candidates: List<DefaultNetworkCandidate<T>>,
     current: T?,
+    wifiExceptionsEnabled: Boolean = false,
 ): DefaultNetworkCandidate<T>? {
     val usable = candidates.filter { it.hasUsableInterface }
     val preferred = usable.filterNot { it.isCaptivePortal }.ifEmpty { usable }
-    return preferred.filter { it.isValidated }
+    val eligible = if (wifiExceptionsEnabled &&
+        preferred.any { it.transport == ServerNetwork.MOBILE && !it.isCaptivePortal }
+    ) {
+        preferred.filterNot { it.transport == ServerNetwork.WIFI && (it.isHeadUnit || !it.isValidated) }
+    } else preferred
+    return eligible.filter { it.isValidated }
         .maxWithOrNull(compareBy<DefaultNetworkCandidate<T>> { it.isActive }
             .thenBy { it.score }.thenBy { it.value == current })
-        ?: preferred.filter { it.isActive }.maxByOrNull { it.score }
-        ?: preferred.firstOrNull { it.value == current }
-        ?: preferred.maxByOrNull { it.score }
+        ?: eligible.filter { it.isActive }.maxByOrNull { it.score }
+        ?: eligible.firstOrNull { it.value == current }
+        ?: eligible.maxByOrNull { it.score }
 }

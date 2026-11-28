@@ -17,6 +17,8 @@ void main() {
   var providerIntervals = <String, int>{};
   Completer<void>? started;
   Completer<void>? release;
+  final overlappingRequests = <String, Completer<void>>{};
+  Completer<void>? releaseOverlappingRequests;
   String node(String host) =>
       'vless://11111111-1111-4111-8111-111111111111@$host:443?security=tls&type=tcp#Same';
   setUpAll(() async {
@@ -27,6 +29,11 @@ void main() {
     await SubscriptionStore.init();
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((request) async {
+      final overlappingRequest = overlappingRequests[request.uri.path];
+      if (overlappingRequest != null && !overlappingRequest.isCompleted) {
+        overlappingRequest.complete();
+        await releaseOverlappingRequests!.future;
+      }
       final interval = providerIntervals[request.uri.path];
       if (interval != null) {
         request.response.headers.set('profile-update-interval', interval);
@@ -97,6 +104,77 @@ void main() {
       },
     );
   }
+
+  test(
+    'profile refresh overlaps downloads and publishes one metadata write',
+    () async {
+      final first = (await SubscriptionStore.addFromUrl(
+        url('parallel-one'),
+      )).subscription;
+      final combined = (await SubscriptionStore.addFromUrl(
+        url('two'),
+        targetProfileId: first.id,
+      )).subscription;
+      final metadataChanges = <BoxEvent>[];
+      final changes = Hive.box<dynamic>(
+        'subscriptions_secure_v1',
+      ).watch(key: first.id).listen(metadataChanges.add);
+      final firstRequest = Completer<void>();
+      final secondRequest = Completer<void>();
+      final releaseRequests = Completer<void>();
+      overlappingRequests
+        ..['/parallel-one'] = firstRequest
+        ..['/two'] = secondRequest;
+      releaseOverlappingRequests = releaseRequests;
+      final refresh = SubscriptionStore.refresh(first.id);
+      try {
+        await Future.wait([
+          firstRequest.future,
+          secondRequest.future,
+        ]).timeout(const Duration(seconds: 3));
+        expect(metadataChanges, isEmpty);
+      } finally {
+        releaseRequests.complete();
+        overlappingRequests.clear();
+        releaseOverlappingRequests = null;
+        try {
+          final updated = await refresh;
+          expect(
+            updated.sources.map((source) => source.id),
+            combined.sources.map((source) => source.id),
+          );
+          expect(
+            updated.sources.every((source) => source.lastAttempt > 0),
+            isTrue,
+          );
+          expect(metadataChanges, hasLength(1));
+        } finally {
+          await changes.cancel();
+        }
+      }
+    },
+  );
+
+  test('recording implicit primary failure preserves its payload', () async {
+    final first = (await SubscriptionStore.addFromUrl(
+      url('implicit-primary-failure'),
+    )).subscription;
+    expect(first.sources, isEmpty);
+    await SubscriptionStore.recordSourceFailure(
+      first.id,
+      'primary',
+      TimeoutException('provider timeout'),
+    );
+
+    final restored = (await SubscriptionStore.get(first.id))!;
+    final source = restored.sources.single;
+    expect(source.lastError, 'timeout');
+    expect(source.snapshot.rawContent, first.rawContent);
+    expect(
+      source.snapshot.outbounds.single.config,
+      first.outbounds.single.config,
+    );
+  });
 
   test(
     'legacy profile gains sources and refresh replaces only its own servers',

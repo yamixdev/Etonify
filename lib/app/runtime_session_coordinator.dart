@@ -95,11 +95,9 @@ class RuntimeSessionCoordinator {
     required bool starting,
     required bool stopping,
   }) {
-    // A native `running=false` event is expected while an explicit stop is in
-    // flight. `transitionInProgress` is shared by startup and shutdown, so it
-    // cannot decide the visual state by itself: otherwise a normal stop is
-    // briefly rendered as "starting core".
-    if (!running && stopping) {
+    // Native can still report a running service while close is in flight.
+    // Keep the stop phase until the owner of the transition confirms cleanup.
+    if (stopping) {
       return const RuntimeStateDecision(
         phase: AppConnectionPhase.stopping,
         keepConnecting: false,
@@ -137,7 +135,7 @@ class RuntimeSessionCoordinator {
     required bool retryScheduled,
     required bool stopping,
   }) {
-    final phase = !running && stopping
+    final phase = stopping
         ? AppConnectionPhase.stopping
         : (running
               ? AppConnectionPhase.connected

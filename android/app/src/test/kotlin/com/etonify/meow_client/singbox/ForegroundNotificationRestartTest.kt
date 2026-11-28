@@ -164,6 +164,37 @@ class ForegroundNotificationRestartTest {
     }
 
     @Test
+    fun `notification distinguishes initial ping from a measured failure`() {
+        val notification = MeowForegroundNotification(service, 42)
+        val labels = presentation() + mapOf(
+            "checkingText" to "Checking ping",
+            "unavailableText" to "Ping unavailable",
+        )
+        notification.updatePresentation(labels)
+        fun content() = notification.buildForForeground("Connected")
+            .extras.getCharSequence(Notification.EXTRA_TEXT).toString()
+
+        assertFalse(content().contains("Ping unavailable"))
+        assertFalse(content().contains("42 мс"))
+        notification.onRuntimeReady(7L, 3L, false)
+        notification.updateSelectedOutbounds(mapOf("select" to "node-new"))
+        assertFalse(content().contains("Ping unavailable"))
+        notification.onClientUrlTestRequested("select", "node-new", emptyList(), "", requestId = "initial")
+        assertTrue(content().contains("Checking ping"))
+
+        val now = System.currentTimeMillis() / 1000L
+        notification.onUrlTestResult("node-new", 0L, now, "unavailable",
+            runtimeGeneration = 7L, networkGeneration = 2L, revision = 14L, sessionId = 6L, selectionEpoch = 0L)
+        assertTrue(content().contains("Checking ping"))
+        notification.onUrlTestResult("node-new", 0L, now, "unavailable",
+            runtimeGeneration = 7L, networkGeneration = 3L, revision = 15L, sessionId = 7L, selectionEpoch = 0L)
+        assertTrue(content().contains("Ping unavailable"))
+
+        notification.onNetworkGenerationChanged(4L)
+        assertFalse(content().contains("Ping unavailable"))
+    }
+
+    @Test
     fun `an attaching UI preserves the pending native startup probe`() {
         val notification = MeowForegroundNotification(service, 42) { _, _, _ -> }
         notification.buildForForeground("Connected")

@@ -192,13 +192,15 @@ class AppTrafficMonitor {
       flushPendingTrafficStatusEvent();
       return;
     }
-    _trafficUiUpdateTimer ??= Timer(_uiUpdateInterval - elapsed, () {
-      _trafficUiUpdateTimer = null;
-      flushPendingTrafficStatusEvent();
-    });
+    _trafficUiUpdateTimer ??= Timer(
+      _uiUpdateInterval - elapsed,
+      flushPendingTrafficStatusEvent,
+    );
   }
 
   void flushPendingTrafficStatusEvent() {
+    _trafficUiUpdateTimer?.cancel();
+    _trafficUiUpdateTimer = null;
     final event = _pendingTrafficStatusEvent;
     if (event == null) {
       return;
@@ -210,21 +212,15 @@ class AppTrafficMonitor {
   void _applyTrafficStatusEvent(Map<String, dynamic> event) {
     if (!host.isMounted()) return;
     final now = DateTime.now();
+    _lastTrafficUiUpdateAt = now;
     final current = currentStatus;
     final next = _trafficStatusReducer
         .reduce(current: current, event: RuntimeTrafficEvent.fromMap(event))
         .status;
-    if (current == next) {
-      // The graph needs a time sample even while traffic is idle; otherwise a
-      // flat connection leaves its last point frozen until another packet is
-      // transferred. The dashboard is the only consumer, so this stays idle
-      // when it is closed.
-      recordTrafficSample(now);
-      publish();
-      return;
+    if (current != next) {
+      applyStatus(next);
     }
-    _lastTrafficUiUpdateAt = now;
-    applyStatus(next);
+    // An idle connection still advances the graph at the UI update interval.
     recordTrafficSample(now);
     publish();
   }

@@ -1499,7 +1499,7 @@ abstract class AppLocalizations {
   /// No description provided for @aboutHeroSubtitle.
   ///
   /// In en, this message translates to:
-  /// **'An Android VPN client we are building to be fast, understandable, and reliable for everyday use.'**
+  /// **'VPN client'**
   String get aboutHeroSubtitle;
 
   /// No description provided for @aboutContributorsTitle.
@@ -2039,7 +2039,7 @@ abstract class AppLocalizations {
   /// No description provided for @teamDeveloperYamixdevRole.
   ///
   /// In en, this message translates to:
-  /// **'Android client, interface, core, and releases'**
+  /// **'Etonify client and releases'**
   String get teamDeveloperYamixdevRole;
 
   /// No description provided for @teamDeveloperVerificationInfo.
@@ -2381,8 +2381,62 @@ abstract class AppLocalizations {
   /// No description provided for @updatesUniversalApk.
   ///
   /// In en, this message translates to:
-  /// **'Universal APK'**
+  /// **'Universal'**
   String get updatesUniversalApk;
+
+  /// No description provided for @updatesPackageArm64.
+  ///
+  /// In en, this message translates to:
+  /// **'ARMv8 (64-bit)'**
+  String get updatesPackageArm64;
+
+  /// No description provided for @updatesPackageArm32.
+  ///
+  /// In en, this message translates to:
+  /// **'ARMv7 (32-bit)'**
+  String get updatesPackageArm32;
+
+  /// No description provided for @updatesPackageAndroid.
+  ///
+  /// In en, this message translates to:
+  /// **'For Android'**
+  String get updatesPackageAndroid;
+
+  /// No description provided for @updatesPackageHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'About this package'**
+  String get updatesPackageHelp;
+
+  /// No description provided for @updatesPackageArm64Help.
+  ///
+  /// In en, this message translates to:
+  /// **'For devices with a 64-bit ARM processor.'**
+  String get updatesPackageArm64Help;
+
+  /// No description provided for @updatesPackageArm32Help.
+  ///
+  /// In en, this message translates to:
+  /// **'For devices with a 32-bit ARM processor.'**
+  String get updatesPackageArm32Help;
+
+  /// No description provided for @updatesPackageX64Help.
+  ///
+  /// In en, this message translates to:
+  /// **'For devices and emulators that use 64-bit x86.'**
+  String get updatesPackageX64Help;
+
+  /// No description provided for @updatesPackageUniversalHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Includes several architectures, so it works on more devices. The file is usually larger.'**
+  String get updatesPackageUniversalHelp;
+
+  /// No description provided for @updatesPackageAndroidHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Android checks whether this package can be installed on your device.'**
+  String get updatesPackageAndroidHelp;
 
   /// No description provided for @updatesEtonifyTitle.
   ///
@@ -2405,7 +2459,7 @@ abstract class AppLocalizations {
   /// No description provided for @updatesInstallAction.
   ///
   /// In en, this message translates to:
-  /// **'Install APK'**
+  /// **'Install update'**
   String get updatesInstallAction;
 
   /// No description provided for @updatesUpdateNow.
@@ -2429,7 +2483,7 @@ abstract class AppLocalizations {
   /// No description provided for @updatesInstallPermissionHint.
   ///
   /// In en, this message translates to:
-  /// **'Allow APK installs for Etonify, then tap “Install APK” again.'**
+  /// **'Allow installs from Etonify, then tap “Install update” again.'**
   String get updatesInstallPermissionHint;
 
   /// No description provided for @updatesInstallPermissionTitle.
@@ -2441,7 +2495,7 @@ abstract class AppLocalizations {
   /// No description provided for @updatesInstallPermissionMessage.
   ///
   /// In en, this message translates to:
-  /// **'Allow Etonify to install unknown apps before it can open the downloaded APK installer. Without this permission you can only download the file manually.'**
+  /// **'Allow Etonify to install apps in Android settings, then return here.'**
   String get updatesInstallPermissionMessage;
 
   /// No description provided for @updatesInstallPermissionOpen.
@@ -2471,7 +2525,7 @@ abstract class AppLocalizations {
   /// No description provided for @updatesInstallModeAskSubtitle.
   ///
   /// In en, this message translates to:
-  /// **'Etonify will ask whether to download manually or install automatically.'**
+  /// **'Choose whether to open the installer after downloading.'**
   String get updatesInstallModeAskSubtitle;
 
   /// No description provided for @updatesInstallModeManual.
@@ -2483,7 +2537,7 @@ abstract class AppLocalizations {
   /// No description provided for @updatesInstallModeManualSubtitle.
   ///
   /// In en, this message translates to:
-  /// **'The client downloads the APK and shows an install button.'**
+  /// **'Download first and install later.'**
   String get updatesInstallModeManualSubtitle;
 
   /// No description provided for @updatesInstallModeAuto.
@@ -2495,7 +2549,7 @@ abstract class AppLocalizations {
   /// No description provided for @updatesInstallModeAutoSubtitle.
   ///
   /// In en, this message translates to:
-  /// **'The client downloads the APK and opens the Android installer.'**
+  /// **'Open the Android installer after downloading.'**
   String get updatesInstallModeAutoSubtitle;
 
   /// No description provided for @updatesInstallMethodTitle.
@@ -2507,13 +2561,13 @@ abstract class AppLocalizations {
   /// No description provided for @updatesInstallMethodManualTitle.
   ///
   /// In en, this message translates to:
-  /// **'Download manually'**
+  /// **'Download only'**
   String get updatesInstallMethodManualTitle;
 
   /// No description provided for @updatesInstallMethodManualSubtitle.
   ///
   /// In en, this message translates to:
-  /// **'The APK is saved in the update cache. You can install it later.'**
+  /// **'Install the update later from this screen.'**
   String get updatesInstallMethodManualSubtitle;
 
   /// No description provided for @updatesInstallMethodAutoTitle.
@@ -2525,7 +2579,7 @@ abstract class AppLocalizations {
   /// No description provided for @updatesInstallMethodAutoSubtitle.
   ///
   /// In en, this message translates to:
-  /// **'After download, Etonify opens the Android system installer.'**
+  /// **'Opens the Android installer when the download finishes.'**
   String get updatesInstallMethodAutoSubtitle;
 
   /// No description provided for @updatesInstallMethodRemember.
@@ -2639,12 +2693,6 @@ abstract class AppLocalizations {
   /// **'Update available'**
   String get updatesAvailableTitle;
 
-  /// No description provided for @updatesAvailableSubtitle.
-  ///
-  /// In en, this message translates to:
-  /// **'{version} · {size}'**
-  String updatesAvailableSubtitle(String version, String size);
-
   /// No description provided for @updatesAvailableSnack.
   ///
   /// In en, this message translates to:
@@ -2690,8 +2738,8 @@ abstract class AppLocalizations {
   /// No description provided for @updatesDownloadedSubtitle.
   ///
   /// In en, this message translates to:
-  /// **'Saved to app update cache: {fileName}'**
-  String updatesDownloadedSubtitle(String fileName);
+  /// **'Confirm the update in the Android installer.'**
+  String get updatesDownloadedSubtitle;
 
   /// No description provided for @updatesErrorTitle.
   ///
@@ -2720,7 +2768,7 @@ abstract class AppLocalizations {
   /// No description provided for @updatesAsset.
   ///
   /// In en, this message translates to:
-  /// **'APK'**
+  /// **'Update package'**
   String get updatesAsset;
 
   /// No description provided for @updatesLastChecked.
@@ -7067,6 +7115,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Save manual selections separately for Wi-Fi and mobile data.'**
   String get networkServersRememberDescription;
+
+  /// No description provided for @networkServersWifiExceptions.
+  ///
+  /// In en, this message translates to:
+  /// **'Wi-Fi exceptions'**
+  String get networkServersWifiExceptions;
+
+  /// No description provided for @networkServersWifiExceptionsDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'When mobile data is available, skip Wi-Fi marked as a car head unit and Wi-Fi without confirmed internet access.'**
+  String get networkServersWifiExceptionsDescription;
 
   /// No description provided for @networkServersKeepCurrent.
   ///

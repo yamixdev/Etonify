@@ -105,7 +105,7 @@ void main() {
       final floating = tester
           .getSemantics(_card('floating'))
           .getSemanticsData();
-      expect(floating.label, 'Floating navigation, Experimental');
+      expect(floating.label, 'Floating navigation');
       expect(find.bySemanticsLabel('Home'), findsNothing);
       expect(find.bySemanticsLabel('Settings'), findsNothing);
     },
@@ -135,8 +135,8 @@ void main() {
         expect(tester.takeException(), isNull, reason: id);
       }
       expect(find.text('Экспериментально'), findsNothing);
-      expect(find.byIcon(Icons.science_outlined), findsOneWidget);
-      expect(find.byTooltip('Экспериментально'), findsOneWidget);
+      expect(find.byIcon(Icons.science_outlined), findsNothing);
+      expect(find.byTooltip('Экспериментально'), findsNothing);
     });
   }
 }
