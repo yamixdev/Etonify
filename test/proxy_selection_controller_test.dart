@@ -223,7 +223,7 @@ void main() {
     );
   });
 
-  test('unused multi-server profile defaults to lowest', () {
+  test('unused multi-server profile defaults to the first choice', () {
     final controller = ProxySelectionController();
     addTearDown(controller.dispose);
 
@@ -247,11 +247,11 @@ void main() {
 
     expect(
       controller.validSelectedProxyTagForSubscription(subscription, ''),
-      lowestProxyTag,
+      'amsterdam',
     );
   });
 
-  test('legacy automatic selections normalize to lowest', () {
+  test('legacy automatic selections normalize to the first choice', () {
     final controller = ProxySelectionController();
     addTearDown(controller.dispose);
 
@@ -283,7 +283,7 @@ void main() {
           subscription,
           legacyTag,
         ),
-        lowestProxyTag,
+        'amsterdam',
       );
     }
   });

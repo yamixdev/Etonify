@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:meow_client/core/lowest_proxy_groups.dart';
 import 'package:meow_client/core/outbound_location.dart';
 import 'package:meow_client/core/proxy_group_country.dart';
 import 'package:meow_client/core/proxy_selection_catalog.dart';
@@ -45,6 +46,8 @@ class _SettingsNetworkServersPageState
       final servers = profile == null
           ? const <_NetworkServerChoice>[]
           : _choices(profile);
+      final aliases = proxySelectionAliases(profile?.groups ?? const []);
+      final visibleByTag = {for (final server in servers) server.tag: server};
       setState(() {
         _profileId = profile?.id ?? '';
         _profileName = profile?.name ?? '';
@@ -63,6 +66,12 @@ class _SettingsNetworkServersPageState
                   profile.markAllServersRussia,
                 ),
           for (final server in servers) server.tag: server,
+          for (final entry in aliases.entries)
+            if (!visibleByTag.containsKey(entry.key))
+              entry.key: ?visibleByTag[entry.value],
+          if (servers.firstOrNull case final first?)
+            for (final tag in reservedProxyTags.where(isSyntheticProxyTag))
+              tag: first,
         };
         _settings = settings;
       });
@@ -106,7 +115,7 @@ class _SettingsNetworkServersPageState
         builder: (context) => _NetworkServerPicker(
           title: _networkName(AppLocalizations.of(context), network),
           servers: _servers,
-          selected: _settings?.configured[network] ?? '',
+          selected: _serversByTag[_settings?.configured[network]]?.tag ?? '',
         ),
       ),
     );

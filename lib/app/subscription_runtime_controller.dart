@@ -5,7 +5,8 @@ import 'dart:math';
 
 import 'package:meow_client/app/app_background_tasks.dart';
 import 'package:meow_client/app/proxy_selection_controller.dart';
-import 'package:meow_client/core/lowest_proxy_groups.dart';
+import 'package:meow_client/core/proxy_selection_catalog.dart';
+import 'package:meow_client/data/subscription/outbound_support.dart';
 import 'package:meow_client/data/subscription/subscription_store.dart';
 import 'package:meow_client/models/proxy_exclusion_rules.dart';
 import 'package:meow_client/models/subscription.dart';
@@ -467,16 +468,6 @@ SubscriptionRuntimeSelection normalizeActiveSubscriptionSelection(
   required String selectedProxyTag,
   required bool preferSelectedProxyTag,
 }) {
-  Outbound? selectedOutbound;
-  final visibleOutbounds = <Outbound>[];
-  final visibleOutboundTags = <String>{};
-  for (final outbound in activeSubscription.outbounds) {
-    if (outbound.info.deleted || outbound.config['_group_only'] == true) {
-      continue;
-    }
-    visibleOutbounds.add(outbound);
-    visibleOutboundTags.add(outbound.tag);
-  }
   final effectiveSelectedProxyTag =
       ProxySelectionController.effectiveSelectedProxyTag(
         metadataSelectedProxyTag: activeSubscription.selectedProxyTag,
@@ -493,52 +484,15 @@ SubscriptionRuntimeSelection normalizeActiveSubscriptionSelection(
       selectedProxyTag: effectiveSelectedProxyTag,
     );
   }
-  if (visibleOutbounds.length == 1) {
-    final singleTag = visibleOutbounds.single.tag;
-    if (effectiveSelectedProxyTag.isEmpty ||
-        isSyntheticProxyTag(effectiveSelectedProxyTag) ||
-        !visibleOutboundTags.contains(effectiveSelectedProxyTag)) {
-      return SubscriptionRuntimeSelection(
-        activeSubscriptionId: activeSubscription.id,
-        selectedProxyTag: singleTag,
-      );
-    }
-  }
-  if (isLowestProxyTag(effectiveSelectedProxyTag) &&
-      visibleOutbounds.isNotEmpty) {
-    return SubscriptionRuntimeSelection(
-      activeSubscriptionId: activeSubscription.id,
-      selectedProxyTag: effectiveSelectedProxyTag,
-    );
-  }
-  for (final group in activeSubscription.groups) {
-    if (group.tag == effectiveSelectedProxyTag &&
-        group.outboundTags.any(visibleOutboundTags.contains)) {
-      return SubscriptionRuntimeSelection(
-        activeSubscriptionId: activeSubscription.id,
-        selectedProxyTag: group.tag,
-      );
-    }
-  }
-  for (final outbound in visibleOutbounds) {
-    if (outbound.tag == effectiveSelectedProxyTag) {
-      selectedOutbound = outbound;
-      break;
-    }
-  }
-  if (selectedOutbound == null && visibleOutbounds.length > 1) {
-    return SubscriptionRuntimeSelection(
-      activeSubscriptionId: activeSubscription.id,
-      selectedProxyTag: lowestProxyTag,
-    );
-  }
-  selectedOutbound ??= visibleOutbounds.isEmpty
-      ? null
-      : visibleOutbounds.single;
-
+  final catalog = ProxySelectionCatalog(
+    activeSubscription.outbounds
+        .where((outbound) => isSupportedOutboundConfig(outbound.config))
+        .toList(growable: false),
+    activeSubscription.groups,
+  );
   return SubscriptionRuntimeSelection(
     activeSubscriptionId: activeSubscription.id,
-    selectedProxyTag: selectedOutbound?.tag ?? '',
+    selectedProxyTag: catalog.resolveSelection(effectiveSelectedProxyTag),
   );
 }
 

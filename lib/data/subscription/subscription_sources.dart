@@ -1,4 +1,5 @@
 import 'package:meow_client/models/subscription.dart';
+import 'package:meow_client/models/xray_provider_profile.dart';
 
 ({List<Outbound> outbounds, List<SubscriptionGroup> groups})
 composeSubscriptionSources(List<SubscriptionSource> sources) {
@@ -54,11 +55,15 @@ composeSubscriptionSources(List<SubscriptionSource> sources) {
         '_group_tags',
         '_provider_group',
         '_provider_groups',
+        xrayProfileDefaultKey,
       };
       if (value is String) {
         return references.contains(key) ? tags[value] ?? value : value;
       }
       if (value is List) {
+        if (key == xrayProfileSelectionAliasesKey && source.id != 'primary') {
+          return value.map((alias) => 'source:${source.id}:$alias').toList();
+        }
         return value.map((v) => rewrite(v, key)).toList();
       }
       if (value is Map) {

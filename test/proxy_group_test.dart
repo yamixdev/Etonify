@@ -16,6 +16,7 @@ import 'package:meow_client/models/proxy_exclusion_rules.dart';
 import 'package:meow_client/features/subscriptions/subscription_server_catalog.dart';
 import 'package:meow_client/singbox/singbox_config_builder.dart';
 import 'package:meow_client/singbox/libbox_capabilities.dart';
+import 'package:meow_client/models/xray_provider_profile.dart';
 
 void main() {
   test(
@@ -261,8 +262,7 @@ void main() {
         containsAll(['parent', 'nested', 'leaf', 'standalone']),
       );
       expect(root['outbounds'], isNot(contains('orphan-helper')));
-      final lowest = outbounds.singleWhere((node) => node['tag'] == 'lowest');
-      expect(lowest['outbounds'], ['parent', 'standalone']);
+      expect(outbounds.map((node) => node['tag']), isNot(contains('lowest')));
     }
   });
   test(
@@ -648,7 +648,6 @@ void main() {
         expect(cache.displayProxy?.ip, '203.0.113.1');
       }
       expect(buildProxyCache(input).activeProxies.map((node) => node.tag), [
-        'lowest',
         ...catalog.roots.map((node) => node.tag),
       ]);
       final lowestInput = ProxyCacheBuildInput(
@@ -823,96 +822,111 @@ void main() {
         ? 'Set ETONIFY_TEST_PROFILE for private local fixture'
         : false,
   );
-  test('Xray fallback is hidden and scoped, not promoted into URLTest', () {
-    final parsed = SubscriptionParser.parse(
-      jsonEncode([
-        for (final scope in ['one', 'two'])
-          {
-            'remarks': 'Provider $scope',
-            'routing': {
-              'balancers': [
-                {
-                  'tag': 'auto',
-                  'selector': ['primary'],
-                  'fallbackTag': 'reserve',
-                },
+  test(
+    'Xray fallback is scoped and stays separate from primary candidates',
+    () {
+      final parsed = SubscriptionParser.parse(
+        jsonEncode([
+          for (final scope in ['one', 'two'])
+            {
+              'remarks': 'Provider $scope',
+              'routing': {
+                'rules': [
+                  {'balancerTag': 'auto'},
+                ],
+                'balancers': [
+                  {
+                    'tag': 'auto',
+                    'selector': ['primary'],
+                    'fallbackTag': 'reserve',
+                  },
+                ],
+              },
+              'outbounds': [
+                _xrayVlessOutbound('primary', '$scope.example'),
+                _xrayVlessOutbound('reserve', 'backup-$scope.example'),
+                _xrayVlessOutbound('reserve-extra', 'own-$scope.example'),
               ],
             },
-            'outbounds': [
-              _xrayVlessOutbound('primary', '$scope.example'),
-              _xrayVlessOutbound('reserve', 'backup-$scope.example'),
-              _xrayVlessOutbound('reserve-extra', 'own-$scope.example'),
-            ],
-          },
-      ]),
-    );
-    // Exercise the isolate serialization boundary too.
-    expect(
-      ParsedOutboundGroup.fromMap(
-        parsed.groups.first.toMap(),
-      ).sourceFallbackTag,
-      'reserve',
-    );
-    final payload = SubscriptionStore.buildSubscriptionPayloadForTest(parsed);
-    final subscription = Subscription(
-      id: 'sub',
-      name: 'Sub',
-      url: 'file:///sub',
-      outbounds: payload.outbounds.map(Outbound.fromMap).toList(),
-      groups: payload.groups.map(SubscriptionGroup.fromMap).toList(),
-    );
-    final backups = subscription.groups
-        .expand((group) => group.fallbackOutboundTags)
-        .toSet();
-    expect(backups, hasLength(2));
-    final config = _defaultBuilder(
-      subscription,
-      selectedProxyTag: backups.first,
-    ).build();
-    final runtime = (config['outbounds'] as List).cast<Map<String, dynamic>>();
-    expect(runtime.map((outbound) => outbound['tag']), containsAll(backups));
-    for (final route in runtime.where(
-      (outbound) =>
-          outbound['type'] == 'urltest' || outbound['type'] == 'selector',
-    )) {
-      expect((route['outbounds'] as List).where(backups.contains), isEmpty);
-      expect(route.containsKey('fallback_tag'), isFalse);
-    }
-    final select = runtime.singleWhere(
-      (outbound) => outbound['tag'] == 'select',
-    );
-    expect(select['default'], subscription.groups.first.tag);
-    final cache = buildProxyCache(
-      ProxyCacheBuildInput(
-        subscription: subscription,
-        selectedProxyTag: subscription.groups.first.tag,
-        lowestLatency: null,
-        runtimeLowestOutboundTag: null,
-        runtimeLowestSelections: const {},
-        urlTestInFlight: false,
-        runtimeLatencies: const {},
-        unavailableLatencyTags: const {},
-        latencyErrors: const {},
-        runtimeGroupSelections: const {},
-        markAllServersRussia: false,
-      ),
-    );
-    expect(
-      cache.activeProxies.where((proxy) => backups.contains(proxy.tag)),
-      isEmpty,
-    );
-    expect(
-      cache.activeProxies.where(
-        (proxy) => proxy.displayName == 'reserve-extra',
-      ),
-      hasLength(2),
-    );
-  });
+        ]),
+      );
+      // Exercise the isolate serialization boundary too.
+      expect(
+        ParsedOutboundGroup.fromMap(
+          parsed.groups.first.toMap(),
+        ).sourceFallbackTag,
+        'reserve',
+      );
+      final payload = SubscriptionStore.buildSubscriptionPayloadForTest(parsed);
+      final subscription = Subscription(
+        id: 'sub',
+        name: 'Sub',
+        url: 'file:///sub',
+        outbounds: payload.outbounds.map(Outbound.fromMap).toList(),
+        groups: payload.groups.map(SubscriptionGroup.fromMap).toList(),
+      );
+      final backups = subscription.groups
+          .expand((group) => group.fallbackOutboundTags)
+          .toSet();
+      expect(backups, hasLength(2));
+      final profiles = subscription.groups
+          .where((group) => group.config[xrayProfileKey] == true)
+          .toList();
+      final config = _defaultBuilder(
+        subscription,
+        selectedProxyTag: profiles.first.tag,
+        capabilities: LibboxCapabilities.parseOrLegacy(
+          '{"api_version":1,"supports_provider_profiles":true}',
+        ),
+      ).build();
+      final runtime = (config['outbounds'] as List)
+          .cast<Map<String, dynamic>>();
+      expect(runtime.map((outbound) => outbound['tag']), containsAll(backups));
+      for (final route in runtime.where(
+        (outbound) => outbound['type'] == xrayProfileBalancerType,
+      )) {
+        expect((route['outbounds'] as List).where(backups.contains), isEmpty);
+        expect(backups, contains(route['fallback']));
+      }
+      final select = runtime.singleWhere(
+        (outbound) => outbound['tag'] == 'select',
+      );
+      expect(select['default'], profiles.first.tag);
+      final cache = buildProxyCache(
+        ProxyCacheBuildInput(
+          subscription: subscription,
+          selectedProxyTag: profiles.first.tag,
+          lowestLatency: null,
+          runtimeLowestOutboundTag: null,
+          runtimeLowestSelections: const {},
+          urlTestInFlight: false,
+          runtimeLatencies: const {},
+          unavailableLatencyTags: const {},
+          latencyErrors: const {},
+          runtimeGroupSelections: const {},
+          markAllServersRussia: false,
+        ),
+      );
+      expect(
+        cache.activeProxies.where((proxy) => backups.contains(proxy.tag)),
+        isEmpty,
+      );
+      expect(
+        cache.activeProxies.where(
+          (proxy) => proxy.displayName == 'reserve-extra',
+        ),
+        isEmpty,
+      );
+    },
+  );
   test('provider auto is default but members can be selected explicitly', () {
     final parsed = SubscriptionParser.parse(
       jsonEncode({
         'remarks': 'Provider auto',
         'routing': {
+          'rules': [
+            {'balancerTag': 'auto'},
+          ],
           'balancers': [
             {
               'tag': 'auto',
@@ -934,8 +948,11 @@ void main() {
       url: 'file:///sub',
       outbounds: payload.outbounds.map(Outbound.fromMap).toList(),
       groups: payload.groups.map(SubscriptionGroup.fromMap).toList(),
+      showGroupMembers: true,
     );
-    final group = subscription.groups.single;
+    final group = subscription.groups.singleWhere(
+      (group) => group.config[xrayProfileKey] == true,
+    );
     final config = _defaultBuilder(
       subscription,
       selectedProxyTag: 'cand-01',
@@ -1087,20 +1104,21 @@ void main() {
     final result = SubscriptionParser.parse(content);
 
     expect(result.outbounds, hasLength(3));
-    expect(result.groups, hasLength(1));
-    expect(result.groups.single.name, 'Авто | Самый быстрый');
-    expect(result.groups.single.countryCode, 'EU');
-    expect(result.groups.single.sourceTag, 'Auto_Balancer');
-    expect(result.groups.single.sourceOutboundTags, ['proxy', 'proxy-2']);
-    expect(result.groups.single.url, 'http://www.gstatic.com/generate_204');
-    expect(result.groups.single.intervalSeconds, 30);
-    expect(result.groups.single.timeoutSeconds, isNull);
-    expect(result.groups.single.concurrency, isNull);
-    expect(result.groups.single.unavailableCheckIntervalSeconds, isNull);
+    expect(result.groups, hasLength(2));
+    final balancer = result.groups.first;
+    expect(balancer.name, 'Авто | Самый быстрый');
+    expect(balancer.countryCode, 'EU');
+    expect(balancer.sourceTag, 'Auto_Balancer');
+    expect(balancer.sourceOutboundTags, ['proxy', 'proxy-2']);
+    expect(balancer.url, 'http://www.gstatic.com/generate_204');
+    expect(balancer.intervalSeconds, 30);
+    expect(balancer.timeoutSeconds, isNull);
+    expect(balancer.concurrency, isNull);
+    expect(balancer.unavailableCheckIntervalSeconds, isNull);
 
     final payload = SubscriptionStore.buildSubscriptionPayloadForTest(result);
-    expect(payload.groups.single['name'], 'Авто | Самый быстрый');
-    expect(payload.groups.single['country'], 'EU');
+    expect(payload.groups.last['name'], 'Авто | Самый быстрый');
+    expect(payload.groups.last['country'], 'EU');
   });
 
   test('keeps a one-member Xray balancer through runtime config', () {
@@ -1108,6 +1126,9 @@ void main() {
       jsonEncode({
         'remarks': 'Single fallback',
         'routing': {
+          'rules': [
+            {'balancerTag': 'Single_Balancer'},
+          ],
           'balancers': [
             {
               'tag': 'Single_Balancer',
@@ -1121,10 +1142,10 @@ void main() {
     );
     final payload = SubscriptionStore.buildSubscriptionPayloadForTest(result);
 
-    expect(result.groups, hasLength(1));
-    expect(result.groups.single.sourceOutboundTags, ['only-proxy']);
-    expect(payload.groups, hasLength(1));
-    expect(payload.groups.single['outbounds'], hasLength(1));
+    expect(result.groups, hasLength(2));
+    expect(result.groups.first.sourceOutboundTags, ['only-proxy']);
+    expect(payload.groups, hasLength(2));
+    expect(payload.groups.first['outbounds'], hasLength(1));
 
     final subscription = Subscription(
       id: 'single-group',
@@ -1134,13 +1155,14 @@ void main() {
       groups: payload.groups.map(SubscriptionGroup.fromMap).toList(),
     );
     final config = _defaultBuilder(subscription).build();
-    final groupTag = subscription.groups.single.tag;
+    final balancer = subscription.groups.first;
+    final groupTag = balancer.tag;
     final runtimeGroup = (config['outbounds'] as List)
         .cast<Map<String, dynamic>>()
         .singleWhere((outbound) => outbound['tag'] == groupTag);
 
     expect(runtimeGroup['type'], 'urltest');
-    expect(runtimeGroup['outbounds'], subscription.groups.single.outboundTags);
+    expect(runtimeGroup['outbounds'], balancer.outboundTags);
   });
 
   test('parses grouped Xray subscription array', () {
@@ -1195,12 +1217,14 @@ void main() {
     final payload = SubscriptionStore.buildSubscriptionPayloadForTest(result);
 
     expect(result.outbounds, hasLength(10));
-    expect(result.groups, hasLength(2));
-    expect(result.groups.map((group) => group.name), [
+    final profiles = result.groups.where(
+      (group) => group.config[xrayProfileKey] == true,
+    );
+    expect(profiles.map((group) => group.name), [
       'EU Auto Balancer',
       'US Auto Balancer',
     ]);
-    expect(payload.groups, hasLength(2));
+    expect(payload.groups, hasLength(4));
     expect(payload.groups.first['outbounds'], hasLength(4));
     expect(payload.groups.last['outbounds'], hasLength(4));
   });
@@ -1237,10 +1261,10 @@ void main() {
     final payload = SubscriptionStore.buildSubscriptionPayloadForTest(result);
 
     expect(result.outbounds, hasLength(4));
-    expect(result.groups, hasLength(1));
-    expect(result.groups.single.sourceOutboundTags, ['proxy', 'proxy-2']);
-    expect(payload.groups, hasLength(1));
-    expect(payload.groups.single['outbounds'], hasLength(2));
+    expect(result.groups, hasLength(2));
+    expect(result.groups.first.sourceOutboundTags, ['proxy', 'proxy-2']);
+    expect(payload.groups, hasLength(2));
+    expect(payload.groups.first['outbounds'], hasLength(2));
   });
 
   test('does not mix duplicate Xray source tags across separate groups', () {
@@ -1287,8 +1311,8 @@ void main() {
             (outbound['config'] as Map)['server'] as String,
     };
 
-    expect(result.groups, hasLength(2));
-    expect(payload.groups, hasLength(2));
+    expect(result.groups, hasLength(4));
+    expect(payload.groups, hasLength(4));
 
     final firstGroupServers = (payload.groups.first['outbounds'] as List)
         .map((tag) => serverByTag[tag])
@@ -1331,15 +1355,347 @@ void main() {
 
     expect(payload.warnings, isEmpty);
     expect(payload.outbounds, hasLength(2));
-    expect(payload.groups, hasLength(1));
+    expect(payload.groups, hasLength(2));
     final outboundTags = payload.outbounds
         .map((entry) => entry['tag'])
         .toList(growable: false);
-    expect(payload.groups.single['outbounds'], outboundTags);
-    expect(payload.groups.single['tag'], 'group-auto-balancer');
+    expect(payload.groups.first['outbounds'], outboundTags);
+    expect(payload.groups.first['tag'], 'group-auto-balancer');
   });
 
-  test('builds global lowest over setback group urltest', () {
+  test(
+    'imports one Xray profile with TCP and UDP balancers and a fallback',
+    () {
+      Map<String, dynamic> providerProfile(String scope) => {
+        'remarks': 'Provider $scope',
+        'routing': {
+          'rules': [
+            {'network': 'tcp', 'balancerTag': 'lb_tier3'},
+            {'network': 'udp', 'balancerTag': 'lb_tier3-udp'},
+          ],
+          'balancers': [
+            {
+              'tag': 'lb_tier3',
+              'selector': ['rfb-tcp'],
+              'strategy': {'type': 'leastPing'},
+              'fallbackTag': 'fallback',
+            },
+            {
+              'tag': 'lb_tier3-udp',
+              'selector': ['rfb-udp'],
+              'strategy': {'type': 'roundRobin'},
+            },
+          ],
+        },
+        'outbounds': [
+          _xrayVlessOutbound('rfb-tcp-1', 'tcp1-$scope.example'),
+          _xrayVlessOutbound('rfb-tcp-2', 'tcp2-$scope.example'),
+          _xrayVlessOutbound('rfb-udp', 'udp-$scope.example'),
+          _xrayVlessOutbound('fallback', 'reserve-$scope.example'),
+        ],
+      };
+      final raw = jsonEncode([
+        providerProfile('one'),
+        providerProfile('two'),
+        {
+          'remarks': 'Standalone',
+          'outbounds': [_xrayVlessOutbound('rfb-tcp-1', 'standalone.example')],
+        },
+      ]);
+      final parsed = SubscriptionParser.parse(raw);
+      final payload = SubscriptionStore.buildSubscriptionPayloadForTest(parsed);
+      expect(payload.warnings, isEmpty);
+      final subscription = Subscription(
+        id: 'sub',
+        name: 'Sub',
+        url: 'file:///sub',
+        rawContent: raw,
+        outbounds: payload.outbounds.map(Outbound.fromMap).toList(),
+        groups: payload.groups.map(SubscriptionGroup.fromMap).toList(),
+      );
+      final catalog = ProxySelectionCatalog(
+        subscription.outbounds,
+        subscription.groups,
+      );
+      expect(catalog.groups.map((group) => group.name), [
+        'Provider one',
+        'Provider two',
+      ]);
+      expect(catalog.standaloneOutbounds.single.name, 'Standalone');
+      expect(catalog.groups.map((group) => group.outboundTags.length), [4, 4]);
+      final profile = catalog.groups.first;
+      expect(
+        SubscriptionServerCatalog(subscription).exportGroup(profile.tag),
+        providerProfile('one'),
+      );
+      final aliases = (profile.config[xrayProfileSelectionAliasesKey] as List)
+          .cast<String>();
+      expect(aliases, ['group-lb-tier3', 'group-lb-tier3-udp']);
+      expect(catalog.resolveSelection(aliases.last), profile.tag);
+      final capabilities = LibboxCapabilities.parseOrLegacy(
+        '{"api_version":1,"supports_provider_profiles":true}',
+      );
+      final config = _defaultBuilder(
+        subscription.copyWith(
+          proxyChains: [
+            for (final (tag, detour) in [
+              ('legacy-lowest-chain', 'lowest'),
+              ('legacy-provider-chain', aliases.first),
+              ('unknown-chain', 'unknown-detour'),
+            ])
+              SubscriptionProxyChain(
+                tag: tag,
+                name: tag,
+                targetTag: catalog.standaloneOutbounds.single.tag,
+                detourTag: detour,
+              ),
+          ],
+        ),
+        capabilities: capabilities,
+      ).build();
+      final outbounds = {
+        for (final outbound
+            in (config['outbounds'] as List).cast<Map<String, dynamic>>())
+          outbound['tag']: outbound,
+      };
+      final runtime = outbounds[profile.tag]!;
+      expect(outbounds['legacy-lowest-chain']!['detour'], profile.tag);
+      expect(outbounds['legacy-provider-chain']!['detour'], profile.tag);
+      expect(outbounds['unknown-chain'], isNull);
+      expect(runtime['type'], xrayProfileType);
+      expect(runtime['rules'], [
+        {
+          'network': ['tcp'],
+          'outbound': aliases.first,
+        },
+        {
+          'network': ['udp'],
+          'outbound': aliases.last,
+        },
+      ]);
+      expect(outbounds[aliases.first]!['strategy'], 'leastping');
+      expect(outbounds[aliases.last]!['strategy'], 'roundrobin');
+      expect(
+        outbounds[outbounds[aliases.first]!['fallback']]!['server'],
+        'reserve-one.example',
+      );
+      expect(
+        outbounds.values.where((outbound) => outbound['tag'] == 'lowest'),
+        isEmpty,
+      );
+      expect(
+        SingboxConfigBuilder.xrayProfileCompatibilityError(
+          subscription,
+          profile.tag,
+          LibboxCapabilities.bundledLegacy,
+        ),
+        isNotNull,
+      );
+      expect(
+        SingboxConfigBuilder.xrayProfileCompatibilityError(
+          subscription,
+          profile.tag,
+          capabilities,
+        ),
+        isNull,
+      );
+      final legacyConfig = _defaultBuilder(
+        subscription,
+        selectedProxyTag: profile.tag,
+        capabilities: LibboxCapabilities.bundledLegacy,
+      ).build();
+      final legacyOutbounds = (legacyConfig['outbounds'] as List)
+          .cast<Map<String, dynamic>>();
+      final selector = legacyOutbounds.singleWhere((o) => o['tag'] == 'select');
+      expect(selector['default'], xrayProfileRejectTag);
+      expect(selector['outbounds'], isNot(contains(profile.tag)));
+      expect(
+        selector['outbounds'],
+        contains(catalog.standaloneOutbounds.single.tag),
+      );
+    },
+  );
+
+  test('keeps a working profile when a provider ad-list cannot be loaded', () {
+    final parsed = SubscriptionParser.parse(
+      jsonEncode({
+        'remarks': 'Provider',
+        'routing': {
+          'rules': [
+            {
+              'domain': ['geosite:category-ads-all'],
+              'outboundTag': 'deny',
+            },
+            {
+              'domain': ['geosite:category-ads-all', 'full:ads.example'],
+              'outboundTag': 'deny',
+            },
+            {'outboundTag': 'proxy'},
+          ],
+        },
+        'outbounds': [
+          _xrayVlessOutbound('proxy', 'proxy.example'),
+          {'tag': 'deny', 'protocol': 'blackhole'},
+        ],
+      }),
+    );
+    expect(
+      parsed.warnings,
+      contains(contains('ad filter; site data unavailable')),
+    );
+    final payload = SubscriptionStore.buildSubscriptionPayloadForTest(parsed);
+    final subscription = Subscription(
+      id: 'sub',
+      name: 'Sub',
+      url: 'file:///sub',
+      outbounds: payload.outbounds.map(Outbound.fromMap).toList(),
+      groups: payload.groups.map(SubscriptionGroup.fromMap).toList(),
+    );
+    final profile = subscription.groups.single;
+    final capabilities = LibboxCapabilities.parseOrLegacy(
+      '{"api_version":1,"supports_provider_profiles":true}',
+    );
+    expect(
+      SingboxConfigBuilder.xrayProfileCompatibilityError(
+        subscription,
+        profile.tag,
+        capabilities,
+      ),
+      isNull,
+    );
+    final config = _defaultBuilder(
+      subscription,
+      capabilities: capabilities,
+    ).build();
+    final outbounds = (config['outbounds'] as List)
+        .cast<Map<String, dynamic>>();
+    final runtime = outbounds.singleWhere(
+      (outbound) => outbound['tag'] == profile.tag,
+    );
+    expect(runtime['rules'], hasLength(1));
+    final rule = (runtime['rules'] as List).single as Map<String, dynamic>;
+    expect(rule['domain'], ['ads.example']);
+    expect(
+      outbounds.singleWhere(
+        (outbound) => outbound['tag'] == rule['outbound'],
+      )['type'],
+      'block',
+    );
+  });
+
+  test(
+    'excludes a profile with unsupported proxy-routing data from selection',
+    () {
+      final parsed = SubscriptionParser.parse(
+        jsonEncode({
+          'remarks': 'Provider',
+          'routing': {
+            'rules': [
+              {
+                'domain': ['geosite:category-ads-all'],
+                'outboundTag': 'proxy',
+              },
+              {'outboundTag': 'proxy'},
+            ],
+          },
+          'outbounds': [_xrayVlessOutbound('proxy', 'proxy.example')],
+        }),
+      );
+      final payload = SubscriptionStore.buildSubscriptionPayloadForTest(parsed);
+      final subscription = Subscription(
+        id: 'sub',
+        name: 'Sub',
+        url: 'file:///sub',
+        outbounds: payload.outbounds.map(Outbound.fromMap).toList(),
+        groups: payload.groups.map(SubscriptionGroup.fromMap).toList(),
+      );
+      final profile = subscription.groups.single;
+      final capabilities = LibboxCapabilities.parseOrLegacy(
+        '{"api_version":1,"supports_provider_profiles":true}',
+      );
+      expect(
+        SingboxConfigBuilder.xrayProfileCompatibilityError(
+          subscription,
+          profile.tag,
+          capabilities,
+        ),
+        'unsupported domain route data',
+      );
+      final config = _defaultBuilder(
+        subscription,
+        selectedProxyTag: profile.tag,
+        capabilities: capabilities,
+      ).build();
+      final outbounds = (config['outbounds'] as List)
+          .cast<Map<String, dynamic>>();
+      final selector = outbounds.singleWhere(
+        (outbound) => outbound['tag'] == 'select',
+      );
+      expect(selector['default'], xrayProfileRejectTag);
+      expect(selector['outbounds'], isNot(contains(profile.tag)));
+    },
+  );
+
+  test('Xray provider direct rules cannot override app routing', () {
+    final parsed = SubscriptionParser.parse(
+      jsonEncode({
+        'remarks': 'Provider',
+        'routing': {
+          'rules': [
+            {
+              'ip': ['geoip:private'],
+              'outboundTag': 'provider-direct',
+            },
+            {'network': 'tcp', 'balancerTag': 'provider-proxy'},
+          ],
+          'balancers': [
+            {
+              'tag': 'provider-proxy',
+              'selector': ['primary'],
+              'strategy': {'type': 'leastPing'},
+              'fallbackTag': 'provider-direct',
+            },
+          ],
+        },
+        'outbounds': [
+          _xrayVlessOutbound('primary', 'primary.example'),
+          {'tag': 'provider-direct', 'protocol': 'freedom'},
+        ],
+      }),
+    );
+    final payload = SubscriptionStore.buildSubscriptionPayloadForTest(parsed);
+    final subscription = Subscription(
+      id: 'sub',
+      name: 'Sub',
+      url: 'file:///sub',
+      outbounds: payload.outbounds.map(Outbound.fromMap).toList(),
+      groups: payload.groups.map(SubscriptionGroup.fromMap).toList(),
+    );
+    final config = _defaultBuilder(
+      subscription,
+      capabilities: LibboxCapabilities.parseOrLegacy(
+        '{"api_version":1,"supports_provider_profiles":true}',
+      ),
+    ).build();
+    final outbounds = (config['outbounds'] as List)
+        .cast<Map<String, dynamic>>();
+    final profile = outbounds.singleWhere((o) => o['type'] == xrayProfileType);
+    final balancer = outbounds.singleWhere(
+      (o) => o['type'] == xrayProfileBalancerType,
+    );
+    expect(profile['rules'], [
+      {
+        'network': ['tcp'],
+        'outbound': balancer['tag'],
+      },
+    ]);
+    final fallback = outbounds.singleWhere(
+      (o) => o['tag'] == balancer['fallback'],
+    );
+    expect(fallback['type'], 'block');
+  });
+
+  test('keeps provider URLTest tuning without generating a global group', () {
     const group = SubscriptionGroup(
       tag: 'group-auto',
       name: 'Auto group',
@@ -1439,26 +1795,18 @@ void main() {
     final outbounds = (plan.config['outbounds'] as List)
         .cast<Map<String, dynamic>>();
     final selector = outbounds.firstWhere((entry) => entry['tag'] == 'select');
-    final lowest = outbounds.firstWhere((entry) => entry['tag'] == 'lowest');
     final groupUrltest = outbounds.firstWhere(
       (entry) => entry['tag'] == 'group-auto',
     );
 
     expect(selector['outbounds'], [
-      'lowest',
       'group-auto',
       'standalone',
       'leaf-1',
       'leaf-2',
     ]);
     expect(selector['default'], 'group-auto');
-    expect(lowest['outbounds'], ['group-auto', 'standalone']);
-    expect(lowest['timeout'], '8s');
-    expect(lowest['idle_timeout'], '77s');
-    expect(lowest['concurrency'], 9);
-    expect(lowest['tolerance'], 1);
-    expect(lowest['interrupt_exist_connections'], isFalse);
-    expect(lowest['interrupt_delay_threshold'], 300);
+    expect(outbounds.map((entry) => entry['tag']), isNot(contains('lowest')));
     expect(
       outbounds.map((entry) => entry['tag']).toSet().intersection({
         'lowest-open',
@@ -1498,8 +1846,9 @@ void main() {
       stableOutbounds.any((entry) => entry['tag'] == mixedProxyTag),
       isFalse,
     );
-    final stableLowest = stableOutbounds.firstWhere(
-      (entry) => entry['tag'] == lowestProxyTag,
+    expect(
+      stableOutbounds.map((entry) => entry['tag']),
+      isNot(contains(lowestProxyTag)),
     );
     final stableGroup = stableOutbounds.firstWhere(
       (entry) => entry['tag'] == 'group-auto',
@@ -1510,14 +1859,13 @@ void main() {
       'unavailable_check_interval',
       'interrupt_delay_threshold',
     ]) {
-      expect(stableLowest, isNot(contains(legacyKey)));
       expect(stableGroup, isNot(contains(legacyKey)));
     }
     expect(stableGroup, isNot(contains('method')));
-    expect(stableLowest['url'], isNotEmpty);
-    expect(stableLowest['interval'], isNotEmpty);
-    expect(stableLowest['idle_timeout'], isNotEmpty);
-    expect(stableLowest['tolerance'], 1);
+    expect(stableGroup['url'], isNotEmpty);
+    expect(stableGroup['interval'], isNotEmpty);
+    expect(stableGroup['idle_timeout'], isNotEmpty);
+    expect(stableGroup['tolerance'], 1);
   });
 
   test('keeps group-only detour clone out of top-level selector', () {
@@ -2241,7 +2589,7 @@ void main() {
     );
   });
 
-  test('legacy filtered lowest selection becomes the single lowest', () {
+  test('legacy filtered automatic selection resolves to the first server', () {
     const subscription = Subscription(
       id: 'sub',
       name: 'Sub',
@@ -2307,11 +2655,9 @@ void main() {
     final outbounds = (plan.config['outbounds'] as List)
         .cast<Map<String, dynamic>>();
     final selector = outbounds.firstWhere((entry) => entry['tag'] == 'select');
-    final lowest = outbounds.firstWhere((entry) => entry['tag'] == 'lowest');
-
-    expect(selector['outbounds'].first, lowestProxyTag);
-    expect(selector['default'], lowestProxyTag);
-    expect(lowest['outbounds'], ['leaf-fi', 'leaf-ru', 'leaf-kz', 'leaf-us']);
+    expect(selector['default'], 'leaf-fi');
+    expect(selector['outbounds'], ['leaf-fi', 'leaf-ru', 'leaf-kz', 'leaf-us']);
+    expect(outbounds.map((entry) => entry['tag']), isNot(contains('lowest')));
     expect(
       outbounds.map((entry) => entry['tag']).toSet().intersection({
         'lowest-open',
@@ -2322,80 +2668,81 @@ void main() {
     );
   });
 
-  test('mark all servers as Russia still uses the single lowest', () {
-    const subscription = Subscription(
-      id: 'sub',
-      name: 'Sub',
-      url: 'file:///sub.json',
-      selectedProxyTag: 'lowest-open',
-      markAllServersRussia: true,
-      outbounds: [
-        Outbound(
-          tag: 'leaf-fi',
-          name: 'Leaf FI',
-          config: {
-            'type': 'vless',
-            'tag': 'leaf-fi',
-            'server': 'fi.example.com',
-            'server_port': 443,
-            'uuid': 'uuid-fi',
-          },
-          info: OutboundInfo(country: 'FI'),
-        ),
-        Outbound(
-          tag: 'leaf-us',
-          name: 'Leaf US',
-          config: {
-            'type': 'vless',
-            'tag': 'leaf-us',
-            'server': 'us.example.com',
-            'server_port': 443,
-            'uuid': 'uuid-us',
-          },
-          info: OutboundInfo(country: 'US'),
-        ),
-      ],
-    );
+  test(
+    'Russia override preserves the first server as the migrated default',
+    () {
+      const subscription = Subscription(
+        id: 'sub',
+        name: 'Sub',
+        url: 'file:///sub.json',
+        selectedProxyTag: 'lowest-open',
+        markAllServersRussia: true,
+        outbounds: [
+          Outbound(
+            tag: 'leaf-fi',
+            name: 'Leaf FI',
+            config: {
+              'type': 'vless',
+              'tag': 'leaf-fi',
+              'server': 'fi.example.com',
+              'server_port': 443,
+              'uuid': 'uuid-fi',
+            },
+            info: OutboundInfo(country: 'FI'),
+          ),
+          Outbound(
+            tag: 'leaf-us',
+            name: 'Leaf US',
+            config: {
+              'type': 'vless',
+              'tag': 'leaf-us',
+              'server': 'us.example.com',
+              'server_port': 443,
+              'uuid': 'uuid-us',
+            },
+            info: OutboundInfo(country: 'US'),
+          ),
+        ],
+      );
 
-    final plan = _defaultBuilder(
-      subscription,
-      selectedProxyTag: 'lowest-open',
-      useRussiaRouteData: true,
-      markAllServersRussia: subscription.markAllServersRussia,
-    ).buildPlan();
-    final outbounds = (plan.config['outbounds'] as List)
-        .cast<Map<String, dynamic>>();
-    final selector = outbounds.firstWhere((entry) => entry['tag'] == 'select');
-    final lowest = outbounds.firstWhere(
-      (entry) => entry['tag'] == lowestProxyTag,
-    );
-
-    expect(selector['default'], lowestProxyTag);
-    expect(lowest['outbounds'], ['leaf-fi', 'leaf-us']);
-
-    final cache = buildProxyCache(
-      ProxyCacheBuildInput(
-        subscription: subscription,
-        selectedProxyTag: 'leaf-fi',
-        lowestLatency: null,
-        runtimeLowestOutboundTag: null,
-        runtimeLowestSelections: <String, String>{},
-        urlTestInFlight: false,
-        runtimeLatencies: <String, int>{},
-        unavailableLatencyTags: <String>{},
-        latencyErrors: <String, String>{},
-        runtimeGroupSelections: <String, String>{},
+      final plan = _defaultBuilder(
+        subscription,
+        selectedProxyTag: 'lowest-open',
+        useRussiaRouteData: true,
         markAllServersRussia: subscription.markAllServersRussia,
-      ),
-    );
-    final leafFi = cache.activeProxies.firstWhere(
-      (proxy) => proxy.tag == 'leaf-fi',
-    );
+      ).buildPlan();
+      final outbounds = (plan.config['outbounds'] as List)
+          .cast<Map<String, dynamic>>();
+      final selector = outbounds.firstWhere(
+        (entry) => entry['tag'] == 'select',
+      );
+      expect(selector['default'], 'leaf-fi');
+      expect(selector['outbounds'], ['leaf-fi', 'leaf-us']);
 
-    expect(leafFi.countryCode, 'RU');
-  });
+      final cache = buildProxyCache(
+        ProxyCacheBuildInput(
+          subscription: subscription,
+          selectedProxyTag: 'leaf-fi',
+          lowestLatency: null,
+          runtimeLowestOutboundTag: null,
+          runtimeLowestSelections: <String, String>{},
+          urlTestInFlight: false,
+          runtimeLatencies: <String, int>{},
+          unavailableLatencyTags: <String>{},
+          latencyErrors: <String, String>{},
+          runtimeGroupSelections: <String, String>{},
+          markAllServersRussia: subscription.markAllServersRussia,
+        ),
+      );
+      final leafFi = cache.activeProxies.firstWhere(
+        (proxy) => proxy.tag == 'leaf-fi',
+      );
 
-  test('legacy mixed selection becomes lowest without mixed routing data', () {
+      expect(leafFi.countryCode, 'RU');
+    },
+  );
+
+  test('legacy mixed selection resolves to the first server', () {
     const subscription = Subscription(
       id: 'sub',
       name: 'Sub',
@@ -2456,7 +2803,7 @@ void main() {
         (route['rule_set'] as List?)?.cast<Map<String, dynamic>>() ??
         const <Map<String, dynamic>>[];
 
-    expect(selector['default'], lowestProxyTag);
+    expect(selector['default'], 'leaf-fi');
     expect(outbounds.any((entry) => entry['tag'] == mixedProxyTag), isFalse);
     expect(route['final'], 'select');
     expect(
@@ -2573,7 +2920,7 @@ void main() {
     expect(selectedGroup.countryCode, 'US');
   });
 
-  test('lowest follows the runtime-selected child inside a group', () {
+  test('legacy runtime selection resolves to the active provider group', () {
     const subscription = Subscription(
       id: 'sub',
       name: 'Sub',
@@ -2642,16 +2989,14 @@ void main() {
       ),
     );
 
-    final lowest = cache.activeProxies.firstWhere(
-      (proxy) => proxy.tag == lowestProxyTag,
-    );
-
-    expect(lowest.selectedChildTag, 'group-auto');
-    expect(lowest.countryCode, 'US');
-    expect(lowest.latency, 42);
+    final active = cache.displayProxy!;
+    expect(active.tag, 'group-auto');
+    expect(active.selectedChildTag, 'leaf-us');
+    expect(active.countryCode, 'US');
+    expect(active.latency, 42);
   });
 
-  test('lowest never borrows another child latency', () {
+  test('legacy runtime selection uses only the current server latency', () {
     const subscription = Subscription(
       id: 'sub',
       name: 'Sub',
@@ -2700,13 +3045,10 @@ void main() {
         markAllServersRussia: false,
       ),
     );
-    final lowest = cache.activeProxies.firstWhere(
-      (proxy) => proxy.tag == lowestProxyTag,
-    );
-
-    expect(lowest.selectedChildTag, 'leaf-fr');
-    expect(lowest.latency, isNull);
-    expect(lowest.latencyFresh, isFalse);
+    final active = cache.displayProxy!;
+    expect(active.tag, 'leaf-fr');
+    expect(active.latency, isNull);
+    expect(active.latencyFresh, isFalse);
   });
 
   test('normalizes stored reality uTLS fingerprint before startup', () {

@@ -366,7 +366,7 @@ class _OutboundRow extends StatelessWidget {
   });
 
   final Outbound outbound;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
   final int? memberCount;
 
   @override
@@ -421,12 +421,14 @@ class _OutboundRow extends StatelessWidget {
                 ],
               ),
             ),
-            const Gap(8),
-            Icon(
-              Icons.chevron_right_rounded,
-              size: 20,
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
+            if (onTap != null) ...[
+              const Gap(8),
+              Icon(
+                Icons.chevron_right_rounded,
+                size: 20,
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ],
           ],
         ),
       ),

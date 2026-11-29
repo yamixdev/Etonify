@@ -1,11 +1,15 @@
+import 'dart:convert';
+
 import 'package:meow_client/data/subscription/outbound_support.dart';
 import 'package:meow_client/core/proxy_selection_catalog.dart';
 import 'package:meow_client/models/subscription.dart';
+import 'package:meow_client/models/xray_provider_profile.dart';
 
 /// Presentation-only hierarchy. Never rewrites the profile or infers ownership
 /// from names such as `cand-01`: only explicit provider references are used.
 class SubscriptionServerCatalog {
-  SubscriptionServerCatalog(Subscription subscription) {
+  SubscriptionServerCatalog(this._subscription) {
+    final subscription = _subscription;
     visibleProxyCount = subscription.concreteServerCount;
     final visible = filterProxyDependencies(
       subscription.outbounds
@@ -140,6 +144,8 @@ class SubscriptionServerCatalog {
     }
   }
 
+  final Subscription _subscription;
+
   final _nodes = <String, Outbound>{};
   final _children = <String, List<String>>{};
   final _fallbacks = <String, List<String>>{};
@@ -195,9 +201,11 @@ class SubscriptionServerCatalog {
   }
 
   Map<String, dynamic> exportGroup(String tag) {
-    if (!_nodes.containsKey(tag)) {
+    final root = _nodes[tag];
+    if (root == null) {
       throw const SubscriptionServerExportException();
     }
+    if (root.config[xrayProfileKey] == true) return _exportXrayProfile(root);
     final seen = <String>{};
     final pending = <String>[tag];
     final configs = <Map<String, dynamic>>[];
@@ -274,6 +282,101 @@ class SubscriptionServerCatalog {
       throw const SubscriptionServerExportException();
     }
     return {'outbounds': configs};
+  }
+
+  Map<String, dynamic> _exportXrayProfile(Outbound root) {
+    final index = root.config['_source_order'];
+    if (index is! int || index < 0) {
+      throw const SubscriptionServerExportException();
+    }
+    final source = _subscription.sources
+        .where(
+          (source) =>
+              source.id != 'primary' &&
+              root.tag.startsWith('source:${source.id}:'),
+        )
+        .firstOrNull;
+    final raw = source?.snapshot.rawContent ?? _subscription.rawContent;
+    final document = jsonDecode(raw);
+    final entry = document is List && index < document.length
+        ? document[index]
+        : document is Map && index == 0
+        ? document
+        : null;
+    if (entry is! Map<String, dynamic> || entry['outbounds'] is! List) {
+      throw const SubscriptionServerExportException();
+    }
+    final storedGroup = _subscription.groups.firstWhere(
+      (group) => group.tag == root.tag,
+    );
+    final removed = storedGroup.outboundTags
+        .where((tag) => !_nodes.containsKey(tag))
+        .toSet();
+    if (removed.isEmpty) return entry;
+
+    final sourceTags = <String>{
+      for (final outbound in _subscription.outbounds)
+        if (removed.contains(outbound.tag))
+          if (outbound.config[xraySourceOutboundTagKey]
+              case final String sourceTag)
+            sourceTag,
+    };
+    final outbounds = (entry['outbounds'] as List)
+        .whereType<Map<String, dynamic>>()
+        .toList();
+    final tags = outbounds
+        .map((outbound) => outbound['tag']?.toString().trim())
+        .toList();
+    if (sourceTags.length != removed.length ||
+        sourceTags.any(
+          (tag) => tags.where((value) => value == tag).length != 1,
+        ) ||
+        sourceTags.contains(tags.firstOrNull)) {
+      throw const SubscriptionServerExportException();
+    }
+
+    final routing = entry['routing'] as Map<String, dynamic>?;
+    final rules = (routing?['rules'] as List? ?? const [])
+        .whereType<Map<String, dynamic>>();
+    final balancers =
+        ((entry['balancers'] ?? routing?['balancers']) as List? ?? const [])
+            .whereType<Map<String, dynamic>>();
+    bool isRemoved(Object? value) =>
+        value is String && sourceTags.contains(value.trim());
+    final remaining = outbounds
+        .where((outbound) => !isRemoved(outbound['tag']))
+        .toList();
+    bool dependsOnRemoved(Map<String, dynamic> outbound) {
+      final proxy = outbound['proxySettings'];
+      final stream = outbound['streamSettings'];
+      final socket = stream is Map ? stream['sockopt'] : null;
+      return (proxy is Map && isRemoved(proxy['tag'])) ||
+          (socket is Map && isRemoved(socket['dialerProxy']));
+    }
+
+    bool losesBalancerTargets(Map<String, dynamic> balancer) {
+      final selectors = (balancer['selector'] as List? ?? const [])
+          .whereType<String>();
+      bool matches(String? tag) => tag != null && selectors.any(tag.startsWith);
+      final hasFallback = tags.any(
+        (tag) => tag != null && tag == balancer['fallbackTag'],
+      );
+      return !hasFallback &&
+          sourceTags.any(matches) &&
+          !tags.any((tag) => !sourceTags.contains(tag) && matches(tag));
+    }
+
+    // Preserve explicit routes and detours when a provider member is removed.
+    if (rules.any((rule) => isRemoved(rule['outboundTag'])) ||
+        balancers.any(
+          (balancer) =>
+              isRemoved(balancer['fallbackTag']) ||
+              losesBalancerTargets(balancer),
+        ) ||
+        remaining.any(dependsOnRemoved)) {
+      throw const SubscriptionServerExportException();
+    }
+    return {...entry, 'outbounds': remaining};
   }
 
   static Iterable<String> _references(Outbound node) {

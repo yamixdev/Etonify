@@ -82,6 +82,7 @@ ProxiesPage _page({
   AppProxySummary? activeProxy,
   ProxySort initialSort = ProxySort.source,
   bool hideUnavailable = false,
+  bool showGroupMembers = true,
 }) => ProxiesPage(
   profileId: profileId,
   proxies:
@@ -99,6 +100,7 @@ ProxiesPage _page({
         ],
         'Nested': [_proxy('Deep').copyWith(parentGroupTag: 'Nested')],
       },
+  showGroupMembers: showGroupMembers,
   selectedTag: selectedTag,
   activeProxy: activeProxy,
   initialSort: initialSort,
@@ -120,6 +122,40 @@ ProxiesPage _page({
 );
 
 void main() {
+  testWidgets('group selection works while its members are hidden', (
+    tester,
+  ) async {
+    final selections = <String>[];
+    final expand = find.byKey(const ValueKey('proxy-open-group-Auto'));
+    await tester.pumpWidget(
+      _app(
+        _page(
+          select: selections.add,
+          showGroupMembers: false,
+          request: (serial: 1, groupTag: 'Auto'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(expand, findsNothing);
+    expect(find.text('Leaf'), findsNothing);
+
+    await tester.tap(find.text('Auto'));
+    expect(selections, ['Auto']);
+
+    await tester.pumpWidget(_app(_page(select: selections.add)));
+    await tester.pumpAndSettle();
+    await tester.tap(expand);
+    await tester.pumpAndSettle();
+    expect(find.text('Leaf'), findsOneWidget);
+    expect(selections, ['Auto']);
+
+    await tester.pumpWidget(_app(_page(showGroupMembers: false)));
+    await tester.pumpAndSettle();
+    expect(find.text('Leaf'), findsNothing);
+    expect(expand, findsNothing);
+  });
+
   testWidgets('proxy browser add action imports into the current profile', (
     tester,
   ) async {

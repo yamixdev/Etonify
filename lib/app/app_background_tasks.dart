@@ -14,6 +14,7 @@ import 'package:meow_client/data/subscription/outbound_schema.dart';
 import 'package:meow_client/data/subscription/outbound_support.dart';
 import 'package:meow_client/models/app_view_models.dart';
 import 'package:meow_client/models/subscription.dart';
+import 'package:meow_client/models/xray_provider_profile.dart';
 import 'package:meow_client/models/core_settings.dart';
 import 'package:meow_client/singbox/singbox_config_builder.dart';
 import 'package:meow_client/singbox/libbox_capabilities.dart';
@@ -331,6 +332,7 @@ Future<ProxyMetadataReplacement> replaceProxyMetadataInBackground(
 
 const androidVpnProfileConfigKey = 'etonify_profile_id';
 const _androidVpnServerLabelsConfigKey = 'etonify_profile_server_labels';
+const androidVpnSelectionAliasesConfigKey = 'etonify_profile_selection_aliases';
 
 class SingboxConfigBuildInput {
   const SingboxConfigBuildInput({
@@ -465,6 +467,7 @@ class SingboxConfigBuildResult {
     required this.startableOutboundCount,
     this.inputFingerprint,
     this.fallbackInputFingerprint,
+    this.selectorDefaultTag,
     this.reusedConfig = false,
   });
 
@@ -478,6 +481,7 @@ class SingboxConfigBuildResult {
   final List<InvalidStartupOutbound> invalidOutbounds;
   final int invalidOutboundCount;
   final bool selectedProxyInvalid;
+  final String? selectorDefaultTag;
   final int startableOutboundCount;
   final String? inputFingerprint;
   final String? fallbackInputFingerprint;
@@ -573,14 +577,13 @@ ProxyCacheBuildResult buildHomeProxyCache(ProxyCacheBuildInput input) {
     visibleOutbounds,
     subscription.groups,
   );
-  final selectableOutbounds = catalog.standaloneOutbounds;
   final concreteTags = subscription.concreteServerTags;
   final activeProfile = _buildProfileSummary(subscription, concreteTags.length);
   final displayProxy = _buildHomeDisplayProxy(
     input,
     subscription,
     visibleOutbounds,
-    selectableOutbounds,
+    catalog,
     concreteTags,
     groupCountryCodes,
   );
@@ -601,11 +604,11 @@ AppProxySummary _buildHomeDisplayProxy(
   ProxyCacheBuildInput input,
   Subscription subscription,
   List<Outbound> visibleOutbounds,
-  List<Outbound> selectableOutbounds,
+  ProxySelectionCatalog catalog,
   Set<String> concreteTags,
   Map<String, String> groupCountryCodes,
 ) {
-  final selectedTag = input.selectedProxyTag.trim();
+  final selectedTag = _resolveDisplayedProxyTag(input, subscription, catalog);
   final outboundByTag = <String, Outbound>{
     for (final outbound in visibleOutbounds) outbound.tag: outbound,
   };
@@ -679,62 +682,6 @@ AppProxySummary _buildHomeDisplayProxy(
     );
   }
 
-  if (isLowestProxyTag(selectedTag)) {
-    final selectedTagForLowest =
-        input.runtimeLowestSelections[selectedTag] ??
-        (selectedTag == lowestProxyTag ? input.runtimeLowestOutboundTag : null);
-    AppProxySummary? selected;
-    if (selectedTagForLowest != null && selectedTagForLowest.isNotEmpty) {
-      final group = groupByTag[selectedTagForLowest];
-      if (group != null) {
-        selected = groupSummary(group);
-      } else {
-        final outbound = outboundByTag[selectedTagForLowest];
-        if (outbound != null) {
-          selected = summaryForOutbound(outbound);
-        }
-      }
-    }
-    final invalidSelection =
-        selected == null ||
-        input.unavailableLatencyTags.contains(selected.tag) ||
-        input.latencyErrors.containsKey(selected.tag);
-    if (invalidSelection) {
-      final allUnavailable =
-          selectableOutbounds.isNotEmpty &&
-          selectableOutbounds.every(
-            (outbound) => input.unavailableLatencyTags.contains(outbound.tag),
-          );
-      return AppProxySummary(
-        tag: selectedTag.isEmpty ? lowestProxyTag : selectedTag,
-        displayName: lowestProxyBaseLabel(selectedTag),
-        countryCode: '',
-        type: 'urltest',
-        server: '',
-        port: 0,
-        detailText: 'URLTest · auto',
-        ip: '',
-        latency: null,
-        latencyFresh: false,
-        latencyChecking: input.urlTestInFlight,
-        latencyUnavailable: allUnavailable,
-        latencyError: null,
-        protocolLabel: 'URLTest · auto',
-        endpointLabel: '',
-        highlighted: true,
-      );
-    }
-    return selected.copyWith(
-      tag: selectedTag,
-      displayName: lowestProxyDisplayName(selectedTag, selected.displayName),
-      detailText: 'URLTest · ${selected.displayName}',
-      protocolLabel: 'URLTest · ${selected.protocolLabel}',
-      selectedChildTag: selected.tag,
-      selectedChildName: selected.displayName,
-      highlighted: true,
-    );
-  }
-
   final group = groupByTag[selectedTag];
   if (group != null) {
     return groupSummary(group);
@@ -773,7 +720,27 @@ AppProxySummary _buildHomeDisplayProxy(
   if (selectedOutbound != null) {
     return summaryForOutbound(selectedOutbound);
   }
-  return _fallbackDisplayProxy(subscription, selectableOutbounds);
+  return _fallbackDisplayProxy(subscription, catalog.standaloneOutbounds);
+}
+
+String _resolveDisplayedProxyTag(
+  ProxyCacheBuildInput input,
+  Subscription subscription,
+  ProxySelectionCatalog catalog,
+) {
+  final selectedTag = input.selectedProxyTag.trim();
+  if (subscription.proxyChains.any((chain) => chain.tag == selectedTag)) {
+    return selectedTag;
+  }
+  if (subscription.groups.any(
+    (group) => group.tag == selectedTag && group.config['_group_only'] != true,
+  )) {
+    return selectedTag;
+  }
+  final legacyChoice = isSyntheticProxyTag(selectedTag)
+      ? _runtimeLowestOutboundTagFor(input, lowestProxyTag)
+      : null;
+  return catalog.resolveSelection(legacyChoice ?? selectedTag);
 }
 
 // Only primary references are navigable/testable group members. Fallbacks
@@ -803,8 +770,14 @@ List<String> _concreteGroupLeafTags(
       leaves.add(tag);
     } else {
       final node = outbounds[tag];
-      if (node?.type == 'selector' || node?.type == 'urltest') {
-        final references = node!.config['outbounds'];
+      if (node != null &&
+          {
+            'selector',
+            'urltest',
+            xrayProfileType,
+            xrayProfileBalancerType,
+          }.contains(node.type)) {
+        final references = node.config['outbounds'];
         if (references is List) {
           pending.addAll(references.whereType<String>().toList().reversed);
         }
@@ -877,10 +850,7 @@ ProxyCacheBuildResult buildProxyCache(ProxyCacheBuildInput input) {
   for (final summary in chainSummaries) {
     proxySummariesByTag[summary.tag] = summary;
   }
-  final groupedOutboundTags = <String>{...catalog.memberTags};
   final groupSummaries = <AppProxySummary>[];
-  final lowestCandidateGroupSummaries = <AppProxySummary>[];
-  final lowestCandidateGroupChildTags = <String>{};
   final builtGroups = <String, AppProxySummary?>{};
   final buildingGroups = <String>{};
   AppProxySummary? buildGroup(String tag) {
@@ -928,46 +898,11 @@ ProxyCacheBuildResult buildProxyCache(ProxyCacheBuildInput input) {
   for (final group in subscription.groups) {
     final groupSummary = buildGroup(group.tag);
     if (groupSummary == null) continue;
-    final leaves = groupLeafTags(group.tag);
-    groupedOutboundTags.addAll(groupSummary.childTags);
-    groupedOutboundTags.addAll(leaves);
     groupSummaries.add(groupSummary);
-    if (catalog.candidateTags.contains(group.tag)) {
-      lowestCandidateGroupSummaries.add(groupSummary);
-      lowestCandidateGroupChildTags.addAll(leaves);
-    }
   }
 
-  final lowestProxies = <AppProxySummary>[];
-  if (selectableOutbounds.length + lowestCandidateGroupSummaries.length > 1) {
-    final lowestCandidates = _lowestEligibleProxySummaries(
-      input,
-      lowestProxyTag,
-      selectableOutbounds,
-      lowestCandidateGroupSummaries,
-      lowestCandidateGroupChildTags,
-      proxySummariesByTag,
-    );
-    lowestProxies.add(
-      _buildLowestProxySummary(input, lowestProxyTag, lowestCandidates),
-    );
-  }
-  final lowestProxyByTag = {
-    for (final proxy in lowestProxies) proxy.tag: proxy,
-  };
-  final chainSummariesByTag = {
-    for (final proxy in chainSummaries) proxy.tag: proxy,
-  };
-
-  final activeProxy =
-      catalog.candidateTags.length == 1 &&
-          isLowestProxyTag(input.selectedProxyTag)
-      ? proxySummariesByTag[catalog.candidateTags.single]
-      : isLowestProxyTag(input.selectedProxyTag)
-      ? lowestProxyByTag[input.selectedProxyTag]
-      : chainSummariesByTag[input.selectedProxyTag] ??
-            _groupSummaryByTag(groupSummaries, input.selectedProxyTag) ??
-            proxySummariesByTag[input.selectedProxyTag];
+  final activeTag = _resolveDisplayedProxyTag(input, subscription, catalog);
+  final activeProxy = proxySummariesByTag[activeTag];
 
   final displayProxy =
       activeProxy ??
@@ -976,20 +911,13 @@ ProxyCacheBuildResult buildProxyCache(ProxyCacheBuildInput input) {
           : proxySummariesByTag[selectableOutbounds.first.tag]) ??
       _fallbackDisplayProxy(subscription, selectableOutbounds);
 
-  final standaloneProxySummaries = proxySummaries
-      .where(
-        (summary) =>
-            !groupedOutboundTags.contains(summary.tag) &&
-            !_isGroupOnlySummary(summary, visibleOutboundByTag),
-      )
-      .toList(growable: false);
   final topLevelSummaries = <AppProxySummary>[
-    ...lowestProxies,
     ...groupSummaries.where(
       (group) => catalog.candidateTags.contains(group.tag),
     ),
     ...chainSummaries,
-    ...standaloneProxySummaries,
+    for (final outbound in selectableOutbounds)
+      proxySummariesByTag[outbound.tag]!,
   ];
   final groupChildrenByTag = <String, List<AppProxySummary>>{
     for (final group in groupSummaries)
@@ -1114,6 +1042,15 @@ _buildSingboxConfig(SingboxConfigBuildInput input) {
   ).buildPlan();
   final config = plan.config;
   final profile = input.activeSubscription;
+  final configOutbounds = (config['outbounds'] as List?) ?? const [];
+  final selector = configOutbounds
+      .whereType<Map<String, dynamic>>()
+      .where((outbound) => outbound['tag'] == 'select')
+      .firstOrNull;
+  final selectorDefaultTag = selector?['default'] as String?;
+  final legacyAutomaticReplacement = (selector?['outbounds'] as List?)
+      ?.whereType<String>()
+      .firstWhere((tag) => tag != 'direct', orElse: () => '');
   final runtimeConfig = <String, dynamic>{
     if (input.includeAndroidProfileId && profile != null) ...{
       androidVpnProfileConfigKey: profile.id,
@@ -1121,6 +1058,13 @@ _buildSingboxConfig(SingboxConfigBuildInput input) {
         for (final server in profile.outbounds) server.tag: server.name,
         for (final group in profile.groups) group.tag: group.name,
         for (final chain in profile.proxyChains) chain.tag: chain.name,
+      },
+      androidVpnSelectionAliasesConfigKey: {
+        ...proxySelectionAliases(profile.groups),
+        if (legacyAutomaticReplacement != null &&
+            legacyAutomaticReplacement.isNotEmpty)
+          for (final tag in reservedProxyTags.where(isSyntheticProxyTag))
+            tag: legacyAutomaticReplacement,
       },
     },
     ...config,
@@ -1130,8 +1074,7 @@ _buildSingboxConfig(SingboxConfigBuildInput input) {
   final writtenConfigPath = outputConfigPath == null || outputConfigPath.isEmpty
       ? null
       : _writeConfigJsonAtomically(outputConfigPath, configJson);
-  final configOutboundCount =
-      ((config['outbounds'] as List?) ?? const []).length;
+  final configOutboundCount = configOutbounds.length;
   final shouldReturnConfig = input.returnConfig || configOutboundCount < 100;
   final resultPlan = shouldReturnConfig
       ? plan
@@ -1158,6 +1101,7 @@ _buildSingboxConfig(SingboxConfigBuildInput input) {
     selectedProxyInvalid:
         input.selectedProxyTag.isNotEmpty &&
         invalidOutboundTags.contains(input.selectedProxyTag),
+    selectorDefaultTag: selectorDefaultTag,
     startableOutboundCount: validation.startableCount,
   );
   return (result: result, runtimeConfig: runtimeConfig, json: configJson);
@@ -1380,95 +1324,6 @@ AppProfileSummary _buildProfileSummary(
   );
 }
 
-AppProxySummary _buildLowestProxySummary(
-  ProxyCacheBuildInput input,
-  String lowestTag,
-  List<AppProxySummary> candidates,
-) {
-  final selectedSummary = _lowestSelectedSummary(input, lowestTag, candidates);
-  final selectedName = selectedSummary?.displayName;
-  final protocolLabel = (selectedSummary == null
-      ? 'URLTest · auto'
-      : 'URLTest · ${selectedSummary.protocolLabel}');
-  final detailText = (selectedSummary == null
-      ? 'URLTest · auto'
-      : 'URLTest · ${selectedSummary.displayName}');
-  final allCandidatesUnavailable =
-      candidates.isNotEmpty &&
-      candidates.every(
-        (candidate) =>
-            input.unavailableLatencyTags.contains(candidate.tag) ||
-            candidate.latencyUnavailable,
-      );
-  return AppProxySummary(
-    tag: lowestTag,
-    displayName: lowestProxyDisplayName(lowestTag, selectedName),
-    countryCode: selectedSummary?.countryCode ?? '',
-    type: selectedSummary?.type ?? 'urltest',
-    server: '',
-    port: 0,
-    detailText: detailText,
-    ip: selectedSummary?.ip ?? '',
-    // A lowest group must display the measurement of the child actually
-    // selected by sing-box. A global minimum may belong to another child and
-    // must never be presented as this selection's latency.
-    latency: selectedSummary?.latency,
-    latencyFresh: selectedSummary?.latencyFresh ?? false,
-    latencyChecking: input.urlTestInFlight,
-    latencyUnavailable:
-        selectedSummary?.latencyUnavailable ?? allCandidatesUnavailable,
-    latencyError: selectedSummary?.latencyError,
-    protocolLabel: protocolLabel,
-    endpointLabel: selectedSummary?.endpointLabel ?? '',
-    selectedChildTag: selectedSummary?.tag,
-    selectedChildName: selectedName,
-    highlighted: input.selectedProxyTag == lowestTag,
-  );
-}
-
-bool _isGroupOnlyOutbound(Outbound outbound) {
-  return outbound.config['_group_only'] == true;
-}
-
-bool _isGroupOnlySummary(
-  AppProxySummary summary,
-  Map<String, Outbound> outboundByTag,
-) {
-  final outbound = outboundByTag[summary.tag];
-  return outbound != null && _isGroupOnlyOutbound(outbound);
-}
-
-List<AppProxySummary> _lowestEligibleProxySummaries(
-  ProxyCacheBuildInput input,
-  String lowestTag,
-  List<Outbound> visibleOutbounds,
-  List<AppProxySummary> groupCandidates,
-  Set<String> groupCandidateChildTags,
-  Map<String, AppProxySummary> summariesByTag,
-) {
-  final result = <AppProxySummary>[];
-  for (final group in groupCandidates) {
-    if (lowestProxyAllowsCountry(lowestTag, group.countryCode)) {
-      result.add(group);
-    }
-  }
-  for (final outbound in visibleOutbounds) {
-    if (groupCandidateChildTags.contains(outbound.tag)) {
-      continue;
-    }
-    if (!lowestProxyAllowsCountry(
-      lowestTag,
-      _sourceOutboundCountry(input, outbound),
-    )) {
-      continue;
-    }
-    result.add(
-      summariesByTag[outbound.tag] ?? _buildProxySummary(input, outbound),
-    );
-  }
-  return result;
-}
-
 String? _runtimeLowestOutboundTagFor(
   ProxyCacheBuildInput input,
   String lowestTag,
@@ -1488,35 +1343,6 @@ String? _activeRuntimeLowestOutboundTag(ProxyCacheBuildInput input) {
     return null;
   }
   return _runtimeLowestOutboundTagFor(input, input.selectedProxyTag);
-}
-
-AppProxySummary? _lowestSelectedSummary(
-  ProxyCacheBuildInput input,
-  String lowestTag,
-  List<AppProxySummary> candidates,
-) {
-  final runtimeSelectedTag = _runtimeLowestOutboundTagFor(input, lowestTag);
-  if (runtimeSelectedTag != null && runtimeSelectedTag.isNotEmpty) {
-    for (final candidate in candidates) {
-      if (candidate.tag == runtimeSelectedTag) {
-        final selectedLeafTag = candidate.isGroup
-            ? candidate.selectedChildTag
-            : candidate.tag;
-        final isUnavailable =
-            selectedLeafTag == null ||
-            selectedLeafTag.isEmpty ||
-            input.unavailableLatencyTags.contains(selectedLeafTag) ||
-            input.latencyErrors.containsKey(selectedLeafTag) ||
-            candidate.latencyUnavailable ||
-            candidate.latencyError != null;
-        if (!isUnavailable) {
-          return candidate;
-        }
-        break;
-      }
-    }
-  }
-  return null;
 }
 
 AppProxySummary _buildProxySummary(
@@ -1744,15 +1570,6 @@ AppProxySummary _buildGroupProxySummary(
   );
 }
 
-AppProxySummary? _groupSummaryByTag(List<AppProxySummary> groups, String tag) {
-  for (final group in groups) {
-    if (group.tag == tag) {
-      return group;
-    }
-  }
-  return null;
-}
-
 AppProxySummary _withParentGroup(
   ProxyCacheBuildInput input,
   AppProxySummary summary,
@@ -1812,12 +1629,6 @@ String _displayOutboundCountry(ProxyCacheBuildInput input, Outbound outbound) {
     outbound,
     markAllServersRussia: input.markAllServersRussia,
   );
-}
-
-String _sourceOutboundCountry(ProxyCacheBuildInput input, Outbound outbound) {
-  return input.markAllServersRussia
-      ? 'RU'
-      : _normalizeCountryCode(outbound.info.country);
 }
 
 String? _securityLabel(Map<String, dynamic> config) {

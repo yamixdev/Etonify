@@ -19,6 +19,7 @@ class ProxiesPresentationData {
     required this.hideActiveProxyIp,
     required this.connected,
     this.serverCount = 0,
+    this.topLevelProxyCount,
     this.urlTestInFlight = false,
     this.urlTestInFlightListenable,
     this.urlTestProgressListenable,
@@ -36,6 +37,7 @@ class ProxiesPresentationData {
     required this.runtimeStates,
     this.proxyListLoading = false,
     this.catalogReady = true,
+    this.showGroupMembers = false,
   });
 
   final String profileId;
@@ -47,6 +49,7 @@ class ProxiesPresentationData {
   final bool hideActiveProxyIp;
   final bool connected;
   final int serverCount;
+  final int? topLevelProxyCount;
   final bool urlTestInFlight;
   final ValueListenable<bool>? urlTestInFlightListenable;
   final ValueListenable<UrlTestProgressState>? urlTestProgressListenable;
@@ -64,6 +67,7 @@ class ProxiesPresentationData {
   final ProxyRuntimeVisualStore runtimeStates;
   final bool proxyListLoading;
   final bool catalogReady;
+  final bool showGroupMembers;
 
   double get speedBytesPerSecond =>
       connected && trafficAvailable ? downlinkBytesPerSecond.toDouble() : 0;
@@ -149,12 +153,14 @@ class ProxiesPresentationBuilder {
       pinnedProxyTags: data.pinnedProxyTags,
       proxies: data.proxies,
       groupChildrenByTag: data.groupChildrenByTag,
+      showGroupMembers: data.showGroupMembers,
       selectedTag: data.selectedTag,
       activeProxy: data.activeProxy,
       hideProxyChains: data.hideProxyChains,
       activeProxyHideIp: data.hideActiveProxyIp,
       connected: data.connected,
       serverCount: data.serverCount,
+      topLevelProxyCount: data.topLevelProxyCount,
       urlTestInFlight: data.urlTestInFlight,
       urlTestInFlightListenable: data.urlTestInFlightListenable,
       urlTestProgressListenable: data.urlTestProgressListenable,

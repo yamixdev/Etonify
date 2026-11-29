@@ -6,11 +6,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'support/windows_storage_fixture.dart';
 import 'package:hive_ce/hive.dart';
 import 'package:meow_client/data/backup/etonify_backup_service.dart';
+import 'package:meow_client/core/proxy_selection_catalog.dart';
 import 'package:meow_client/data/subscription/subscription_parser.dart';
 import 'package:meow_client/data/subscription/subscription_failure.dart';
 import 'package:meow_client/data/subscription/subscription_store.dart';
 import 'package:meow_client/logging/app_log_store.dart';
 import 'package:meow_client/models/subscription.dart';
+import 'package:meow_client/models/xray_provider_profile.dart';
 
 void main() {
   late Directory tempDir;
@@ -38,6 +40,180 @@ void main() {
       await tempDir.delete(recursive: true);
     }
   });
+
+  test(
+    'upgrades a stored Xray balancer and preserves its selection and pin',
+    () async {
+      const oldBalancer = SubscriptionGroup(
+        tag: 'group-lb-tier3',
+        name: 'Provider · lb_tier3',
+        type: 'leastping',
+        outboundTags: ['proxy-one', 'proxy-two'],
+      );
+      final raw = jsonEncode({
+        'remarks': 'Provider',
+        'routing': {
+          'rules': [
+            {'balancerTag': 'lb_tier3'},
+          ],
+          'balancers': [
+            {
+              'tag': 'lb_tier3',
+              'selector': ['proxy-'],
+              'strategy': {'type': 'leastPing'},
+            },
+          ],
+        },
+        'outbounds': [
+          for (final id in ['one', 'two'])
+            {
+              'tag': 'proxy-$id',
+              'protocol': 'vless',
+              'settings': {
+                'vnext': [
+                  {
+                    'address': '$id.example',
+                    'port': 443,
+                    'users': [
+                      {'id': 'test-user-$id', 'encryption': 'none'},
+                    ],
+                  },
+                ],
+              },
+            },
+        ],
+      });
+      final old = Subscription(
+        id: 'provider-migration',
+        name: 'Stored profile',
+        url: 'https://example.test/profile',
+        rawContent: raw,
+        selectedProxyTag: oldBalancer.tag,
+        groups: [oldBalancer],
+        outbounds: [
+          for (final id in ['one', 'two'])
+            Outbound(
+              tag: 'proxy-$id',
+              name: 'proxy-$id',
+              config: {
+                'type': 'vless',
+                'server': '$id.example',
+                'server_port': 443,
+                'uuid': 'test-user-$id',
+              },
+            ),
+        ],
+      );
+      await SubscriptionStore.save(old);
+      expect(
+        await SubscriptionStore.setProxyPinned(
+          old.id,
+          oldBalancer.tag,
+          expectedIdentity: SubscriptionStore.proxyPinIdentity(
+            old,
+            oldBalancer.tag,
+          )!,
+          pinned: true,
+        ),
+        isTrue,
+      );
+      await SubscriptionStore.ensureProviderProfileMigration(old.id);
+      final migrated = (await SubscriptionStore.get(old.id))!;
+      final profile = migrated.groups.singleWhere(
+        (group) => group.config[xrayProfileKey] == true,
+      );
+      expect(profile.name, 'Provider');
+      expect(profile.outboundTags, oldBalancer.outboundTags);
+      expect(profile.config[xrayProfileSelectionAliasesKey], [oldBalancer.tag]);
+      expect(migrated.selectedProxyTag, profile.tag);
+      expect(migrated.proxyPins, contains(profile.tag));
+      expect(migrated.showGroupMembers, isFalse);
+      expect(migrated.providerProfilesMigrated, isTrue);
+      expect(
+        (await SubscriptionStore.get(old.id))!.payloadRevision,
+        migrated.payloadRevision,
+      );
+    },
+  );
+
+  test('same-name and unnamed Xray profile IDs survive reordering', () {
+    for (final remarks in ['Автовыбор', null]) {
+      final before = _xraySelectionFixture(['wifi', 'lte'], remarks: remarks);
+      final after = _xraySelectionFixture(['lte', 'wifi'], remarks: remarks);
+      Map<String, String> profileTags(Subscription subscription) => {
+        for (final group in subscription.groups)
+          if (group.config[xrayProfileKey] == true)
+            _profileServer(subscription, group): group.tag,
+      };
+      expect(profileTags(after), profileTags(before));
+      expect(profileTags(after).values.toSet(), hasLength(2));
+    }
+  });
+
+  test(
+    'refresh migrates old duplicate Xray selections, aliases and pins',
+    () async {
+      final imported = _xraySelectionFixture(['wifi', 'lte']);
+      final originalGroups = imported.groups
+          .where((group) => group.config[xrayProfileKey] == true)
+          .toList();
+      const oldWifi = 'group-xray-26d41a4d';
+      const oldLte = '$oldWifi-2';
+      final old = imported.copyWith(
+        selectedProxyTag: oldWifi,
+        groups: [
+          for (final group in imported.groups)
+            if (group.config[xrayProfileKey] == true)
+              group.copyWith(
+                tag: group == originalGroups.first ? oldWifi : oldLte,
+              )
+            else
+              group,
+        ],
+      );
+      await SubscriptionStore.save(old);
+      final wifiPin = SubscriptionStore.proxyPinIdentity(old, oldWifi)!;
+      expect(
+        await SubscriptionStore.setProxyPinned(
+          old.id,
+          oldWifi,
+          expectedIdentity: wifiPin,
+          pinned: true,
+        ),
+        isTrue,
+      );
+
+      for (final order in [
+        ['lte', 'wifi'],
+        ['wifi', 'lte'],
+      ]) {
+        final previous = (await SubscriptionStore.get(old.id))!;
+        final raw = _xraySelectionFixture(order).rawContent;
+        final refreshed = await SubscriptionStore.applyBackgroundDownload(
+          old.id,
+          revision: SubscriptionStore.backgroundRevision(previous),
+          bytes: utf8.encode(raw),
+          headers: const {},
+        );
+        final catalog = ProxySelectionCatalog(
+          refreshed.outbounds,
+          refreshed.groups,
+        );
+        final profiles = {
+          for (final group in catalog.groups)
+            _profileServer(refreshed, group): group,
+        };
+        final wifi = profiles['wifi.example']!;
+        final lte = profiles['lte.example']!;
+        expect(refreshed.selectedProxyTag, wifi.tag);
+        expect(catalog.resolveSelection(oldWifi), wifi.tag);
+        expect(catalog.resolveSelection(oldLte), lte.tag);
+        expect(catalog.resolveSelection('group-auto'), wifi.tag);
+        expect(catalog.resolveSelection('group-auto-2'), lte.tag);
+        expect(refreshed.proxyPins.keys, [wifi.tag]);
+      }
+    },
+  );
 
   test(
     'pins follow a profile refresh only while the server identity matches',
@@ -896,7 +1072,7 @@ Endpoint = wg.example.com:51820
       groups: groups,
     );
 
-    expect(selected, 'lowest');
+    expect(selected, 'leaf-1');
   });
 
   test('refresh keeps selected server when its configuration changes', () async {
@@ -1448,6 +1624,66 @@ Endpoint = wg.example.com:51820
     expect(restored.payloadRevision, originalSnapshot.payloadRevision);
   });
 }
+
+Subscription _xraySelectionFixture(
+  List<String> servers, {
+  String? remarks = 'Автовыбор',
+}) {
+  final raw = jsonEncode([
+    for (final server in servers)
+      {
+        'remarks': ?remarks,
+        'routing': {
+          'rules': [
+            {'balancerTag': 'auto'},
+          ],
+          'balancers': [
+            {
+              'tag': 'auto',
+              'selector': ['candidate'],
+              'strategy': {'type': 'leastPing'},
+            },
+          ],
+        },
+        'outbounds': [
+          {
+            'tag': 'candidate',
+            'protocol': 'vless',
+            'settings': {
+              'vnext': [
+                {
+                  'address': '$server.example',
+                  'port': 443,
+                  'users': [
+                    {
+                      'id': '00000000-0000-0000-0000-000000000001',
+                      'encryption': 'none',
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+      },
+  ]);
+  final payload = SubscriptionStore.buildSubscriptionPayloadForTest(
+    SubscriptionParser.parse(raw),
+  );
+  return Subscription(
+    id: 'xray-selection',
+    name: 'Stored profile',
+    url: 'https://example.test/profile',
+    rawContent: raw,
+    outbounds: payload.outbounds.map(Outbound.fromMap).toList(),
+    groups: payload.groups.map(SubscriptionGroup.fromMap).toList(),
+  );
+}
+
+String _profileServer(Subscription subscription, SubscriptionGroup group) =>
+    subscription.outbounds
+        .singleWhere((outbound) => outbound.tag == group.outboundTags.single)
+        .server;
 
 class _PassthroughHttpOverrides extends HttpOverrides {
   @override

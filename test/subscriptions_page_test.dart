@@ -288,6 +288,34 @@ void main() {
         );
         await _pumpUntilFound(tester, find.text('Automatic group'));
         expect(find.text('Server 0'), findsNothing);
+        final toggle = find.widgetWithText(
+          SwitchListTile,
+          'Show servers inside groups',
+        );
+        expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
+        await tester.tap(find.text('Automatic group'));
+        await _pumpUi(tester);
+        expect(find.text('Server 0'), findsNothing);
+        await tester.ensureVisible(toggle);
+        await tester.pump();
+        await tester.tap(toggle);
+        await _pumpUntilFound(
+          tester,
+          find.byWidgetPredicate(
+            (widget) =>
+                widget is SwitchListTile &&
+                widget.value &&
+                widget.title is Text &&
+                (widget.title as Text).data == 'Show servers inside groups',
+          ),
+        );
+        expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
+        expect(
+          SubscriptionStore.getMetadata('large-profile')?.showGroupMembers,
+          isTrue,
+        );
+        await tester.ensureVisible(find.text('Automatic group'));
+        await tester.pump();
         await tester.tap(find.text('Automatic group'));
         await _pumpUi(tester);
         expect(find.text('Server 0'), findsOneWidget);
@@ -491,6 +519,8 @@ void main() {
         180,
         scrollable: _detailsScrollable(),
       );
+      await tester.ensureVisible(find.text('Refresh interval'));
+      await tester.pump();
       await tester.tap(find.text('Refresh interval'));
       await _pumpUi(tester);
       await tester.tap(find.text('Custom interval'));
@@ -867,6 +897,8 @@ void main() {
             )
             .first,
       );
+      await tester.ensureVisible(find.byType(ExpansionTile));
+      await tester.pump();
       await tester.tap(find.byType(ExpansionTile));
       await _pumpUi(tester);
       final toggle = find

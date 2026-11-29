@@ -1,7 +1,8 @@
 import 'dart:io';
 import 'dart:math';
 
-import 'package:meow_client/core/lowest_proxy_groups.dart';
+import 'package:meow_client/core/lowest_proxy_groups.dart'
+    show isLowestProxyTag;
 import 'package:meow_client/core/proxy_selection_catalog.dart';
 import 'package:meow_client/data/local/app_settings_store.dart';
 import 'package:meow_client/data/routing/traffic_rule_override.dart';
@@ -9,6 +10,7 @@ import 'package:meow_client/data/routing/traffic_rule_preset.dart';
 import 'package:meow_client/data/subscription/outbound_support.dart';
 import 'package:meow_client/data/subscription/outbound_schema.dart';
 import 'package:meow_client/models/subscription.dart';
+import 'package:meow_client/models/xray_provider_profile.dart';
 import 'package:meow_client/models/core_settings.dart';
 import 'package:meow_client/singbox/core_settings_config.dart';
 import 'package:meow_client/singbox/libbox_capabilities.dart';
@@ -170,6 +172,31 @@ class SingboxConfigBuilder {
         .map((outbound) => outbound.tag)
         .toList(growable: false);
     final visibleGroups = visible.groups;
+    final visibleOutboundTags = outboundTags.toSet();
+    final serviceOutbounds = providerDirectOutbounds(visibleGroups);
+    final availableGroupTargets = {
+      ...visibleOutboundTags,
+      ...serviceOutbounds.keys,
+      ...visibleGroups.map((group) => group.tag),
+    };
+    final groupOutbounds = {
+      for (final group in visibleGroups)
+        group.tag: _buildProxyGroupOutbound(
+          group,
+          visibleOutboundTags,
+          availableGroupTargets,
+        ),
+    };
+    final blockedTags = _userExclusionTags();
+    final usableProxyTags = visibleOutboundTags.difference(blockedTags);
+    final configuredGroups =
+        activeSubscription?.groups ?? const <SubscriptionGroup>[];
+    final unavailableProfiles = {
+      for (final group in configuredGroups)
+        if (group.config[xrayProfileKey] == true &&
+            !_hasProxyRoute(group.tag, usableProxyTags, groupOutbounds))
+          group.tag,
+    };
     final selectionCatalog = ProxySelectionCatalog(outbounds, visibleGroups);
     final selectableOutboundTags = selectionCatalog.standaloneOutbounds
         .map((outbound) => outbound.tag)
@@ -207,29 +234,20 @@ class SingboxConfigBuilder {
     final trafficRuleUsesDirectDefault =
         trafficRulePresetDefinitionFor(activeTrafficRulePreset)?.defaultRoute ==
         TrafficRuleDefaultRoute.direct;
-    final defaultLowestOutboundTags = _lowestOutboundTagsFor(
-      lowestProxyTag,
-      outbounds,
-      selectionCatalog.groups,
-    );
-    final urlTestAvailable = selectionCatalog.hasLowest;
-    final lowestOutboundTags =
-        urlTestAvailable && defaultLowestOutboundTags.isNotEmpty
-        ? <String, List<String>>{lowestProxyTag: defaultLowestOutboundTags}
-        : <String, List<String>>{};
-    final availableLowestTags = lowestProxyTags
-        .where(lowestOutboundTags.containsKey)
-        .toList(growable: false);
     final groupTags = selectionCatalog.groups
         .map((group) => group.tag)
+        .where((tag) => !unavailableProfiles.contains(tag))
         .toList(growable: false);
+    final manualTags = selectionCatalog.manualSelectionTags.difference(
+      unavailableProfiles,
+    );
     final chainOutbounds = _visibleProxyChainOutbounds(
       visibleOutbounds: outbounds,
+      selectionCatalog: selectionCatalog,
       selectableBaseTags: <String>{
-        ...availableLowestTags,
         ...groupTags,
         ...selectableOutboundTags,
-        ...selectionCatalog.manualSelectionTags,
+        ...manualTags,
       },
     );
     final chainTags = chainOutbounds
@@ -237,11 +255,10 @@ class SingboxConfigBuilder {
         .where((tag) => tag.isNotEmpty)
         .toList(growable: false);
     final selectableTags = <String>{
-      ...availableLowestTags,
       ...groupTags,
       ...chainTags,
       ...selectableOutboundTags,
-      ...selectionCatalog.manualSelectionTags,
+      ...manualTags,
     }.toList(growable: false);
     final hasProxies = outboundTags.isNotEmpty;
     final normalizedSplitRoutingPackages = _normalizedSplitRoutingPackages();
@@ -271,26 +288,28 @@ class SingboxConfigBuilder {
         adBlockEnabled && _validRuleSetPath(adBlockBlockRuleSetPath);
     final adBlockAllowActive =
         adBlockActive && _validRuleSetPath(adBlockAllowRuleSetPath);
-    final blockedTags = _userExclusionTags();
-    final normalizedSelectedProxyTag = normalizeProxySelectionTag(
-      blockedTags.contains(selectedProxyTag)
-          ? activeSubscription!.concreteServerTags.firstWhere(
-              (tag) => !blockedTags.contains(tag),
-            )
-          : selectedProxyTag,
-    );
-    final selectorDefault = hasProxies
-        ? (normalizedSelectedProxyTag.isNotEmpty &&
-                  selectableTags.contains(normalizedSelectedProxyTag)
-              ? normalizedSelectedProxyTag
-              : selectionCatalog.resolveSelection(normalizedSelectedProxyTag))
-        : 'direct';
+    final configuredSelection = blockedTags.contains(selectedProxyTag)
+        ? activeSubscription!.concreteServerTags.firstWhere(
+            (tag) => !blockedTags.contains(tag),
+          )
+        : selectedProxyTag;
+    final aliases = proxySelectionAliases(configuredGroups);
+    final explicitProfileUnavailable =
+        unavailableProfiles.contains(configuredSelection) ||
+        unavailableProfiles.contains(aliases[configuredSelection]);
+    final preferred = selectionCatalog.resolveSelection(configuredSelection);
+    final selectorDefault = explicitProfileUnavailable
+        ? xrayProfileRejectTag
+        : !hasProxies
+        ? 'direct'
+        : selectableTags.contains(configuredSelection)
+        ? configuredSelection
+        : selectableTags.contains(preferred)
+        ? preferred
+        : selectableTags.firstOrNull ?? xrayProfileRejectTag;
     final proxyOutboundIndexes = <int, String>{};
     final proxyStartIndex = hasProxies
-        ? 1 +
-              availableLowestTags.length +
-              visibleGroups.length +
-              chainOutbounds.length
+        ? 1 + visibleGroups.length + chainOutbounds.length
         : 1;
     for (var i = 0; i < outbounds.length; i++) {
       proxyOutboundIndexes[proxyStartIndex + i] = outbounds[i].tag;
@@ -525,11 +544,15 @@ class SingboxConfigBuilder {
             },
         ],
         'outbounds': [
-          if (hasProxies)
+          if (hasProxies || selectorDefault == xrayProfileRejectTag)
             {
               'type': 'selector',
               'tag': 'select',
-              'outbounds': selectableTags,
+              'outbounds': [
+                ...selectableTags,
+                if (selectorDefault == xrayProfileRejectTag)
+                  xrayProfileRejectTag,
+              ],
               'default': selectorDefault,
               'interrupt_exist_connections': interruptExistingConnections,
             }
@@ -540,17 +563,15 @@ class SingboxConfigBuilder {
               'outbounds': ['direct'],
               'default': 'direct',
             },
-          if (hasProxies)
-            ...availableLowestTags.map(
-              (tag) => _buildLowestOutbound(tag, lowestOutboundTags[tag]!),
-            ),
-          if (hasProxies)
-            ...visibleGroups.map(
-              (group) => _buildProxyGroupOutbound(group, outboundTags.toSet()),
-            ),
+          if (hasProxies) ...groupOutbounds.values,
           ...chainOutbounds,
           ...outbounds.map(_buildProxyOutbound),
-          ...providerDirectOutbounds(visibleGroups).values,
+          ...serviceOutbounds.values,
+          if (selectorDefault == xrayProfileRejectTag ||
+              visibleGroups.any(
+                (group) => group.config[xrayProfileKey] == true,
+              ))
+            {'type': 'block', 'tag': xrayProfileRejectTag},
           {
             'type': 'direct',
             'tag': 'direct',
@@ -770,29 +791,6 @@ class SingboxConfigBuilder {
             entry.key.toString(),
   };
 
-  List<SubscriptionGroup> _visibleGroups(Set<String> visibleOutboundTags) {
-    final subscription = activeSubscription;
-    if (subscription == null || visibleOutboundTags.isEmpty) {
-      return const [];
-    }
-    final available = {
-      ...visibleOutboundTags,
-      ...providerDirectOutbounds(subscription.groups).keys,
-    };
-    return subscription.groups
-        .map((group) {
-          final memberTags = group.outboundTags
-              .where(available.contains)
-              .toList(growable: false);
-          if (memberTags.isEmpty) {
-            return null;
-          }
-          return group.copyWith(outboundTags: memberTags);
-        })
-        .whereType<SubscriptionGroup>()
-        .toList(growable: false);
-  }
-
   bool _isUsableOutbound(Outbound outbound) {
     if (!isSupportedOutboundConfig(outbound.config)) {
       return false;
@@ -842,10 +840,6 @@ class SingboxConfigBuilder {
       return 'Unsupported XHTTP mode: $transportMode';
     }
     return null;
-  }
-
-  bool _isGroupOnlyOutbound(Outbound outbound) {
-    return outbound.config['_group_only'] == true;
   }
 
   /// Check if the outbound has a valid server address (valid IP or FQDN).
@@ -972,6 +966,7 @@ class SingboxConfigBuilder {
 
   List<Map<String, dynamic>> _visibleProxyChainOutbounds({
     required List<Outbound> visibleOutbounds,
+    required ProxySelectionCatalog selectionCatalog,
     required Set<String> selectableBaseTags,
   }) {
     final subscription = activeSubscription;
@@ -983,18 +978,23 @@ class SingboxConfigBuilder {
     };
     final result = <Map<String, dynamic>>[];
     final seen = <String>{};
+    final aliases = proxySelectionAliases(selectionCatalog.groups);
     for (final chain in subscription.proxyChains) {
       final tag = chain.tag.trim();
       final target = _targetOutboundForChain(chain, outboundByTag);
+      final savedDetour = chain.detourTag.trim();
+      final detour = isLowestProxyTag(savedDetour)
+          ? selectionCatalog.defaultTag
+          : aliases[savedDetour] ?? savedDetour;
       if (tag.isEmpty ||
           excludedOutboundTags.contains(tag) ||
           target == null ||
           !seen.add(tag) ||
-          !selectableBaseTags.contains(chain.detourTag.trim())) {
+          !selectableBaseTags.contains(detour)) {
         continue;
       }
       final config = buildProxyChainOutboundConfig(
-        chain: chain,
+        chain: chain.copyWith(detourTag: detour),
         target: target,
         vpnInboundEnabled: vpnInboundEnabled,
         tcpFastOpenEnabled: tcpFastOpenEnabled,
@@ -1049,101 +1049,29 @@ class SingboxConfigBuilder {
     return _isUsableOutbound(outbound) ? outbound : null;
   }
 
-  List<String> _lowestOutboundTagsFor(
-    String tag,
-    List<Outbound> outbounds,
-    List<SubscriptionGroup> groups,
-  ) {
-    final outboundTags = outbounds.map((outbound) => outbound.tag).toSet();
-    final groupedCandidateChildTags = <String>{};
-    final groupCandidateTags = <String>[];
-
-    for (final group in groups) {
-      final visibleChildTags = group.outboundTags
-          .where(outboundTags.contains)
-          .toList(growable: false);
-      if (visibleChildTags.isEmpty) {
-        continue;
-      }
-      groupedCandidateChildTags.addAll(visibleChildTags);
-      if (lowestProxyAllowsCountry(tag, group.country)) {
-        groupCandidateTags.add(group.tag);
-      }
-    }
-
-    final ownedTags = ProxySelectionCatalog(
-      outbounds,
-      activeSubscription?.groups ?? const [],
-    ).memberTags;
-    final leafCandidateTags = outbounds
-        .where(
-          (outbound) =>
-              !_isGroupOnlyOutbound(outbound) &&
-              !groupedCandidateChildTags.contains(outbound.tag) &&
-              !ownedTags.contains(outbound.tag) &&
-              lowestProxyAllowsCountry(
-                tag,
-                markAllServersRussia ? 'RU' : outbound.info.country,
-              ),
-        )
-        .map((outbound) => outbound.tag)
-        .toList(growable: false);
-
-    return [...groupCandidateTags, ...leafCandidateTags];
-  }
-
-  Map<String, dynamic> _buildLowestOutbound(String tag, List<String> tags) {
-    return {
-      'type': 'urltest',
-      'tag': tag,
-      'outbounds': tags,
-      'url': activeSubscription?.urlTestConfig.url ?? urlTestUrl,
-      'interval': _urltestInterval(
-        activeSubscription?.urlTestConfig.intervalSeconds ??
-            urlTestIntervalSeconds,
-      ),
-      'idle_timeout': _urltestInterval(
-        activeSubscription?.urlTestConfig.intervalSeconds ??
-            urlTestIntervalSeconds,
-      ),
-      if (_supportsLegacyUrlTestConfigExtensions)
-        'timeout': _urltestTimeout(
-          activeSubscription?.urlTestConfig.timeoutSeconds ??
-              urlTestTimeoutSeconds,
-        ),
-      if (_supportsLegacyUrlTestConfigExtensions)
-        'concurrency': _urltestConcurrency(
-          activeSubscription?.urlTestConfig.concurrency ?? urlTestConcurrency,
-        ),
-      if (_supportsLegacyUrlTestConfigExtensions)
-        'unavailable_check_interval': _urltestUnavailableInterval(
-          activeSubscription?.urlTestConfig.unavailableCheckIntervalSeconds ??
-              urlTestUnavailableCheckIntervalSeconds,
-        ),
-      'tolerance': _urltestTolerance(),
-      'interrupt_exist_connections': false,
-      if (_supportsLegacyUrlTestConfigExtensions)
-        'interrupt_delay_threshold': _urltestInterruptDelayThresholdMs,
-    };
-  }
-
   Map<String, dynamic> _buildProxyGroupOutbound(
     SubscriptionGroup group,
     Set<String> visibleOutboundTags,
+    Set<String> availableGroupTargets,
   ) {
+    if (group.config[xrayProfileKey] == true) {
+      return _buildXrayProfileOutbound(group, availableGroupTargets);
+    }
+    if (group.config[xrayProfileBalancerKey] == true) {
+      return _buildXrayBalancerOutbound(
+        group,
+        visibleOutboundTags,
+        availableGroupTargets,
+      );
+    }
     if (group.config['type'] == 'selector' ||
         group.config['type'] == 'urltest') {
-      final available = {
-        ...visibleOutboundTags,
-        ...providerDirectOutbounds(activeSubscription?.groups ?? const []).keys,
-        ..._visibleGroups(visibleOutboundTags).map((group) => group.tag),
-      };
       final config = Map<String, dynamic>.from(group.config)
         ..removeWhere((key, _) => key.startsWith('_'))
         ..['tag'] = group.tag;
       config['outbounds'] = (config['outbounds'] as List)
           .whereType<String>()
-          .where(available.contains)
+          .where(availableGroupTargets.contains)
           .toList();
       if (!(config['outbounds'] as List).contains(config['default'])) {
         config.remove('default');
@@ -1188,6 +1116,182 @@ class SingboxConfigBuilder {
         'interrupt_delay_threshold': _urltestInterruptDelayThresholdMs,
     };
   }
+
+  Map<String, dynamic> _buildXrayProfileOutbound(
+    SubscriptionGroup group,
+    Set<String> availableGroupTargets,
+  ) {
+    String resolve(Object? tag) =>
+        tag is String && availableGroupTargets.contains(tag)
+        ? tag
+        : xrayProfileRejectTag;
+    if (group.config[xrayProfileUnsupportedKey] != null) {
+      return _fixedProfileOutbound(group.tag, xrayProfileRejectTag);
+    }
+    var fallback = resolve(group.config[xrayProfileDefaultKey]);
+    final rules = <Map<String, dynamic>>[];
+    for (final input
+        in (group.config[xrayProfileRulesKey] as List? ?? const [])) {
+      final rule = Map<String, dynamic>.from(input as Map);
+      final target = resolve(rule['outbound']);
+      if (rule.length == 1) {
+        fallback = target;
+        break;
+      }
+      rules.add({...rule, 'outbound': target});
+    }
+    if (rules.isEmpty) return _fixedProfileOutbound(group.tag, fallback);
+    if (!capabilities.supportsProviderProfiles) {
+      return _fixedProfileOutbound(group.tag, xrayProfileRejectTag);
+    }
+    return {
+      'type': xrayProfileType,
+      'tag': group.tag,
+      'default': fallback,
+      'rules': rules,
+    };
+  }
+
+  static bool _hasProxyRoute(
+    String start,
+    Set<String> usableProxyTags,
+    Map<String, Map<String, dynamic>> groupOutbounds,
+  ) {
+    final pending = [start];
+    final visited = <String>{};
+    while (pending.isNotEmpty) {
+      final tag = pending.removeLast();
+      if (!visited.add(tag)) continue;
+      if (usableProxyTags.contains(tag)) return true;
+      final group = groupOutbounds[tag];
+      if (group == null) continue;
+      if (group['outbounds'] case final List<dynamic> members) {
+        pending.addAll(members.whereType<String>());
+      }
+      if (group['fallback'] case final String fallback) pending.add(fallback);
+      if (group['default'] case final String defaultTag) {
+        pending.add(defaultTag);
+      }
+      if (group['rules'] case final List<dynamic> rules) {
+        for (final rule in rules.whereType<Map<String, dynamic>>()) {
+          if (rule['outbound'] case final String outbound) {
+            pending.add(outbound);
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  Map<String, dynamic> _buildXrayBalancerOutbound(
+    SubscriptionGroup group,
+    Set<String> visibleOutboundTags,
+    Set<String> availableGroupTargets,
+  ) {
+    if (group.config[xrayProfileUnsupportedKey] != null) {
+      return _fixedProfileOutbound(group.tag, xrayProfileRejectTag);
+    }
+    final members = group.config[xrayProfileFallbackOnlyKey] == true
+        ? <String>[]
+        : group.outboundTags.where(visibleOutboundTags.contains).toList();
+    final fallback = group.fallbackOutboundTags
+        .where(availableGroupTargets.contains)
+        .firstOrNull;
+    if (members.isEmpty) {
+      return _fixedProfileOutbound(group.tag, fallback ?? xrayProfileRejectTag);
+    }
+    final settings = group.config[xrayProfileBalancerOptionsKey];
+    final url = group.urlTestConfig.url;
+    final interval = group.urlTestConfig.intervalSeconds;
+    if (!capabilities.supportsProviderProfiles) {
+      if (!_hasCompatibleLegacyXrayBalancer(group)) {
+        return _fixedProfileOutbound(group.tag, xrayProfileRejectTag);
+      }
+      return {
+        'type': 'urltest',
+        'tag': group.tag,
+        'outbounds': members,
+        if (url?.isNotEmpty == true) 'url': url,
+        if (interval != null) 'interval': _urltestInterval(interval),
+      };
+    }
+    return {
+      'type': xrayProfileBalancerType,
+      'tag': group.tag,
+      'outbounds': members,
+      'strategy': group.type,
+      'fallback': ?fallback,
+      if (url?.isNotEmpty == true) 'url': url,
+      if (interval != null) 'interval': _urltestInterval(interval),
+      if (settings is Map) ...Map<String, dynamic>.from(settings),
+    };
+  }
+
+  static bool _hasCompatibleLegacyXrayBalancer(SubscriptionGroup group) =>
+      group.fallbackOutboundTags.isEmpty && group.type == 'leastping';
+
+  /// An explicit selection should surface an error rather than fall through
+  /// to an unrelated profile on older cores or unsupported routing options.
+  static String? xrayProfileCompatibilityError(
+    Subscription subscription,
+    String tag,
+    LibboxCapabilities capabilities,
+  ) {
+    final group = subscription.groups.where((candidate) {
+      if (candidate.config[xrayProfileKey] != true) return false;
+      final aliases = candidate.config[xrayProfileSelectionAliasesKey];
+      return candidate.tag == tag || (aliases is List && aliases.contains(tag));
+    }).firstOrNull;
+    if (group == null) return null;
+    if (group.config[xrayProfileUnsupportedKey] case final String error) {
+      return error;
+    }
+    final rules = (group.config[xrayProfileRulesKey] as List? ?? const [])
+        .whereType<Map<dynamic, dynamic>>();
+    final possibleTargets = <Object?>{
+      ...rules.map((rule) => rule['outbound']),
+      if (!rules.any((rule) => rule.length == 1))
+        group.config[xrayProfileDefaultKey],
+    }..remove(xrayProfileRejectTag);
+    final liveProxyTargets = {
+      for (final outbound in subscription.outbounds)
+        if (!outbound.info.deleted) outbound.tag,
+      for (final candidate in subscription.groups)
+        if (candidate.config[xrayProfileBalancerKey] == true &&
+            candidate.config[xrayProfileUnsupportedKey] == null)
+          candidate.tag,
+    };
+    if (!possibleTargets.any(liveProxyTargets.contains)) {
+      return 'Profile has no usable proxy route';
+    }
+    if (!capabilities.supportsProviderProfiles) {
+      if (rules.any((rule) => rule.length > 1)) {
+        return 'Profile routing requires a newer VPN core';
+      }
+      final target =
+          rules.firstOrNull?['outbound'] ?? group.config[xrayProfileDefaultKey];
+      final balancer = subscription.groups
+          .where(
+            (candidate) =>
+                candidate.tag == target &&
+                candidate.config[xrayProfileBalancerKey] == true,
+          )
+          .firstOrNull;
+      if (balancer != null &&
+          balancer.config[xrayProfileFallbackOnlyKey] != true &&
+          !_hasCompatibleLegacyXrayBalancer(balancer)) {
+        return 'Provider balancer requires a newer VPN core';
+      }
+    }
+    return null;
+  }
+
+  Map<String, dynamic> _fixedProfileOutbound(String tag, String target) => {
+    'type': 'selector',
+    'tag': tag,
+    'outbounds': [target],
+    'default': target,
+  };
 
   bool _supportsCoreConfigExtension(bool advertised) =>
       capabilities.isLegacyContract || advertised;

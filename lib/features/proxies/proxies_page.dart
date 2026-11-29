@@ -451,6 +451,7 @@ class ProxiesPage extends StatefulWidget {
     this.activeProxyHideIp = false,
     required this.connected,
     this.serverCount = 0,
+    this.topLevelProxyCount,
     this.urlTestInFlight = false,
     this.urlTestInFlightListenable,
     this.urlTestProgressListenable,
@@ -501,6 +502,7 @@ class ProxiesPage extends StatefulWidget {
     this.runtimeStates,
     this.loading = false,
     this.groupChildrenByTag = const <String, List<AppProxySummary>>{},
+    this.showGroupMembers = false,
   });
 
   final VoidCallback? onAddProxy;
@@ -515,6 +517,7 @@ class ProxiesPage extends StatefulWidget {
   final bool activeProxyHideIp;
   final bool connected;
   final int serverCount;
+  final int? topLevelProxyCount;
   final bool urlTestInFlight;
   final ValueListenable<bool>? urlTestInFlightListenable;
   final ValueListenable<UrlTestProgressState>? urlTestProgressListenable;
@@ -566,6 +569,7 @@ class ProxiesPage extends StatefulWidget {
   final ProxyRuntimeVisualStore? runtimeStates;
   final bool loading;
   final Map<String, List<AppProxySummary>> groupChildrenByTag;
+  final bool showGroupMembers;
 
   @override
   State<ProxiesPage> createState() => _ProxiesPageState();
@@ -705,6 +709,7 @@ class _ProxiesPageState extends State<ProxiesPage> {
       }
       _validateBrowserPath();
       if (oldWidget.groupChildrenByTag != widget.groupChildrenByTag ||
+          oldWidget.showGroupMembers != widget.showGroupMembers ||
           oldWidget.catalogReady != widget.catalogReady ||
           oldWidget.browserRequest != widget.browserRequest ||
           (!oldWidget.browserActive && widget.browserActive)) {
@@ -1171,6 +1176,7 @@ class _ProxiesPageState extends State<ProxiesPage> {
   }
 
   Future<void> _openGroupOutbounds(AppProxySummary group, Rect _) async {
+    if (!widget.showGroupMembers) return;
     if (widget.browserMode) {
       _openBrowserGroup(group);
       return;
@@ -1349,7 +1355,7 @@ class _ProxiesPageState extends State<ProxiesPage> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 _ProxyShareSummary(proxy: effective),
-                if (members.isNotEmpty)
+                if (widget.showGroupMembers && members.isNotEmpty)
                   option(
                     _ProxyGroupAction.members,
                     Icons.list_rounded,
@@ -1927,7 +1933,10 @@ class _ProxiesPageState extends State<ProxiesPage> {
               onLongPress: proxy.isGroup && !isLowestProxyTag(proxy.tag)
                   ? null
                   : () => _openProxyActions(proxy),
-              onOpenGroup: proxy.isGroup && proxy.membersSelectable
+              onOpenGroup:
+                  widget.showGroupMembers &&
+                      proxy.isGroup &&
+                      proxy.membersSelectable
                   ? (rect) => _openGroupOutbounds(proxy, rect)
                   : null,
             );

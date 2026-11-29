@@ -129,7 +129,7 @@ void main() {
   });
 
   test(
-    'normalize selection defaults an unused multi-server profile to lowest',
+    'normalize selection defaults an unused multi-server profile to its first choice',
     () {
       final selection = normalizeActiveSubscriptionSelection(
         _subscription(
@@ -141,7 +141,7 @@ void main() {
       );
 
       expect(selection.activeSubscriptionId, 'sub-1');
-      expect(selection.selectedProxyTag, lowestProxyTag);
+      expect(selection.selectedProxyTag, 'amsterdam');
     },
   );
 

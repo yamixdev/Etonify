@@ -174,12 +174,14 @@ class _SubscriptionDetailsPageState extends State<_SubscriptionDetailsPage> {
       unawaited(_shareOutbound(outbound.tag));
       return;
     }
+    if (_subscription?.showGroupMembers != true) return;
     Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => _SubscriptionServersPage(
           subscriptionName: outbound.name,
           outbounds: catalog.members(outbound.tag),
           catalog: catalog,
+          showGroupMembers: true,
           groupTag: outbound.tag,
           onShare: _shareOutbound,
         ),
@@ -442,6 +444,19 @@ class _SubscriptionDetailsPageState extends State<_SubscriptionDetailsPage> {
         widget.subscriptionId,
         (current) =>
             current.isLocalList ? current.copyWith(quickAdd: enabled) : current,
+      );
+      if (mounted) _reloadCurrentSubscription();
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _saveShowGroupMembers(bool enabled) async {
+    setState(() => _busy = true);
+    try {
+      await SubscriptionStore.updateMetadata(
+        widget.subscriptionId,
+        (current) => current.copyWith(showGroupMembers: enabled),
       );
       if (mounted) _reloadCurrentSubscription();
     } finally {
@@ -1040,6 +1055,12 @@ class _SubscriptionDetailsPageState extends State<_SubscriptionDetailsPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(l10n.subscriptionShowGroupMembers),
+                        value: subscription.showGroupMembers,
+                        onChanged: _busy ? null : _saveShowGroupMembers,
+                      ),
                       if (_payloadLoading)
                         const Padding(
                           padding: EdgeInsets.symmetric(vertical: 12),
@@ -1069,7 +1090,11 @@ class _SubscriptionDetailsPageState extends State<_SubscriptionDetailsPage> {
                               SubscriptionServerCatalog.isGroup(outbound)
                               ? _serverCatalog!.memberCount(outbound.tag)
                               : null,
-                          onTap: () => _openServer(outbound),
+                          onTap:
+                              !subscription.showGroupMembers &&
+                                  SubscriptionServerCatalog.isGroup(outbound)
+                              ? null
+                              : () => _openServer(outbound),
                         ),
                       if (_serverCatalog?.roots.isNotEmpty == true)
                         TextButton.icon(
@@ -1080,6 +1105,7 @@ class _SubscriptionDetailsPageState extends State<_SubscriptionDetailsPage> {
                                 subscriptionName: subscription.name,
                                 outbounds: _serverCatalog!.roots,
                                 catalog: _serverCatalog!,
+                                showGroupMembers: subscription.showGroupMembers,
                                 onShare: _shareOutbound,
                               ),
                             ),

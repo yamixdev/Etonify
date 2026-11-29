@@ -6,6 +6,7 @@ class _SubscriptionServersPage extends StatefulWidget {
     required this.outbounds,
     required this.onShare,
     required this.catalog,
+    required this.showGroupMembers,
     this.groupTag,
     this.ancestorTags = const {},
   });
@@ -14,6 +15,7 @@ class _SubscriptionServersPage extends StatefulWidget {
   final List<Outbound> outbounds;
   final Future<void> Function(String tag) onShare;
   final SubscriptionServerCatalog catalog;
+  final bool showGroupMembers;
   final String? groupTag;
   final Set<String> ancestorTags;
 
@@ -45,6 +47,7 @@ class _SubscriptionServersPageState extends State<_SubscriptionServersPage> {
       unawaited(widget.onShare(node.tag));
       return;
     }
+    if (!widget.showGroupMembers) return;
     final ancestors = {
       ...widget.ancestorTags,
       if (widget.groupTag != null) widget.groupTag!,
@@ -56,6 +59,7 @@ class _SubscriptionServersPageState extends State<_SubscriptionServersPage> {
           subscriptionName: node.name,
           outbounds: widget.catalog.members(node.tag),
           catalog: widget.catalog,
+          showGroupMembers: widget.showGroupMembers,
           groupTag: node.tag,
           ancestorTags: ancestors,
           onShare: widget.onShare,
@@ -169,7 +173,11 @@ class _SubscriptionServersPageState extends State<_SubscriptionServersPage> {
                                 SubscriptionServerCatalog.isGroup(outbound)
                                 ? widget.catalog.memberCount(outbound.tag)
                                 : null,
-                            onTap: () => _open(outbound),
+                            onTap:
+                                !widget.showGroupMembers &&
+                                    SubscriptionServerCatalog.isGroup(outbound)
+                                ? null
+                                : () => _open(outbound),
                           );
                         },
                       ),

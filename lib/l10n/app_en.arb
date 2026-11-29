@@ -34,6 +34,8 @@
   "subscriptionGroupSelector": "Server group",
   "subscriptionExportJson": "Export JSON",
   "subscriptionAllServers": "All servers",
+  "subscriptionShowGroupMembers": "Show servers inside groups",
+  "subscriptionProviderProfileUnsupported": "The VPN core cannot apply the routing rules of this profile.",
   "subscriptionAdvancedSettings": "Advanced settings",
   "subscriptionSearchServers": "Search by name, protocol or address",
   "subscriptionClearSearch": "Clear search",

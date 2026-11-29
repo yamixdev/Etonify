@@ -43,7 +43,9 @@ extension _ProxyBrowser on _ProxiesPageState {
   }
 
   void _applyBrowserRequest() {
-    final tag = widget.browserRequest?.groupTag;
+    final tag = widget.showGroupMembers
+        ? widget.browserRequest?.groupTag
+        : null;
     final group = widget.proxies
         .where((p) => p.tag == tag && p.isGroup)
         .firstOrNull;
@@ -69,6 +71,7 @@ extension _ProxyBrowser on _ProxiesPageState {
     var valid = 0;
     AppProxySummary? group;
     for (final tag in _browserPath) {
+      if (!widget.showGroupMembers) break;
       final next = items.where((p) => p.tag == tag && p.isGroup).firstOrNull;
       if (next == null) break;
       group = next;
@@ -231,10 +234,12 @@ extension _ProxyBrowser on _ProxiesPageState {
                 valueListenable: progress,
                 builder: (context, value, _) => _browserStatus(l10n, value),
               )
-            else if (widget.serverCount > 0)
+            else if ((widget.topLevelProxyCount ?? widget.serverCount) > 0)
               _browserStatus(
                 l10n,
-                UrlTestProgressState(total: widget.serverCount),
+                UrlTestProgressState(
+                  total: widget.topLevelProxyCount ?? widget.serverCount,
+                ),
               ),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
@@ -303,7 +308,9 @@ extension _ProxyBrowser on _ProxiesPageState {
           Text(
             progress.hasResults
                 ? l10n.proxiesProgressWorking(progress.working, progress.total)
-                : l10n.proxiesTotal(progress.total),
+                : l10n.proxiesTotal(
+                    widget.topLevelProxyCount ?? progress.total,
+                  ),
             style: theme.textTheme.labelMedium?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),

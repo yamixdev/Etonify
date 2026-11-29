@@ -121,6 +121,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get subscriptionAllServers => 'All servers';
 
   @override
+  String get subscriptionShowGroupMembers => 'Show servers inside groups';
+
+  @override
+  String get subscriptionProviderProfileUnsupported =>
+      'The VPN core cannot apply the routing rules of this profile.';
+
+  @override
   String get subscriptionAdvancedSettings => 'Advanced settings';
 
   @override

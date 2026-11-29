@@ -708,6 +708,8 @@ class Subscription {
     this.disableAutoUpdate = false,
     this.isLocalList = false,
     this.quickAdd = false,
+    this.showGroupMembers = false,
+    this.providerProfilesMigrated = false,
     this.markAllServersRussia = false,
     this.autoRefreshMinutes = 360,
     this.autoRefreshOverridden = false,
@@ -733,6 +735,8 @@ class Subscription {
   final bool disableAutoUpdate;
   final bool isLocalList;
   final bool quickAdd;
+  final bool showGroupMembers;
+  final bool providerProfilesMigrated;
   final bool markAllServersRussia;
   final int autoRefreshMinutes; // 0 = disabled
   /// A user-selected interval takes precedence over provider response headers.
@@ -801,6 +805,8 @@ class Subscription {
       'disable_auto_update': disableAutoUpdate,
       if (isLocalList) 'is_local_list': true,
       if (isLocalList && quickAdd) 'quick_add': true,
+      if (showGroupMembers) 'show_group_members': true,
+      if (providerProfilesMigrated) 'provider_profiles_migrated': true,
       if (markAllServersRussia) 'mark_all_servers_russia': true,
       'auto_refresh_minutes': autoRefreshMinutes,
       if (autoRefreshOverridden) 'auto_refresh_overridden': true,
@@ -870,6 +876,8 @@ class Subscription {
       disableAutoUpdate: map['disable_auto_update'] == true,
       isLocalList: map['is_local_list'] == true,
       quickAdd: map['is_local_list'] == true && map['quick_add'] == true,
+      showGroupMembers: map['show_group_members'] == true,
+      providerProfilesMigrated: map['provider_profiles_migrated'] == true,
       markAllServersRussia: map['mark_all_servers_russia'] == true,
       autoRefreshMinutes: map['auto_refresh_minutes'] as int? ?? 360,
       autoRefreshOverridden: map['auto_refresh_overridden'] == true,
@@ -974,6 +982,8 @@ class Subscription {
     bool? disableAutoUpdate,
     bool? isLocalList,
     bool? quickAdd,
+    bool? showGroupMembers,
+    bool? providerProfilesMigrated,
     bool? markAllServersRussia,
     int? autoRefreshMinutes,
     bool? autoRefreshOverridden,
@@ -1000,6 +1010,9 @@ class Subscription {
       disableAutoUpdate: disableAutoUpdate ?? this.disableAutoUpdate,
       isLocalList: isLocalList ?? this.isLocalList,
       quickAdd: quickAdd ?? this.quickAdd,
+      showGroupMembers: showGroupMembers ?? this.showGroupMembers,
+      providerProfilesMigrated:
+          providerProfilesMigrated ?? this.providerProfilesMigrated,
       markAllServersRussia: markAllServersRussia ?? this.markAllServersRussia,
       autoRefreshMinutes: autoRefreshMinutes ?? this.autoRefreshMinutes,
       autoRefreshOverridden:

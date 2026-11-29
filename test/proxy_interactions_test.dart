@@ -80,6 +80,7 @@ Widget _page({
     sheetMetricsListenable: metrics,
     scrollController: controller,
     onHeaderTap: onHeaderTap,
+    showGroupMembers: true,
     groupChildrenByTag: groups,
     onSelected: onSelected,
     onUrlTest: () async {},
@@ -122,6 +123,7 @@ void main() {
         Scaffold(
           body: ProxiesPage(
             proxies: [fastest, server],
+            showGroupMembers: true,
             groupChildrenByTag: {
               fastest.tag: [server],
             },
@@ -176,6 +178,7 @@ void main() {
             selectedTag: '',
             connected: false,
             hideUnavailable: true,
+            showGroupMembers: true,
             progressiveBlurEnabled: false,
             hapticEnabled: false,
             onSelected: (_) {},
@@ -230,6 +233,7 @@ void main() {
               Scaffold(
                 body: ProxiesPage(
                   proxies: [root],
+                  showGroupMembers: true,
                   groupChildrenByTag: {
                     'Root': [nested],
                     'Nested': [
@@ -381,6 +385,7 @@ void main() {
           Scaffold(
             body: ProxiesPage(
               proxies: [group],
+              showGroupMembers: true,
               groupChildrenByTag: {
                 'Group': [_proxy('A'), _proxy('B')],
               },
@@ -448,6 +453,7 @@ void main() {
         Scaffold(
           body: ProxiesPage(
             proxies: [group],
+            showGroupMembers: true,
             groupChildrenByTag: {
               'Group': [_proxy('A'), _proxy('B')],
             },
@@ -641,6 +647,7 @@ void main() {
             return Scaffold(
               body: ProxiesPage(
                 proxies: cache.activeProxies,
+                showGroupMembers: true,
                 groupChildrenByTag: cache.groupChildrenByTag,
                 selectedTag: selectedTag,
                 connected: true,

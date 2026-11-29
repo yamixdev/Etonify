@@ -14,6 +14,7 @@ import 'package:meow_client/data/local/payload_box_opener.dart';
 import 'package:meow_client/data/local/secure_hive_storage.dart';
 import 'package:meow_client/logging/app_log_store.dart';
 import 'package:meow_client/models/subscription.dart';
+import 'package:meow_client/models/xray_provider_profile.dart';
 
 import 'package:meow_client/data/subscription/location_aliases.dart';
 import 'package:meow_client/data/subscription/outbound_schema.dart';
@@ -73,6 +74,8 @@ class SubscriptionStore {
   static bool _payloadMigrationRequired = false;
   static final Map<String, Future<void>> _subscriptionWriteLocks =
       <String, Future<void>>{};
+  static final _providerProfileMigrations = <String, Future<Subscription>>{};
+  static final _checkedProviderProfileRevisions = <String, String>{};
   static final Map<
     String,
     ({Future<Subscription> future, String? requestRevision})
@@ -563,7 +566,11 @@ class SubscriptionStore {
   /// Gets a single subscription by ID with payload, or null.
   static Future<Subscription?> get(String id) async {
     await ensurePayloadReady();
-    return _withSubscriptionWriteLock(id, () => _getUnlocked(id));
+    final subscription = await _withSubscriptionWriteLock(
+      id,
+      () => _getUnlocked(id),
+    );
+    return subscription == null ? null : _migrateProviderProfiles(subscription);
   }
 
   /// Only callers already holding the per-profile lock may use this reader.
@@ -602,6 +609,11 @@ class SubscriptionStore {
   /// Loads one complete subscription without decoding its payload on the UI
   /// isolate. Hive values are copied before the worker starts.
   static Future<Subscription?> getInBackground(String id) async {
+    final subscription = await _getInBackground(id);
+    return subscription == null ? null : _migrateProviderProfiles(subscription);
+  }
+
+  static Future<Subscription?> _getInBackground(String id) async {
     await ensurePayloadReady();
     final snapshot = await _storedSnapshot(id);
     if (snapshot.metadata == null) return null;
@@ -668,14 +680,16 @@ class SubscriptionStore {
     final metadata = snapshot.metadata;
     final cached = snapshot.cached;
     if (cached != null) {
-      return metadata.copyWith(
-        rawContent: cached.rawContent,
-        outbounds: cached.outbounds,
-        groups: cached.groups,
-        sources: Subscription.fromMap({
-          ...metadata.toMetadataMap(),
-          ...cached.toPayloadMap(),
-        }).sources,
+      return _migrateProviderProfiles(
+        metadata.copyWith(
+          rawContent: cached.rawContent,
+          outbounds: cached.outbounds,
+          groups: cached.groups,
+          sources: Subscription.fromMap({
+            ...metadata.toMetadataMap(),
+            ...cached.toPayloadMap(),
+          }).sources,
+        ),
       );
     }
     final raw = snapshot.raw;
@@ -685,9 +699,13 @@ class SubscriptionStore {
       String value => value.length >= 32 * 1024,
       _ => false,
     };
-    if (!large) return _withPayloadFromRaw(metadata, raw, strict: true);
+    if (!large) {
+      return _migrateProviderProfiles(
+        _withPayloadFromRaw(metadata, raw, strict: true),
+      );
+    }
     final metadataMap = metadata.toMetadataMap();
-    return Isolate.run(
+    final loaded = await Isolate.run(
       () => _withPayloadFromRaw(
         Subscription.fromMetadataMap(metadataMap),
         raw,
@@ -695,6 +713,7 @@ class SubscriptionStore {
       ),
       debugName: 'meow-profile-snapshot',
     );
+    return _migrateProviderProfiles(loaded);
   }
 
   /// Hydrates raw content/outbounds for a metadata-only subscription.
@@ -1187,6 +1206,7 @@ class SubscriptionStore {
     // deleted profile must not be allowed to update that new incarnation.
     _refreshGenerations[id] = ++_nextRefreshGeneration;
     _refreshesInFlight.remove(id);
+    _checkedProviderProfileRevisions.remove(id);
     await _metaStore.delete(id);
     await _metaStore.flush();
     await _payloadStore.delete(id);
@@ -1751,7 +1771,7 @@ class SubscriptionStore {
     final composed = composeSubscriptionSources(refreshedSources);
     final preserved = _preserveUserState(current.outbounds, composed.outbounds);
     final primary = refreshedSources.first.snapshot;
-    return current.copyWith(
+    final updated = current.copyWith(
       sources: refreshedSources,
       url: primary.url,
       info: primary.info,
@@ -1779,6 +1799,7 @@ class SubscriptionStore {
           !(isLocalFileImportUrl(current.url) &&
               refreshedSources.any((s) => !isLocalFileImportUrl(s.url))),
     );
+    return _preserveProviderProfileState(current, updated);
   }, debugName: 'meow-compose-sources');
 
   static Future<Subscription> setSourceEnabled(
@@ -2402,6 +2423,7 @@ class SubscriptionStore {
         rawContent: result.rawContent,
         outbounds: preservedOutbounds,
         groups: payload.groups,
+        providerProfilesMigrated: true,
         autoRefreshMinutes:
             !existing.autoRefreshOverridden &&
                 result.headerInfo.updateIntervalHours != null
@@ -2418,7 +2440,9 @@ class SubscriptionStore {
       );
       _logLikelyHwidWarning(updated);
       final saveStopwatch = Stopwatch()..start();
-      final saved = await _saveUnlocked(updated);
+      final saved = await _saveUnlocked(
+        _preserveProviderProfileState(existing, updated),
+      );
       saveStopwatch.stop();
       totalStopwatch.stop();
       AppLogStore.info(
@@ -2444,13 +2468,93 @@ class SubscriptionStore {
   /// already stored subscription payload.
   static Future<Subscription> reparseFromRaw(String id) async {
     await ensurePayloadReady();
-    final existingBeforeParse = await get(id);
+    final existingBeforeParse = await _getInBackground(id);
     if (existingBeforeParse == null) {
       throw StateError('Subscription $id not found');
     }
     if (existingBeforeParse.isLocalList) {
       throw StateError('A local list is maintained as parsed outbounds');
     }
+    return _reparseSnapshot(existingBeforeParse);
+  }
+
+  static bool _couldContainLegacyXray(String raw) {
+    final sample = raw.trimLeft();
+    return (sample.startsWith('{') || sample.startsWith('[')) &&
+        sample.contains('"outbounds"') &&
+        sample.contains('"protocol"');
+  }
+
+  static bool _hasImportedXrayProfiles(Iterable<SubscriptionGroup> groups) =>
+      groups.any((group) => group.config[xrayProfileKey] == true);
+
+  static bool _needsProviderProfileMigration(Subscription subscription) {
+    if (subscription.providerProfilesMigrated || subscription.isLocalList) {
+      return false;
+    }
+    if (subscription.sources.isNotEmpty) {
+      return subscription.sources.any(
+        (source) =>
+            _couldContainLegacyXray(source.snapshot.rawContent) &&
+            !_hasImportedXrayProfiles(source.snapshot.groups),
+      );
+    }
+    return _couldContainLegacyXray(subscription.rawContent) &&
+        !_hasImportedXrayProfiles(subscription.groups);
+  }
+
+  /// Upgrades the subscription payload before capturing a runtime snapshot.
+  static Future<void> ensureProviderProfileMigration(String id) async {
+    final metadata = getMetadata(id);
+    if (metadata == null ||
+        metadata.isLocalList ||
+        metadata.providerProfilesMigrated ||
+        _checkedProviderProfileRevisions[id] == metadata.payloadRevision ||
+        !metadata.hasRawPayload) {
+      return;
+    }
+    final subscription = await _getInBackground(id);
+    if (subscription != null) await _migrateProviderProfiles(subscription);
+  }
+
+  static Future<Subscription> _migrateProviderProfiles(
+    Subscription subscription,
+  ) async {
+    if (!_needsProviderProfileMigration(subscription)) {
+      _checkedProviderProfileRevisions[subscription.id] =
+          subscription.payloadRevision;
+      return subscription;
+    }
+    final key = '${subscription.id}:${subscription.payloadRevision}';
+    final migration = _providerProfileMigrations.putIfAbsent(key, () async {
+      try {
+        return await _reparseSnapshot(
+          subscription,
+          migrateProviderProfiles: true,
+        );
+      } on StateError {
+        // The user or a concurrent refresh may already have stored a new revision.
+        return await _getInBackground(subscription.id) ?? subscription;
+      } on SubscriptionContentException {
+        return subscription;
+      } on XrayImportException {
+        return subscription;
+      }
+    });
+    try {
+      return await migration;
+    } finally {
+      if (identical(_providerProfileMigrations[key], migration)) {
+        unawaited(_providerProfileMigrations.remove(key));
+      }
+    }
+  }
+
+  static Future<Subscription> _reparseSnapshot(
+    Subscription existingBeforeParse, {
+    bool migrateProviderProfiles = false,
+  }) async {
+    final id = existingBeforeParse.id;
     if (existingBeforeParse.sources.isNotEmpty) {
       final parsed =
           <
@@ -2458,9 +2562,18 @@ class SubscriptionStore {
             ({List<Outbound> outbounds, List<SubscriptionGroup> groups})
           >{};
       for (final source in existingBeforeParse.sources) {
+        if (migrateProviderProfiles &&
+            (!_couldContainLegacyXray(source.snapshot.rawContent) ||
+                _hasImportedXrayProfiles(source.snapshot.groups))) {
+          continue;
+        }
         final result = await SubscriptionParser.parseInBackground(
           source.snapshot.rawContent,
         );
+        if (migrateProviderProfiles &&
+            result.format != SubscriptionFormat.xrayConfig) {
+          continue;
+        }
         final payload = await _buildSubscriptionPayloadAsync(
           result,
           providerName: source.name,
@@ -2484,19 +2597,26 @@ class SubscriptionStore {
         }
         final sources = current.sources
             .map(
-              (s) => s.copyWith(
-                snapshot: s.snapshot.copyWith(
-                  outbounds: _preserveUserState(
-                    s.snapshot.outbounds,
-                    parsed[s.id]!.outbounds,
-                  ),
-                  groups: parsed[s.id]!.groups,
-                ),
-              ),
+              (s) => !parsed.containsKey(s.id)
+                  ? s
+                  : s.copyWith(
+                      snapshot: s.snapshot.copyWith(
+                        outbounds: _preserveUserState(
+                          s.snapshot.outbounds,
+                          parsed[s.id]!.outbounds,
+                        ),
+                        groups: parsed[s.id]!.groups,
+                      ),
+                    ),
             )
             .toList();
         final merged = await _composeSources(current, sources);
-        return _saveUnlocked(merged);
+        return _saveUnlocked(
+          merged.copyWith(
+            providerProfilesMigrated:
+                migrateProviderProfiles || current.providerProfilesMigrated,
+          ),
+        );
       });
     }
     final rawContent = existingBeforeParse.rawContent.trim();
@@ -2507,6 +2627,19 @@ class SubscriptionStore {
     }
 
     final parseResult = await SubscriptionParser.parseInBackground(rawContent);
+    if (migrateProviderProfiles &&
+        parseResult.format != SubscriptionFormat.xrayConfig) {
+      return _withSubscriptionWriteLock(id, () async {
+        final existing = await _getUnlocked(id);
+        if (existing == null ||
+            existing.payloadRevision != existingBeforeParse.payloadRevision) {
+          throw StateError('Profile changed while reparsing');
+        }
+        final updated = existing.copyWith(providerProfilesMigrated: true);
+        await _saveMetadataUnlocked(updated);
+        return updated;
+      });
+    }
     if (parseResult.outbounds.isEmpty) {
       throw _xrayImportWarning(parseResult.warnings) ??
           SubscriptionContentException(
@@ -2546,6 +2679,8 @@ class SubscriptionStore {
       );
 
       final updated = existing.copyWith(
+        providerProfilesMigrated:
+            migrateProviderProfiles || existing.providerProfilesMigrated,
         selectedProxyTag: _selectedProxyTagForOutbounds(
           preservedOutbounds,
           preferredTag: existing.selectedProxyTag,
@@ -2554,7 +2689,7 @@ class SubscriptionStore {
         outbounds: preservedOutbounds,
         groups: payload.groups,
       );
-      return _saveUnlocked(updated);
+      return _saveUnlocked(_preserveProviderProfileState(existing, updated));
     });
   }
 
@@ -2753,7 +2888,7 @@ class SubscriptionStore {
     final outbounds = <Outbound>[];
     final groups = <SubscriptionGroup>[];
     final warnings = <String>[];
-    final usedTags = <String>{};
+    final usedTags = <String>{xrayProfileRejectTag};
     final sourceScopeToTagToTags = <String, Map<String, List<String>>>{};
     final nativeDetours = <String, ({String scope, String target})>{};
 
@@ -2768,6 +2903,9 @@ class SubscriptionStore {
       final detourSourceTag =
           config.remove('_detour_source_tag')?.toString().trim() ?? '';
       config.remove('_source_profile_name');
+      if (sourceScope.startsWith('xray-') && sourceTag.isNotEmpty) {
+        config[xraySourceOutboundTagKey] = sourceTag;
+      }
       final countryOverride = _normalizeCountryCode(
         config.remove('_country_override')?.toString(),
       );
@@ -2839,6 +2977,24 @@ class SubscriptionStore {
     final parsedGroupModels = buildGroups
         .map(ParsedOutboundGroup.fromMap)
         .toList();
+    final xrayProfileNames = <String, int>{};
+    final xrayBalancersByScope = <String, List<ParsedOutboundGroup>>{};
+    for (final group in parsedGroupModels) {
+      if (group.config[xrayProfileKey] == true) {
+        xrayProfileNames.update(
+          group.name,
+          (count) => count + 1,
+          ifAbsent: () => 1,
+        );
+      } else if (group.config[xrayProfileBalancerKey] == true) {
+        xrayBalancersByScope
+            .putIfAbsent(group.sourceScope, () => [])
+            .add(group);
+      }
+    }
+    final outboundsByTag = {
+      for (final outbound in outbounds) outbound.tag: outbound,
+    };
     final groupTags = <String>[];
     final sourceGroups = <String, Map<String, ParsedOutboundGroup>>{};
     final sourceGroupTags = <String, Map<String, String>>{};
@@ -2867,8 +3023,21 @@ class SubscriptionStore {
     }
     for (final group in parsedGroupModels) {
       var tag = _uniqueTag(
-        lagomProfile &&
-                group.sourceTag.trim().toLowerCase() == _lagomWhitelistDetourTag
+        group.config[xrayProfileKey] == true
+            ? _xrayProfileTagSeed(
+                group,
+                disambiguate:
+                    group.name == 'Xray profile' ||
+                    (xrayProfileNames[group.name] ?? 0) > 1,
+                scopedTags:
+                    sourceScopeToTagToTags[group.sourceScope] ?? const {},
+                scopedBalancers:
+                    xrayBalancersByScope[group.sourceScope] ?? const [],
+                outboundsByTag: outboundsByTag,
+              )
+            : lagomProfile &&
+                  group.sourceTag.trim().toLowerCase() ==
+                      _lagomWhitelistDetourTag
             ? _lagomWhitelistDetourTag
             : _groupTagSeed(group.sourceTag, group.name, groupTags.length),
         usedTags,
@@ -2938,6 +3107,11 @@ class SubscriptionStore {
           }
         }
       }
+      final fallbackTags =
+          sourceTagToTags[group.sourceFallbackTag] ?? const <String>[];
+      if (memberTags.isEmpty && group.config[xrayProfileBalancerKey] == true) {
+        memberTags.addAll(fallbackTags);
+      }
       if (memberTags.isEmpty) {
         continue;
       }
@@ -2954,6 +3128,31 @@ class SubscriptionStore {
           parsedGroupName.countryCode;
       final tag = groupTags[i];
       final config = Map<String, dynamic>.from(group.config);
+      if (config[xrayProfileKey] == true) {
+        final scopedGroups = sourceGroupTags[group.sourceScope]!;
+        config['outbounds'] = memberTags.toList(growable: false);
+        config[xrayProfileSelectionAliasesKey] = [
+          for (final sourceGroup in sourceGroups[group.sourceScope]!.values)
+            if (sourceGroup.config[xrayProfileBalancerKey] == true)
+              scopedGroups[sourceGroup.sourceTag]!,
+        ];
+        config[xrayProfileDefaultKey] =
+            sourceTagToTags[config[xrayProfileDefaultKey]]?.firstOrNull ??
+            xrayProfileRejectTag;
+        config[xrayProfileRulesKey] = [
+          for (final rawRule in (config[xrayProfileRulesKey] as List))
+            _resolveXrayProfileRule(
+              rawRule as Map<dynamic, dynamic>,
+              scopedGroups,
+              sourceTagToTags,
+            ),
+        ];
+      } else if (config[xrayProfileBalancerKey] == true) {
+        if (group.sourceFallbackTag != null && fallbackTags.isEmpty) {
+          warnings.add('Missing Xray fallback for "$groupName"');
+        }
+        if (seenMembers.isEmpty) config[xrayProfileFallbackOnlyKey] = true;
+      }
       if (directByScope[group.sourceScope]?.isNotEmpty == true) {
         config['_direct_outbounds'] = {
           for (final direct in directByScope[group.sourceScope]!.values)
@@ -2989,8 +3188,7 @@ class SubscriptionStore {
           type: group.type.trim().isEmpty ? 'urltest' : group.type.trim(),
           country: groupCountry,
           outboundTags: memberTags,
-          fallbackOutboundTags:
-              sourceTagToTags[group.sourceFallbackTag] ?? const <String>[],
+          fallbackOutboundTags: fallbackTags,
           config: config,
           urlTestConfig: UrlTestConfig(
             url: group.url,
@@ -3032,6 +3230,221 @@ class SubscriptionStore {
     final source = sourceTag.trim().isNotEmpty ? sourceTag : name;
     final sanitized = _sanitizeTag(source);
     return sanitized.isNotEmpty ? 'group-$sanitized' : 'group-$groupIndex';
+  }
+
+  static String _xrayProfileTagSeed(
+    ParsedOutboundGroup group, {
+    required bool disambiguate,
+    required Map<String, List<String>> scopedTags,
+    required List<ParsedOutboundGroup> scopedBalancers,
+    required Map<String, Outbound> outboundsByTag,
+  }) {
+    if (disambiguate) {
+      String stableSourceTag(String tag) {
+        final prefix = '${group.sourceScope}-outbound-';
+        return tag.startsWith(prefix)
+            ? tag.substring(group.sourceScope.length)
+            : tag;
+      }
+
+      final members = [
+        for (final sourceTag in group.sourceOutboundTags)
+          for (final tag in scopedTags[sourceTag] ?? const <String>[])
+            if (outboundsByTag[tag] case final outbound?)
+              jsonEncode([
+                stableSourceTag(sourceTag),
+                _outboundPinIdentity(outbound),
+              ]),
+      ]..sort();
+      final balancers = [
+        for (final balancer in scopedBalancers)
+          jsonEncode([
+            balancer.sourceTag,
+            balancer.type,
+            [...balancer.sourceOutboundTags]..sort(),
+            balancer.sourceFallbackTag,
+          ]),
+      ]..sort();
+      final identity = sha256.convert(
+        utf8.encode(
+          jsonEncode([
+            group.name,
+            group.countryCode,
+            members,
+            balancers,
+            if (group.config[xrayProfileDefaultKey] case final String tag)
+              stableSourceTag(tag),
+            _stableOutboundIdentityValue(group.config[xrayProfileRulesKey]),
+          ]),
+        ),
+      );
+      return 'group-xray-profile-$identity';
+    }
+    final identity = group.name;
+    var hash = 0x811c9dc5;
+    for (final unit in identity.codeUnits) {
+      hash = ((hash ^ unit) * 0x01000193) & 0xffffffff;
+    }
+    return 'group-xray-${hash.toRadixString(16)}';
+  }
+
+  static Map<String, dynamic> _resolveXrayProfileRule(
+    Map<dynamic, dynamic> rawRule,
+    Map<String, String> scopedGroups,
+    Map<String, List<String>> scopedOutbounds,
+  ) {
+    final rule = Map<String, dynamic>.from(rawRule);
+    final sourceTarget = rule['outbound'] as String;
+    final unavailable = rule.remove('_unavailable') == true;
+    final isBalancer = rule.remove('_balancer') == true;
+    rule['outbound'] = unavailable
+        ? xrayProfileRejectTag
+        : (isBalancer
+                  ? scopedGroups[sourceTarget]
+                  : scopedOutbounds[sourceTarget]?.firstOrNull) ??
+              xrayProfileRejectTag;
+    return rule;
+  }
+
+  static Subscription _preserveProviderProfileState(
+    Subscription previous,
+    Subscription updated,
+  ) {
+    final profiles = updated.groups
+        .where((group) => group.config[xrayProfileKey] == true)
+        .toList(growable: false);
+    if (profiles.isEmpty || previous.groups.isEmpty) return updated;
+
+    // Alias suffixes from a newly parsed response reflect its order. Recover
+    // them from the stored group and its members before the order changed.
+    final oldProfiles = previous.groups
+        .where((group) => group.config[xrayProfileKey] == true)
+        .toList(growable: false);
+    final legacyScopes = <String>{
+      if (_couldContainLegacyXray(previous.rawContent)) '',
+      for (final source in previous.sources)
+        if (source.id != 'primary' &&
+            _couldContainLegacyXray(source.snapshot.rawContent))
+          'source:${source.id}:',
+    };
+    if (oldProfiles.isEmpty && legacyScopes.isEmpty) return updated;
+    final oldOutbounds = {
+      for (final outbound in previous.outbounds) outbound.tag: outbound,
+    };
+    final newOutbounds = {
+      for (final outbound in updated.outbounds) outbound.tag: outbound,
+    };
+    Set<String> memberIdentities(
+      SubscriptionGroup group,
+      Map<String, Outbound> nodes,
+    ) => {
+      for (final tag in group.outboundTags)
+        if (nodes[tag] case final outbound?) ?_outboundPinIdentity(outbound),
+    };
+
+    final nextMembers = {
+      for (final profile in profiles)
+        profile.tag: memberIdentities(profile, newOutbounds),
+    };
+    final aliasesByTag = <String, Set<String>>{};
+    final pins = {...updated.proxyPins};
+    for (final group in oldProfiles) {
+      pins.remove(group.tag);
+    }
+    for (final old in previous.groups) {
+      final isProfile = old.config[xrayProfileKey] == true;
+      final prefix = _xrayGroupSourcePrefix(old.tag);
+      if (!isProfile &&
+          (!legacyScopes.contains(prefix) ||
+              old.config[xrayProfileBalancerKey] == true)) {
+        continue;
+      }
+      final candidates = profiles.where(
+        (profile) =>
+            _xrayGroupSourcePrefix(profile.tag) == prefix &&
+            (!isProfile || profile.name == old.name),
+      );
+      final members = memberIdentities(old, oldOutbounds);
+      final matches = candidates
+          .where((profile) {
+            final candidateMembers = nextMembers[profile.tag]!;
+            return members.isNotEmpty &&
+                candidateMembers.containsAll(members) &&
+                (!isProfile || members.length == candidateMembers.length);
+          })
+          .toList(growable: false);
+      final SubscriptionGroup match;
+      final stableMatch = candidates
+          .where(
+            (profile) =>
+                profile.tag == old.tag &&
+                profile.tag
+                    .substring(prefix.length)
+                    .startsWith('group-xray-profile-'),
+          )
+          .firstOrNull;
+      if (isProfile && stableMatch != null) {
+        match = stableMatch;
+      } else if (matches.length == 1) {
+        match = matches.single;
+      } else if (matches.isEmpty &&
+          isProfile &&
+          old.name != 'Xray profile' &&
+          candidates.length == 1 &&
+          oldProfiles
+                  .where(
+                    (group) =>
+                        group.name == old.name &&
+                        _xrayGroupSourcePrefix(group.tag) == prefix,
+                  )
+                  .length ==
+              1) {
+        // A unique provider name keeps its identity when hosts are rotated.
+        match = candidates.single;
+      } else {
+        continue;
+      }
+      final aliases = old.config[xrayProfileSelectionAliasesKey];
+      aliasesByTag.putIfAbsent(match.tag, () => {}).addAll([
+        if (old.tag != match.tag) old.tag,
+        if (isProfile && aliases is List) ...aliases.whereType<String>(),
+      ]);
+      if (previous.proxyPins.containsKey(old.tag)) {
+        pins[match.tag] = _groupPinIdentity(match);
+      }
+    }
+
+    final groups = [
+      for (final group in updated.groups)
+        if (group.config[xrayProfileKey] == true)
+          group.copyWith(
+            config: {
+              ...group.config,
+              xrayProfileSelectionAliasesKey:
+                  (aliasesByTag[group.tag] ?? const <String>{}).toList(
+                    growable: false,
+                  ),
+            },
+          )
+        else
+          group,
+    ];
+    final selectedTag = _selectedProxyTagForOutbounds(
+      updated.outbounds,
+      preferredTag: previous.selectedProxyTag,
+      groups: groups,
+    );
+    return updated.copyWith(
+      groups: groups,
+      selectedProxyTag: selectedTag,
+      proxyPins: pins,
+    );
+  }
+
+  static String _xrayGroupSourcePrefix(String tag) {
+    if (!tag.startsWith('source:')) return '';
+    final end = tag.indexOf(':', 'source:'.length);
+    return end < 0 ? '' : tag.substring(0, end + 1);
   }
 
   static String _uniqueTag(String seed, Set<String> usedTags) {

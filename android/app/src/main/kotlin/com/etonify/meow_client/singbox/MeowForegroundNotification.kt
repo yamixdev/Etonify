@@ -754,8 +754,8 @@ internal class MeowForegroundNotification(
         while (visited.add(tag)) {
             val outbound = configuredOutbounds?.get(tag) ?: return null
             when (outbound.type) {
-                "urltest" -> return tag
-                "selector" -> Unit
+                "urltest", "profile-balancer" -> return tag
+                "selector", "profile" -> Unit
                 else -> return null
             }
             tag = selectedOutbounds[tag]?.takeIf { it in outbound.members } ?: return null
@@ -885,11 +885,29 @@ internal class MeowForegroundNotification(
             if (outbounds != null) for (index in 0 until outbounds.length()) {
                 val outbound = outbounds.optJSONObject(index) ?: continue
                 val members = outbound.optJSONArray("outbounds")
+                val type = outbound.optString("type")
+                val defaultTag = outbound.optString("default")
+                val selectableMembers = buildList {
+                    for (member in 0 until (members?.length() ?: 0)) {
+                        members?.optString(member)?.takeIf(String::isNotBlank)?.let(::add)
+                    }
+                    when (type) {
+                        "profile" -> {
+                            defaultTag.takeIf(String::isNotBlank)?.let(::add)
+                            val rules = outbound.optJSONArray("rules")
+                            for (rule in 0 until (rules?.length() ?: 0)) {
+                                rules?.optJSONObject(rule)?.optString("outbound")
+                                    ?.takeIf(String::isNotBlank)?.let(::add)
+                            }
+                        }
+                        "profile-balancer" -> outbound.optString("fallback")
+                            .takeIf(String::isNotBlank)?.let(::add)
+                    }
+                }
                 byTag[outbound.optString("tag")] = Outbound(
-                    type = outbound.optString("type"),
-                    members = if (members == null) emptyList() else
-                        (0 until members.length()).map { members.optString(it) },
-                    defaultTag = outbound.optString("default"),
+                    type = type,
+                    members = selectableMembers,
+                    defaultTag = defaultTag,
                 )
             }
             // Retain only selection metadata, not credentials or the full JSON.
@@ -906,7 +924,7 @@ internal class MeowForegroundNotification(
         while (tag.isNotEmpty() && visited.add(tag)) {
             val outbound = configuredOutbounds?.get(tag) ?: break
             when (outbound.type) {
-                "selector", "urltest" -> {
+                "selector", "urltest", "profile", "profile-balancer" -> {
                     tag = selectedOutbounds[tag]?.takeIf { it in outbound.members }
                         ?: if (allowFallback) outbound.defaultTag.takeIf { it in outbound.members }
                             ?: outbound.members.firstOrNull().orEmpty()
@@ -1082,7 +1100,7 @@ internal class MeowForegroundNotification(
         val visited = mutableSetOf<String>()
         while (tag.isNotEmpty() && visited.add(tag)) {
             val outbound = configuredOutbounds?.get(tag) ?: return false
-            if (outbound.type !in setOf("selector", "urltest"))
+            if (outbound.type !in setOf("selector", "urltest", "profile", "profile-balancer"))
                 return outbound.type !in setOf("direct", "block", "dns", "")
             tag = selectedOutbounds[tag]?.takeIf { it in outbound.members } ?: return false
         }

@@ -673,10 +673,15 @@ class _ProxyShareSheetState extends State<_ProxyShareSheet> {
     final theme = Theme.of(context);
     final bottomInset = appSystemNavigationBarInset(context);
     final shareLink = _outboundShareLink(widget.outbound);
-    final singboxJson = _prettyJson(
-      widget.singboxConfig ?? _singboxOutboundJson(widget.outbound),
-    );
     final l10n = AppLocalizations.of(context);
+    final config =
+        widget.singboxConfig ?? _singboxOutboundJson(widget.outbound);
+    final configJson = _prettyJson(config);
+    final firstOutbound = (config['outbounds'] as List?)?.firstOrNull;
+    final configLabel =
+        firstOutbound is Map && firstOutbound.containsKey('protocol')
+        ? 'Xray JSON'
+        : l10n.shareSingboxOutboundLabel;
     return DraggableScrollableSheet(
       expand: false,
       initialChildSize: widget.onTogglePin == null ? .46 : .52,
@@ -743,12 +748,12 @@ class _ProxyShareSheetState extends State<_ProxyShareSheet> {
                             ),
                           ),
                           _ProxyShareActionTile(
-                            label: l10n.shareSingboxOutboundLabel,
+                            label: configLabel,
                             icon: FluentIcons.clipboard_code_24_regular,
                             onTap: () => _copy(
                               context,
-                              value: singboxJson,
-                              label: l10n.shareSingboxOutboundLabel,
+                              value: configJson,
+                              label: configLabel,
                             ),
                           ),
                         ],

@@ -117,6 +117,7 @@ import 'package:meow_client/platform/windows/windows_storage_error.dart';
 import 'package:meow_client/singbox/core_config_migration.dart';
 import 'package:meow_client/singbox/libbox_capabilities.dart';
 import 'package:meow_client/singbox/singbox_config_builder.dart';
+import 'package:meow_client/models/xray_provider_profile.dart';
 import 'package:meow_client/singbox/singbox_runtime.dart';
 import 'package:meow_client/theme/app_theme.dart';
 import 'package:meow_client/widgets/app_loading_indicator.dart';
@@ -145,7 +146,6 @@ class _MeowClientState extends ConsumerState<MeowClient>
   static const _fallbackClientVersionLabel = '0.3.10';
   static const _requiredLegalVersion = '0.2.1';
   static final RegExp _quickTileCountryCodePattern = RegExp(r'^[A-Z]{2}$');
-  static const _lowestProxyTag = lowestProxyTag;
   static const _derivedCacheBuildDebounce = Duration(milliseconds: 160);
   static const _networkHeartbeatIntervalSeconds = 240;
   static const _runtimeRecoveryStatusLogInterval = Duration(seconds: 5);
@@ -1054,6 +1054,9 @@ class _MeowClientState extends ConsumerState<MeowClient>
 
   AppProxySummary? get _displayProxy {
     var proxy = _displayProxyCache;
+    if (!_connected && _userExcludedTags.contains(_selectedProxyTag)) {
+      proxy = _displayProxyForSelectedTag(_selectedProxyTag) ?? proxy;
+    }
     if (_connected && _userExcludedTags.isNotEmpty) {
       final actual = _currentResolvedActiveOutbound();
       if (actual != null && _userExcludedTags.contains(actual.tag)) {
@@ -4877,6 +4880,18 @@ class _MeowClientState extends ConsumerState<MeowClient>
         });
         return;
       }
+      final activeProfile = _activeSubscription;
+      if (activeProfile != null &&
+          _showUnsupportedProviderProfile(
+            activeProfile,
+            _selectedProxyTag,
+            noUsableRoute: build.selectorDefaultTag == xrayProfileRejectTag,
+          )) {
+        _configCoordinator.discardPreparedConfigCandidate(build);
+        _runtimeIntent.clearRuntimeDesired();
+        setState(() => _setConnectionPhase(AppConnectionPhase.failed));
+        return;
+      }
       if (!_applyStartupValidationResult(build, 'manual start')) {
         _configCoordinator.discardPreparedConfigCandidate(build);
         _runtimeIntent.clearRuntimeDesired();
@@ -5037,6 +5052,29 @@ class _MeowClientState extends ConsumerState<MeowClient>
     _configCoordinator.cancelPendingWork(reason: reason);
   }
 
+  bool _showUnsupportedProviderProfile(
+    Subscription subscription,
+    String tag, {
+    bool noUsableRoute = false,
+  }) {
+    final reason =
+        SingboxConfigBuilder.xrayProfileCompatibilityError(
+          subscription,
+          tag,
+          _latencyCoordinator.capabilities,
+        ) ??
+        (noUsableRoute ? 'Profile has no usable proxy route' : null);
+    if (reason == null) return false;
+    AppLogStore.warning(
+      'proxy',
+      'Provider profile selection unavailable: $reason',
+    );
+    _showAppSnackBar(
+      AppLocalizations.of(context).subscriptionProviderProfileUnsupported,
+    );
+    return true;
+  }
+
   void _selectProxy(String tag) {
     if (_userExcludedTags.contains(tag)) return;
     final activeSubscription = _activeSubscription;
@@ -5048,6 +5086,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
             !_proxySelection.runtimeSelectionUnconfirmed)) {
       return;
     }
+    if (_showUnsupportedProviderProfile(activeSubscription, tag)) return;
 
     final previousTag = _selectedProxyTag;
     final previousPendingTag = _proxySelection.pendingRuntimeSelectTag;
@@ -5974,8 +6013,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
           ? existing!.copyWith(detourTag: chain.detourTag)
           : chain;
       final catalog = ProxySelectionCatalog(current.outbounds, current.groups);
-      if (!catalog.manualSelectionTags.contains(nextChain.detourTag) &&
-          !(catalog.hasLowest && isLowestProxyTag(nextChain.detourTag))) {
+      if (!catalog.manualSelectionTags.contains(nextChain.detourTag)) {
         return current;
       }
       final targetSourceId = nextChain.targetSourceId(current.id);
@@ -9712,12 +9750,16 @@ class _MeowClientState extends ConsumerState<MeowClient>
     SingboxConfigBuildResult build,
     String reason,
   ) {
+    if (build.selectorDefaultTag == xrayProfileRejectTag) {
+      AppLogStore.warning('sing-box', 'No usable provider route ($reason)');
+      return false;
+    }
     final validation = _runtimeRecovery.validateStartupBuild(build, reason);
     final warning = validation.warning;
     if (warning != null) {
       AppLogStore.warning('sing-box', warning);
-      if (validation.selectedProxyInvalid) {
-        _selectedProxyTag = _lowestProxyTag;
+      if (validation.selectedProxyInvalid && build.selectorDefaultTag != null) {
+        _selectedProxyTag = build.selectorDefaultTag!;
       }
     }
     return validation.canStart;
@@ -10905,11 +10947,13 @@ class _MeowClientState extends ConsumerState<MeowClient>
         pinnedProxyTags: profile?.proxyPins.keys.toSet() ?? const {},
         proxies: _activeProxies,
         groupChildrenByTag: _activeGroupChildrenByTag,
+        showGroupMembers: profile?.showGroupMembers ?? false,
         selectedTag: _selectedProxyTag,
         activeProxy: _displayProxy,
         hideActiveProxyIp: _hideServerIp,
         connected: _connected,
         serverCount: _activeProfileCache?.outboundsCount ?? 0,
+        topLevelProxyCount: _activeTopLevelProxiesCount,
         urlTestInFlight: _urlTestInFlight,
         urlTestInFlightListenable: _urlTestInFlightNotifier,
         urlTestProgressListenable: _urlTestProgressNotifier,

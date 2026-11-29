@@ -1,8 +1,78 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meow_client/features/subscriptions/subscription_server_catalog.dart';
 import 'package:meow_client/models/subscription.dart';
+import 'package:meow_client/models/xray_provider_profile.dart';
 
 void main() {
+  test('Xray group export drops deleted members without changing routes', () {
+    const outbounds = [
+      {'tag': 'candidate-a', 'protocol': 'vless'},
+      {'tag': 'candidate-b', 'protocol': 'vless'},
+    ];
+    const nodes = [
+      Outbound(
+        tag: 'available',
+        name: 'Available',
+        config: {'type': 'vless', xraySourceOutboundTagKey: 'candidate-a'},
+      ),
+      Outbound(
+        tag: 'deleted',
+        name: 'Deleted',
+        config: {'type': 'vless', xraySourceOutboundTagKey: 'candidate-b'},
+        info: OutboundInfo(deleted: true),
+      ),
+    ];
+    const group = SubscriptionGroup(
+      tag: 'provider',
+      name: 'Provider',
+      outboundTags: ['available', 'deleted'],
+      config: {xrayProfileKey: true, '_source_order': 0},
+    );
+    const routing = {
+      'rules': [
+        {'network': 'tcp,udp', 'balancerTag': 'auto'},
+      ],
+      'balancers': [
+        {
+          'tag': 'auto',
+          'selector': ['candidate-'],
+        },
+      ],
+    };
+    final subscription = Subscription(
+      id: 'test',
+      name: 'Test',
+      url: '',
+      outbounds: nodes,
+      groups: [group],
+      rawContent: jsonEncode({'outbounds': outbounds, 'routing': routing}),
+    );
+    final catalog = SubscriptionServerCatalog(subscription);
+    final exported = catalog.exportGroup(group.tag);
+    expect(catalog.members(group.tag).map((node) => node.tag), ['available']);
+    expect(exported['outbounds'], [outbounds.first]);
+    expect(exported['routing'], routing);
+
+    final explicitRoute = SubscriptionServerCatalog(
+      subscription.copyWith(
+        rawContent: jsonEncode({
+          'outbounds': outbounds,
+          'routing': {
+            'rules': [
+              {'network': 'udp', 'outboundTag': 'candidate-b'},
+            ],
+          },
+        }),
+      ),
+    );
+    expect(
+      () => explicitRoute.exportGroup(group.tag),
+      throwsA(isA<SubscriptionServerExportException>()),
+    );
+  });
+
   for (final strategy in ['leastping', 'leastload', 'random']) {
     test(
       'provider $strategy group owns its candidates and exports as URLTest',

@@ -34,6 +34,8 @@
   "subscriptionGroupSelector": "Группа серверов",
   "subscriptionExportJson": "Экспорт JSON",
   "subscriptionAllServers": "Все серверы",
+  "subscriptionShowGroupMembers": "Показывать серверы внутри групп",
+  "subscriptionProviderProfileUnsupported": "Ядро VPN не поддерживает правила маршрутизации этого профиля.",
   "subscriptionAdvancedSettings": "Дополнительные настройки",
   "subscriptionSearchServers": "Название, протокол или адрес",
   "subscriptionClearSearch": "Очистить поиск",

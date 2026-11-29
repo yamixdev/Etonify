@@ -155,9 +155,16 @@ void main() {
   test(
     'profile URLTest settings invalidate an unchanged payload revision',
     () async {
-      final subscription = _subscription(
-        2,
-      ).copyWith(payloadRevision: 'unchanged');
+      final subscription = _subscription(2).copyWith(
+        payloadRevision: 'unchanged',
+        groups: const [
+          SubscriptionGroup(
+            tag: 'provider-auto',
+            name: 'Provider group',
+            outboundTags: ['first', 'second'],
+          ),
+        ],
+      );
       await buildOrReuseSingboxConfigInBackground(
         _input(output: output, subscription: subscription),
         cachePath: cache,
@@ -489,7 +496,7 @@ void main() {
   });
 
   test(
-    'invalid selected server allows only the generated lowest fallback',
+    'invalid selected server accepts the configured fallback in the cache',
     () async {
       final subscription = _subscription(2);
       subscription.outbounds.first.config['type'] = 'vless';
@@ -510,7 +517,7 @@ void main() {
           _input(
             output: output,
             subscription: subscription,
-            selected: 'lowest',
+            selected: 'second',
           ),
         ),
       );
@@ -521,7 +528,7 @@ void main() {
             _input(
               output: output,
               subscription: subscription,
-              selected: 'second',
+              selected: 'lowest',
             ),
           ),
         ),

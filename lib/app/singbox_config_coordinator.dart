@@ -1258,6 +1258,7 @@ class SingboxConfigCoordinator {
       final decoded = jsonDecode(build.configJson);
       if (decoded is Map<String, dynamic>) {
         decoded.remove(androidVpnProfileConfigKey);
+        decoded.remove(androidVpnSelectionAliasesConfigKey);
         AppLogStore.config(reason, decoded);
         return;
       }

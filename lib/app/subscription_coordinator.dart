@@ -48,6 +48,7 @@ class SubscriptionCoordinator {
            ((id) => SubscriptionStore.refresh(id, onlyDueSources: true)),
        _payloadSnapshotFor =
            payloadSnapshotFor ?? SubscriptionStore.payloadSnapshotFor,
+       _usesStoredPayloads = payloadSnapshotFor == null && loadMetadata == null,
        _ensurePayloadReady =
            ensurePayloadReady ??
            (payloadSnapshotFor == null
@@ -59,6 +60,7 @@ class SubscriptionCoordinator {
   final SubscriptionLoader _loadSubscription;
   final SubscriptionRefresher _refreshSubscription;
   final SubscriptionPayloadSnapshotLoader _payloadSnapshotFor;
+  final bool _usesStoredPayloads;
   final SubscriptionPayloadPreloader? _ensurePayloadReady;
 
   int _hydrationGeneration = 0;
@@ -111,8 +113,16 @@ class SubscriptionCoordinator {
     Map<String, ProxyExclusionRules> exclusionRulesByProfile = const {},
   }) async {
     await _ensurePayloadReady?.call();
+    final metadata = await _loadMetadata();
+    final active =
+        metadata.where((item) => item.id == activeSubscriptionId).firstOrNull ??
+        metadata.firstOrNull;
+    final updated = active == null ? null : await _migrateStoredProfile(active);
     return _runtime.resolveSubscriptions(
-      metadataSubscriptions: await _loadMetadata(),
+      metadataSubscriptions: [
+        for (final item in metadata)
+          if (updated != null && item.id == updated.id) updated else item,
+      ],
       activeSubscriptionId: activeSubscriptionId,
       selectedProxyTag: selectedProxyTag,
       preserveRuntimeState: preserveRuntimeState,
@@ -133,16 +143,25 @@ class SubscriptionCoordinator {
     ProxyExclusionRules? exclusionRules,
   }) async {
     await _ensurePayloadReady?.call();
+    final current = await _migrateStoredProfile(metadata);
     return _runtime.hydrateActiveSubscriptionAndBuildProxyCache(
-      metadata: metadata,
+      metadata: current,
       selectedProxyTag: selectedProxyTag,
       preferSelectedProxyTag: preferSelectedProxyTag,
       preserveRuntimeState: preserveRuntimeState,
       runtimeSnapshot: runtimeSnapshot,
-      payloadSnapshot: await _payloadSnapshotFor(metadata.id),
+      payloadSnapshot: await _payloadSnapshotFor(current.id),
       buildFullProxyList: buildFullProxyList,
       exclusionRules: exclusionRules,
     );
+  }
+
+  Future<Subscription> _migrateStoredProfile(Subscription metadata) async {
+    if (!_usesStoredPayloads || metadata.providerProfilesMigrated) {
+      return metadata;
+    }
+    await SubscriptionStore.ensureProviderProfileMigration(metadata.id);
+    return SubscriptionStore.getMetadata(metadata.id) ?? metadata;
   }
 
   int beginHydration() => ++_hydrationGeneration;

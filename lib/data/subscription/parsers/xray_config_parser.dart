@@ -1,7 +1,9 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:meow_client/data/subscription/import_key_normalizer.dart';
 import 'package:meow_client/data/subscription/outbound_schema.dart';
 import 'package:meow_client/data/subscription/parsers/cert_pin_utils.dart';
+import 'package:meow_client/models/xray_provider_profile.dart';
 
 /// Extracts outbounds from an Xray / V2Ray JSON configuration and
 /// converts them to sing-box outbound format.
@@ -172,9 +174,10 @@ class XrayConfigParser {
       results.add(converted);
     }
 
-    _appendParsedGroups(
+    _appendProviderProfile(
       json,
       groups,
+      warnings,
       convertedSourceTags: convertedSourceTags,
       remarks: remarks,
       sourceScope: sourceScope,
@@ -263,9 +266,10 @@ class XrayConfigParser {
     };
   }
 
-  static void _appendParsedGroups(
+  static void _appendProviderProfile(
     Map<String, dynamic> json,
-    List<Map<String, dynamic>> groups, {
+    List<Map<String, dynamic>> groups,
+    List<String> warnings, {
     required List<String> convertedSourceTags,
     required String? remarks,
     required String sourceScope,
@@ -277,13 +281,22 @@ class XrayConfigParser {
     final balancers = _list(json['balancers']).isNotEmpty
         ? _list(json['balancers'])
         : _list(routing['balancers']);
-    if (balancers.isEmpty) {
+    final rules = _list(routing['rules']);
+    if (balancers.isEmpty && rules.isEmpty && convertedSourceTags.length == 1) {
       return;
     }
 
-    final pingConfig = _map(_map(json['burstObservatory'])['pingConfig']);
-    final destination = _s(pingConfig['destination']);
-    final intervalSeconds = _durationSeconds(pingConfig['interval']);
+    final observation = _map(json['observatory']);
+    final burst = _map(json['burstObservatory']);
+    final pingConfig = _map(burst['pingConfig']);
+    final burstDestination = _s(pingConfig['destination']);
+    final burstInterval = _durationSeconds(pingConfig['interval']);
+    final probeDestination = _s(observation['probeURL']);
+    final probeInterval = _durationSeconds(observation['probeInterval']);
+    final matchingBalancers = <String>{};
+    final invalidBalancers = <String>{};
+    final sourceOrder = int.tryParse(sourceScope.substring(5));
+    final unavailableTags = <String>{};
 
     for (final rawBalancer in balancers) {
       final balancer = _map(rawBalancer);
@@ -291,24 +304,66 @@ class XrayConfigParser {
         continue;
       }
       final sourceTag = _s(balancer['tag']);
+      if (sourceTag.isEmpty || !matchingBalancers.add(sourceTag)) {
+        unavailableTags.add(sourceTag);
+        continue;
+      }
       final selectors = _list(balancer['selector'])
           .map(_s)
           .where((selector) => selector.isNotEmpty)
           .toList(growable: false);
-      if (selectors.isEmpty) {
-        continue;
-      }
       final memberTags = convertedSourceTags
           .where(
             (tag) =>
                 selectors.any((selector) => _tagMatchesSelector(tag, selector)),
           )
           .toList(growable: false);
-      if (memberTags.isEmpty) {
+      final fallbackTag = _s(balancer['fallbackTag']);
+      if (memberTags.isEmpty && fallbackTag.isEmpty) {
+        unavailableTags.add(sourceTag);
         continue;
       }
       final strategy = _map(balancer['strategy']);
-      final strategyType = _s(strategy['type'], 'urltest').toLowerCase();
+      final strategyType = _s(strategy['type'], 'random').toLowerCase();
+      final settings = _map(strategy['settings']);
+      if (!const {
+            'leastping',
+            'leastload',
+            'random',
+            'roundrobin',
+          }.contains(strategyType) ||
+          _list(settings['costs']).isNotEmpty ||
+          !_supportedBalancerSettings(settings)) {
+        invalidBalancers.add(sourceTag);
+      }
+      final useBurst = strategyType == 'leastload' || observation.isEmpty;
+      final observer = useBurst ? burst : observation;
+      final subjects = _list(observer['subjectSelector']).whereType<String>();
+      final observedMembers =
+          subjects.isEmpty ||
+              !const {'leastping', 'leastload'}.contains(strategyType)
+          ? memberTags
+          : memberTags
+                .where(
+                  (tag) => subjects.any((subject) => tag.startsWith(subject)),
+                )
+                .toList();
+      final destination = useBurst ? burstDestination : probeDestination;
+      final interval = useBurst
+          ? pingConfig['interval']
+          : observation['probeInterval'];
+      final intervalSeconds = useBurst ? burstInterval : probeInterval;
+      final probeUrl = Uri.tryParse(destination);
+      if ((destination.isNotEmpty &&
+              (probeUrl == null ||
+                  !const {'http', 'https'}.contains(probeUrl.scheme) ||
+                  probeUrl.host.isEmpty)) ||
+          (interval != null && !_validGoDuration(interval)) ||
+          (useBurst &&
+              pingConfig['timeout'] != null &&
+              !_validGoDuration(pingConfig['timeout']))) {
+        invalidBalancers.add(sourceTag);
+      }
       final rawName = _groupName(
         remarks: remarks,
         balancerTag: sourceTag,
@@ -318,21 +373,366 @@ class XrayConfigParser {
       groups.add({
         'tag': sourceTag,
         'name': parsedName.name,
-        'type': strategyType.isEmpty ? 'urltest' : strategyType,
+        'type': strategyType,
         'source_scope': sourceScope,
-        'config': {'_source_order': int.tryParse(sourceScope.substring(5))},
+        'config': {
+          '_source_order': sourceOrder,
+          '_group_only': true,
+          xrayProfileBalancerKey: true,
+          if (observedMembers.isEmpty && memberTags.isNotEmpty)
+            xrayProfileFallbackOnlyKey: true,
+          if (invalidBalancers.contains(sourceTag))
+            xrayProfileUnsupportedKey: 'unsupported balancer strategy options',
+          xrayProfileBalancerOptionsKey: {
+            if (settings['expected'] is int) 'expected': settings['expected'],
+            if (settings['maxRTT'] is String) 'max_rtt': settings['maxRTT'],
+            if (settings['tolerance'] is num)
+              'tolerance': settings['tolerance'],
+            if (settings['baselines'] is List)
+              'baselines': settings['baselines'],
+            if (useBurst)
+              if (pingConfig['sampling'] case final int sampling
+                  when sampling >= 1 && sampling <= 64)
+                'sampling': sampling,
+            if (useBurst && _validGoDuration(pingConfig['timeout']))
+              'timeout': pingConfig['timeout'],
+            if (_validGoDuration(interval)) 'interval': interval,
+          },
+        },
         if (parsedName.countryCode != null) 'country': parsedName.countryCode,
-        'outbounds': memberTags,
+        'outbounds': observedMembers.isEmpty ? memberTags : observedMembers,
         // Keep the exact fallback reference separate: it is not a selector
         // prefix and must not compete with ordinary URLTest members.
-        if (_s(balancer['fallbackTag']).isNotEmpty)
-          'fallback_tag': _s(balancer['fallbackTag']),
+        if (fallbackTag.isNotEmpty) 'fallback_tag': fallbackTag,
         if (destination.isNotEmpty) 'url': destination,
         ...intervalSeconds == null
             ? const <String, dynamic>{}
             : {'interval': intervalSeconds},
       });
     }
+    final ownOutbounds = _list(
+      json['outbounds'],
+    ).whereType<Map<String, dynamic>>();
+    final serviceOutbounds = <String, Map<String, dynamic>>{};
+    final directSourceTags = <String>{};
+    for (final outbound in ownOutbounds) {
+      final tag = _s(outbound['tag']);
+      final protocol = _s(outbound['protocol']);
+      final settings = _map(outbound['settings']);
+      if (tag.isEmpty || outbound['proxySettings'] != null) continue;
+      if (protocol == 'freedom' &&
+          _s(settings['redirect']).isEmpty &&
+          _map(outbound['streamSettings']).isEmpty &&
+          _s(outbound['sendThrough']).isEmpty &&
+          settings.keys.every((key) => key == 'domainStrategy') &&
+          const {'', 'AsIs'}.contains(_s(settings['domainStrategy']))) {
+        directSourceTags.add(tag);
+        serviceOutbounds[tag] = {'type': 'block'};
+      } else if (protocol == 'blackhole' &&
+          const {'', 'none'}.contains(_s(_map(settings['response'])['type']))) {
+        serviceOutbounds[tag] = {'type': 'block'};
+      }
+    }
+
+    final parsedRules = <Map<String, dynamic>>[];
+    final knownInbounds = <String, String>{
+      for (final inbound in _list(
+        json['inbounds'],
+      ).whereType<Map<String, dynamic>>())
+        if (_s(inbound['tag']).isNotEmpty)
+          _s(inbound['tag']): _s(inbound['protocol']),
+    };
+    final appInbounds = knownInbounds.entries
+        .where(
+          (inbound) =>
+              const {'socks', 'http', 'mixed', 'tun'}.contains(inbound.value),
+        )
+        .map((inbound) => inbound.key)
+        .toSet();
+    String? unsupported;
+    try {
+      for (final rawRule in rules) {
+        final rule = Map<String, dynamic>.of(_map(rawRule));
+        final outboundTag = _s(rule['outboundTag']);
+        final balancerTag = _s(rule['balancerTag']);
+        // The app's own routing rules govern direct forwarding. Provider
+        // direct rules cannot opt applications out of the active VPN.
+        if (directSourceTags.contains(outboundTag)) continue;
+        if (outboundTag.isEmpty && balancerTag.isEmpty) {
+          throw const FormatException('missing routing target');
+        }
+        if (outboundTag.isEmpty && invalidBalancers.contains(balancerTag)) {
+          throw const FormatException('unsupported balancer strategy options');
+        }
+        final inbounds = _ruleStrings(rule['inboundTag']);
+        if (inbounds.isNotEmpty) {
+          if (!inbounds.every(knownInbounds.containsKey) ||
+              appInbounds.isEmpty) {
+            throw const FormatException('unsupported inbound routing scope');
+          }
+          if (!inbounds.any(appInbounds.contains)) continue;
+          if (!appInbounds.every(inbounds.contains)) {
+            throw const FormatException(
+              'unsupported mixed inbound routing scope',
+            );
+          }
+        }
+        // The matching Xray site list is not bundled. The optional ad rule
+        // can be skipped without changing which proxy or network is used.
+        if (serviceOutbounds.containsKey(outboundTag)) {
+          final domainKey = rule['domains'] != null ? 'domains' : 'domain';
+          final domains = _ruleStrings(rule[domainKey]);
+          const adList = 'geosite:category-ads-all';
+          if (domains.contains(adList)) {
+            warnings.add(
+              'Xray profile "$remarks": skipped $adList ad filter; site data unavailable',
+            );
+            final supported = domains
+                .where((domain) => domain != adList)
+                .toList();
+            if (supported.isEmpty) continue;
+            rule[domainKey] = supported;
+          }
+        }
+        final condition = _providerRuleConditions(rule);
+        if ((rule.containsKey('ip') || rule.containsKey('sourceIP')) &&
+            !const {'', 'AsIs'}.contains(_s(routing['domainStrategy']))) {
+          throw const FormatException('unsupported domain resolution strategy');
+        }
+        parsedRules.add({
+          ...condition,
+          'outbound': outboundTag.isNotEmpty ? outboundTag : balancerTag,
+          if (outboundTag.isEmpty) '_balancer': true,
+          if (outboundTag.isEmpty && unavailableTags.contains(balancerTag))
+            '_unavailable': true,
+        });
+        if (condition.isEmpty) break;
+      }
+    } on FormatException catch (error) {
+      unsupported = error.message;
+      warnings.add('Xray profile "$remarks": ${error.message}');
+    }
+
+    final first = ownOutbounds.firstOrNull;
+    final defaultSourceTag = first == null
+        ? ''
+        : _sourceTag(Map<String, dynamic>.from(first), 0, sourceScope);
+    final profileName = _extractCountryFromName(
+      remarks?.trim().isNotEmpty == true ? remarks! : 'Xray profile',
+    );
+    var profileSourceTag = '_etonify-xray-profile';
+    final occupied = {
+      ...convertedSourceTags,
+      ...matchingBalancers,
+      ...serviceOutbounds.keys,
+    };
+    while (occupied.contains(profileSourceTag)) {
+      profileSourceTag += '-';
+    }
+    groups.add({
+      'tag': profileSourceTag,
+      'name': profileName.name,
+      'type': xrayProfileType,
+      'source_scope': sourceScope,
+      if (profileName.countryCode != null) 'country': profileName.countryCode,
+      'outbounds': convertedSourceTags,
+      'config': {
+        '_source_order': sourceOrder,
+        xrayProfileKey: true,
+        xrayProfileDefaultKey: defaultSourceTag,
+        xrayProfileRulesKey: parsedRules,
+        xrayProfileUnsupportedKey: ?unsupported,
+        if (serviceOutbounds.isNotEmpty) '_direct_outbounds': serviceOutbounds,
+      },
+    });
+  }
+
+  static Map<String, dynamic> _providerRuleConditions(
+    Map<String, dynamic> rule,
+  ) {
+    const supported = {
+      'type',
+      'ruleTag',
+      'outboundTag',
+      'balancerTag',
+      'network',
+      'domain',
+      'domains',
+      'ip',
+      'sourceIP',
+      'source',
+      'port',
+      'sourcePort',
+      'protocol',
+      'inboundTag',
+    };
+    if (rule.entries.any(
+      (entry) => !supported.contains(entry.key) && entry.value != null,
+    )) {
+      throw const FormatException('unsupported routing condition');
+    }
+    final match = <String, dynamic>{};
+    final network = _ruleStrings(rule['network']);
+    if (network.isNotEmpty) {
+      if (!network.every(const {'tcp', 'udp'}.contains)) {
+        throw const FormatException('unsupported routing network');
+      }
+      match['network'] = network;
+    }
+    final protocol = _ruleStrings(rule['protocol']);
+    if (protocol.isNotEmpty) {
+      if (!protocol.every(
+        const {'http', 'tls', 'quic', 'bittorrent', 'dns'}.contains,
+      )) {
+        throw const FormatException('unsupported routed application protocol');
+      }
+      match['protocol'] = protocol;
+    }
+    for (final (source, name) in [
+      ('port', 'port'),
+      ('sourcePort', 'source_port'),
+    ]) {
+      if (rule[source] == null) continue;
+      final values = _ruleStrings(rule[source]);
+      final singles = <int>[];
+      final ranges = <String>[];
+      for (final value in values) {
+        final ends = value.split('-').map(int.tryParse).toList();
+        if (ends.length > 2 ||
+            ends.any((port) => port == null || port < 1 || port > 65535) ||
+            ends.first! > ends.last!) {
+          throw const FormatException('unsupported routing port');
+        }
+        if (ends.length == 1) {
+          singles.add(ends.single!);
+        } else {
+          ranges.add('${ends.first}:${ends.last}');
+        }
+      }
+      if (singles.isNotEmpty && ranges.isNotEmpty) {
+        ranges.addAll(singles.map((port) => '$port:$port'));
+        singles.clear();
+      }
+      if (singles.isNotEmpty) match[name] = singles;
+      if (ranges.isNotEmpty) match['${name}_range'] = ranges;
+    }
+    final domainMatch = <String, List<String>>{};
+    for (final value in _ruleStrings(rule['domains'] ?? rule['domain'])) {
+      final colon = value.indexOf(':');
+      final family = colon < 0 ? '' : value.substring(0, colon);
+      final pattern = colon < 0 ? value : value.substring(colon + 1);
+      final key = switch (family) {
+        '' || 'plain' || 'keyword' => 'domain_keyword',
+        'full' => 'domain',
+        'domain' => 'domain_suffix',
+        'regexp' => 'domain_regex',
+        _ => throw const FormatException('unsupported domain route data'),
+      };
+      if (pattern.isEmpty) {
+        throw const FormatException('empty routing domain');
+      }
+      domainMatch
+          .putIfAbsent(key, () => [])
+          .add(key == 'domain_regex' ? pattern : pattern.toLowerCase());
+    }
+    for (final (source, target) in [
+      (rule['ip'], 'ip_cidr'),
+      (rule['sourceIP'] ?? rule['source'], 'source_ip_cidr'),
+    ]) {
+      final values = _ruleStrings(source);
+      if (values.isEmpty) continue;
+      match[target] = [for (final value in values) _normalizeRuleCidr(value)];
+    }
+    // A sing-box rule ORs domain and IP fields. Xray requires both families to
+    // match when they are present on the same rule.
+    if (domainMatch.isNotEmpty && match.containsKey('ip_cidr')) {
+      return {
+        'type': 'logical',
+        'mode': 'and',
+        'rules': [domainMatch, match],
+      };
+    }
+    return {...match, ...domainMatch};
+  }
+
+  static List<String> _ruleStrings(Object? value) {
+    final values = switch (value) {
+      null => const <String>[],
+      String text => text.split(','),
+      int number => [number.toString()],
+      List<dynamic> entries => entries,
+      _ => throw const FormatException('invalid routing condition'),
+    };
+    if (values.any((value) => value is! String || value.trim().isEmpty)) {
+      throw const FormatException('invalid routing condition value');
+    }
+    return values.cast<String>().map((value) => value.trim()).toList();
+  }
+
+  static String _normalizeRuleCidr(String value) {
+    final parts = value.split('/');
+    final address = InternetAddress.tryParse(parts.first);
+    final bits = address?.type == InternetAddressType.IPv4 ? 32 : 128;
+    final prefix = parts.length == 1 ? bits : int.tryParse(parts.last);
+    if (address == null ||
+        parts.length > 2 ||
+        prefix == null ||
+        prefix < 0 ||
+        prefix > bits) {
+      throw const FormatException('unsupported IP route data');
+    }
+    return '${address.address}/$prefix';
+  }
+
+  static bool _supportedBalancerSettings(Map<String, dynamic> settings) {
+    final expected = settings['expected'];
+    final maxRtt = settings['maxRTT'];
+    final tolerance = settings['tolerance'];
+    final baselines = settings['baselines'];
+    if (baselines != null) {
+      if (baselines is! List<dynamic>) return false;
+      var last = 0.0;
+      for (final value in baselines) {
+        final current = _goDurationSeconds(value);
+        if (current == null || current <= 0 || current < last) return false;
+        last = current;
+      }
+    }
+    return (expected == null || expected is int && expected >= 0) &&
+        (maxRtt == null || _validGoDuration(maxRtt)) &&
+        (tolerance == null ||
+            tolerance is num && tolerance >= 0 && tolerance <= 1);
+  }
+
+  static final _goDurationSegment = RegExp(
+    r'(\d+(?:\.\d+)?)(ns|us|µs|ms|s|m|h)',
+  );
+
+  static bool _validGoDuration(Object? value) =>
+      _goDurationSeconds(value) != null;
+
+  static double? _goDurationSeconds(Object? value) {
+    if (value is! String || value.isEmpty) return null;
+    if (value == '0') return 0;
+    var position = 0;
+    var seconds = 0.0;
+    for (final segment in _goDurationSegment.allMatches(value)) {
+      if (segment.start != position) return null;
+      position = segment.end;
+      const units = {
+        'ns': 1e-9,
+        'us': 1e-6,
+        'µs': 1e-6,
+        'ms': 1e-3,
+        's': 1.0,
+        'm': 60.0,
+        'h': 3600.0,
+      };
+      seconds += double.parse(segment[1]!) * units[segment[2]]!;
+    }
+    return position == value.length && seconds < 9223372036.854776
+        ? seconds
+        : null;
   }
 
   static String _sourceScope(int index) => 'xray-$index';
@@ -411,23 +811,7 @@ class XrayConfigParser {
   }
 
   static int? _durationSeconds(dynamic value) {
-    final text = _s(value).trim().toLowerCase();
-    if (text.isEmpty) {
-      return null;
-    }
-    if (text.endsWith('ms')) {
-      final number = num.tryParse(text.substring(0, text.length - 2));
-      if (number == null) return null;
-      return (number / 1000).ceil().clamp(1, 1 << 30).toInt();
-    }
-    if (text.endsWith('s')) {
-      return int.tryParse(text.substring(0, text.length - 1));
-    }
-    if (text.endsWith('m')) {
-      final minutes = int.tryParse(text.substring(0, text.length - 1));
-      return minutes == null ? null : minutes * 60;
-    }
-    return int.tryParse(text);
+    return _goDurationSeconds(value)?.ceil();
   }
 
   // ─────────────────── Converter ───────────────────

@@ -120,6 +120,13 @@ class AppLocalizationsRu extends AppLocalizations {
   String get subscriptionAllServers => 'Все серверы';
 
   @override
+  String get subscriptionShowGroupMembers => 'Показывать серверы внутри групп';
+
+  @override
+  String get subscriptionProviderProfileUnsupported =>
+      'Ядро VPN не поддерживает правила маршрутизации этого профиля.';
+
+  @override
   String get subscriptionAdvancedSettings => 'Дополнительные настройки';
 
   @override

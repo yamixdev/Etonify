@@ -45,7 +45,6 @@ void main() {
   test('single provider group is the only selectable route', () {
     final catalog = ProxySelectionCatalog(members, [group]);
     expect(catalog.candidateTags, ['provider-auto']);
-    expect(catalog.hasLowest, isFalse);
     expect(catalog.resolveSelection('lowest'), 'provider-auto');
     expect(catalog.resolveSelection('cand-1'), 'provider-auto');
     expect(catalog.resolveSelection('real-name'), 'provider-auto');
@@ -60,7 +59,7 @@ void main() {
       [group],
     );
     expect(catalog.candidateTags, ['provider-auto', 'cand-standalone']);
-    expect(catalog.defaultTag, 'lowest');
+    expect(catalog.defaultTag, 'provider-auto');
     expect(catalog.resolveSelection('cand-standalone'), 'cand-standalone');
   });
 

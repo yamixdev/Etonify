@@ -1,5 +1,6 @@
 import 'package:meow_client/core/lowest_proxy_groups.dart';
 import 'package:meow_client/models/subscription.dart';
+import 'package:meow_client/models/xray_provider_profile.dart';
 
 /// The choices exposed to a user, as distinct from the concrete outbounds
 /// needed by the core. Top-level choices retain provider auto policies; group
@@ -102,14 +103,14 @@ class ProxySelectionCatalog {
   late final List<String> candidateTags;
   late final Set<String> manualSelectionTags;
 
-  bool get hasLowest => candidateTags.length > 1;
-  String get defaultTag =>
-      hasLowest ? lowestProxyTag : candidateTags.firstOrNull ?? '';
+  String get defaultTag => candidateTags.firstOrNull ?? '';
 
   String resolveSelection(String preferredTag) {
     final normalized = normalizeProxySelectionTag(preferredTag);
     if (manualSelectionTags.contains(normalized)) return normalized;
     if (isLowestProxyTag(normalized)) return defaultTag;
+    final alias = proxySelectionAliases(groups)[normalized];
+    if (alias != null) return alias;
     // Old selections of hidden dependencies still resolve to their owner.
     for (final group in groups) {
       if (group.outboundTags.contains(normalized) ||
@@ -119,6 +120,24 @@ class ProxySelectionCatalog {
     }
     return defaultTag;
   }
+}
+
+/// Legacy provider-balancer tags resolve to their enclosing profile, unless
+/// more than one profile claims the same tag.
+Map<String, String> proxySelectionAliases(Iterable<SubscriptionGroup> groups) {
+  final aliases = <String, String>{};
+  final ambiguous = <String>{};
+  for (final group in groups) {
+    final tags = group.config[xrayProfileSelectionAliasesKey];
+    if (tags is! List) continue;
+    for (final tag in tags.whereType<String>()) {
+      if (aliases.putIfAbsent(tag, () => group.tag) != group.tag) {
+        ambiguous.add(tag);
+      }
+    }
+  }
+  aliases.removeWhere((tag, _) => ambiguous.contains(tag));
+  return aliases;
 }
 
 /// Non-proxy dependencies of native selectors; never server-list candidates.
@@ -154,8 +173,19 @@ String? resolveRuntimeGroupLeaf(
     final selected = selections[tag]?.trim();
     if (selected == null || selected.isEmpty) return null;
     final references = group.config['outbounds'];
+    final profileRules = group.config[xrayProfileRulesKey];
+    final profileBalancers = group.config[xrayProfileSelectionAliasesKey];
     final allowed = references is List ? references : group.outboundTags;
-    if (!allowed.contains(selected)) return null;
+    if (!allowed.contains(selected) &&
+        !group.fallbackOutboundTags.contains(selected) &&
+        group.config[xrayProfileDefaultKey] != selected &&
+        !(profileBalancers is List && profileBalancers.contains(selected)) &&
+        !(profileRules is List &&
+            profileRules.whereType<Map<String, dynamic>>().any(
+              (rule) => rule['outbound'] == selected,
+            ))) {
+      return null;
+    }
     tag = selected;
   }
   return null;

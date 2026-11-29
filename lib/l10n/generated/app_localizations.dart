@@ -308,6 +308,18 @@ abstract class AppLocalizations {
   /// **'All servers'**
   String get subscriptionAllServers;
 
+  /// No description provided for @subscriptionShowGroupMembers.
+  ///
+  /// In en, this message translates to:
+  /// **'Show servers inside groups'**
+  String get subscriptionShowGroupMembers;
+
+  /// No description provided for @subscriptionProviderProfileUnsupported.
+  ///
+  /// In en, this message translates to:
+  /// **'The VPN core cannot apply the routing rules of this profile.'**
+  String get subscriptionProviderProfileUnsupported;
+
   /// No description provided for @subscriptionAdvancedSettings.
   ///
   /// In en, this message translates to:

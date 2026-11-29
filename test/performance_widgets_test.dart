@@ -116,6 +116,7 @@ void main() {
               sheetAtMaxExtent: true,
               sheetExtent: 1,
               progressiveBlurEnabled: false,
+              showGroupMembers: true,
               groupChildrenByTag: {group.tag: children},
               onProxyPinChanged: (tag, pinned) async {
                 pinChanges.add((tag, pinned));
@@ -598,6 +599,7 @@ void main() {
               progressiveBlurEnabled: false,
               onSelected: selected.add,
               onUrlTest: () async {},
+              showGroupMembers: true,
               groupChildrenByTag: {
                 'provider-auto': [
                   _performanceProxy(
@@ -652,6 +654,7 @@ void main() {
             progressiveBlurEnabled: false,
             onSelected: (_) {},
             onUrlTest: () async {},
+            showGroupMembers: true,
             groupChildrenByTag: {
               'group': [_performanceProxy(1).copyWith(tag: 'child')],
             },
@@ -1039,6 +1042,7 @@ Widget _scrollTestPage(
       connected: true,
       runtimeStates: runtime,
       initialSort: sort,
+      showGroupMembers: true,
       groupChildrenByTag: groupChildren,
       progressiveBlurEnabled: false,
       embedded: true,

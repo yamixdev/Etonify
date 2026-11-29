@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.json.JSONObject
 
 class NetworkServerPolicyTest {
     private val wifi = ServerNetworkSnapshot(ServerNetwork.WIFI, 4)
@@ -35,6 +36,36 @@ class NetworkServerPolicyTest {
         assertFalse(policy.remembers(wifi, null))
         assertFalse(policy.copy(remember = false).remembers(wifi, wifi))
         assertFalse(policy.copy(enabled = false).remembers(wifi, wifi))
+    }
+
+    @Test fun `old balancer tags resolve independently for wifi and mobile`() {
+        val migrated = policy.resolveAliases(mapOf(
+            "last-wifi" to "provider-wifi",
+            "mobile" to "provider-mobile",
+        ))
+        val tags = setOf("provider-wifi", "provider-mobile")
+        assertEquals("provider-wifi", migrated.target(ServerNetwork.WIFI, tags))
+        assertEquals("provider-mobile", migrated.target(ServerNetwork.MOBILE, tags))
+        assertNull(migrated.target(ServerNetwork.WIFI, tags - "provider-wifi"))
+    }
+
+    @Test fun `profile aliases only resolve to selectable tags and stay out of core config`() {
+        val json = """{
+            "etonify_profile_id":"subscription",
+            "etonify_profile_selection_aliases":{
+                "legacy":"provider", "unavailable":"missing", "provider":"server",
+                "blocked":"etonify-xray-reject"
+            },
+            "outbounds":[{"type":"selector","tag":"select",
+                "outbounds":["provider","server","etonify-xray-reject"],
+                "default":"etonify-xray-reject"}]
+        }"""
+        val config = JSONObject(json)
+        val profile = NetworkServerProfile.removeFrom(config)!!
+        assertEquals(setOf("provider", "server"), profile.selectableTags)
+        assertEquals(mapOf("legacy" to "provider"), profile.selectionAliases)
+        assertFalse(config.has(NetworkServerProfile.ALIASES_CONFIG_KEY))
+        assertFalse(JSONObject(NetworkServerProfile.coreConfig(json)).has(NetworkServerProfile.ALIASES_CONFIG_KEY))
     }
 
     @Test fun `cold start selects for current wifi instead of the previous mobile default`() {

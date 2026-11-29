@@ -2,7 +2,7 @@ part of 'app_background_tasks.dart';
 
 // Bump when config generation/validation semantics change, even if the native
 // contract stays the same. Only one entry is retained, in private app storage.
-const _configCacheSchema = 7;
+const _configCacheSchema = 8;
 
 Map<String, Object?> _subscriptionConfigIdentity(Subscription subscription) => {
   'id': subscription.id,
@@ -171,6 +171,7 @@ Map<String, Object?> _configIdentity(
           input.capabilities.supportsUrlTestInterruptDelayThreshold,
       'urlTestCompletionModel': input.capabilities.urlTestCompletionModel.name,
       'supportsConfigCheck': input.capabilities.supportsConfigCheck,
+      'supportsProviderProfiles': input.capabilities.supportsProviderProfiles,
       'supportsCloseConnections': input.capabilities.supportsCloseConnections,
       'supportsRealitySpiderX': input.capabilities.supportsRealitySpiderX,
       'supportsXHttp': input.capabilities.supportsXHttp,
@@ -261,6 +262,7 @@ Future<SingboxConfigBuildResult> buildOrReuseSingboxConfigInBackground(
     ],
     'invalidOutboundCount': built.invalidOutboundCount,
     'selectedProxyInvalid': built.selectedProxyInvalid,
+    'selectorDefaultTag': built.selectorDefaultTag,
     'startableOutboundCount': built.startableOutboundCount,
   };
   // Do not publish a build made while a rule file was being replaced.
@@ -306,18 +308,7 @@ String? _startupSelectionFallbackTag(
       excludedTags?.contains(selectedTag) != true) {
     return null;
   }
-  final outbounds = config['outbounds'] as List<dynamic>;
-  for (final outbound in outbounds.cast<Map<String, dynamic>>()) {
-    if (outbound['tag'] != 'select') continue;
-    final defaultTag = outbound['default'] as String?;
-    if (!built.selectedProxyInvalid) return defaultTag;
-    // Startup validation handles invalid selections before applying exclusions.
-    return defaultTag == lowestProxyTag ||
-            (outbound['outbounds'] as List<dynamic>).length == 1
-        ? lowestProxyTag
-        : null;
-  }
-  return null;
+  return built.selectorDefaultTag;
 }
 
 SingboxConfigBuildResult _restoreConfigEntry(
@@ -337,7 +328,8 @@ SingboxConfigBuildResult _restoreConfigEntry(
           ? ((decodedConfig == null
                   ? jsonDecode(json) as Map<String, dynamic>
                   : Map<String, dynamic>.of(decodedConfig))
-              ..remove(androidVpnProfileConfigKey))
+              ..remove(androidVpnProfileConfigKey)
+              ..remove(androidVpnSelectionAliasesConfigKey))
           : const <String, dynamic>{},
       proxyOutboundTagsByIndex:
           (entry['proxyOutboundTagsByIndex'] as Map<String, dynamic>).map(
@@ -369,6 +361,7 @@ SingboxConfigBuildResult _restoreConfigEntry(
     ],
     invalidOutboundCount: entry['invalidOutboundCount'] as int,
     selectedProxyInvalid: entry['selectedProxyInvalid'] as bool,
+    selectorDefaultTag: entry['selectorDefaultTag'] as String?,
     startableOutboundCount: entry['startableOutboundCount'] as int,
     inputFingerprint: fingerprint,
     fallbackInputFingerprint: entry['fallbackFingerprint'] as String?,

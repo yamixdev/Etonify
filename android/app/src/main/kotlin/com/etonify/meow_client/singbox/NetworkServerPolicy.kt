@@ -31,6 +31,14 @@ internal data class NetworkServerPolicy(
 
     fun remembers(requested: ServerNetworkSnapshot?, current: ServerNetworkSnapshot?): Boolean =
         enabled && remember && requested != null && requested == current
+
+    fun resolveAliases(aliases: Map<String, String>): NetworkServerPolicy {
+        if (aliases.isEmpty()) return this
+        return copy(
+            configured = configured.mapValues { (_, tag) -> aliases[tag] ?: tag },
+            remembered = remembered.mapValues { (_, tag) -> aliases[tag] ?: tag },
+        )
+    }
 }
 
 internal object NetworkServerPreferences {
@@ -102,15 +110,19 @@ internal data class NetworkServerProfile(
     val selectableTags: Set<String>,
     val defaultTag: String,
     val labels: Map<String, String> = emptyMap(),
+    val selectionAliases: Map<String, String> = emptyMap(),
 ) {
     fun choice(tag: String) = NetworkServerChoice(id, tag, labels[tag])
 
     companion object {
         const val CONFIG_KEY = "etonify_profile_id"
         const val LABELS_CONFIG_KEY = "etonify_profile_server_labels"
+        const val ALIASES_CONFIG_KEY = "etonify_profile_selection_aliases"
+        const val REJECTED_PROFILE_TAG = "etonify-xray-reject"
 
         fun removeFrom(config: JSONObject): NetworkServerProfile? {
             val labels = config.remove(LABELS_CONFIG_KEY) as? JSONObject
+            val aliases = config.remove(ALIASES_CONFIG_KEY) as? JSONObject
             val id = (config.remove(CONFIG_KEY) as? String)?.takeIf(String::isNotBlank) ?: return null
             val outbounds = config.optJSONArray("outbounds") ?: return null
             for (index in 0 until outbounds.length()) {
@@ -120,23 +132,29 @@ internal data class NetworkServerProfile(
                 val tags = buildSet {
                     for (member in 0 until members.length()) {
                         val tag = members.optString(member)
-                        if (tag.isNotBlank() && tag != "direct") add(tag)
+                        if (tag.isNotBlank() && tag != "direct" && tag != REJECTED_PROFILE_TAG) add(tag)
                     }
                 }
                 val names = tags.mapNotNull { tag ->
                     val label = labels?.optString(tag)?.trim().orEmpty()
                     label.takeIf(String::isNotEmpty)?.let { tag to it }
                 }.toMap()
-                return NetworkServerProfile(id, tags, outbound.optString("default"), names)
+                val selectionAliases = aliases?.keys()?.asSequence()?.mapNotNull { oldTag ->
+                    val newTag = aliases.optString(oldTag)
+                    if (oldTag !in tags && newTag in tags) oldTag to newTag else null
+                }?.toMap().orEmpty()
+                return NetworkServerProfile(id, tags, outbound.optString("default"), names, selectionAliases)
             }
             return null
         }
 
         fun coreConfig(config: String): String {
-            if (!config.contains("\"$CONFIG_KEY\"") && !config.contains("\"$LABELS_CONFIG_KEY\"")) return config
+            if (!config.contains("\"$CONFIG_KEY\"") && !config.contains("\"$LABELS_CONFIG_KEY\"") &&
+                !config.contains("\"$ALIASES_CONFIG_KEY\"")) return config
             val root = JSONObject(config)
             root.remove(CONFIG_KEY)
             root.remove(LABELS_CONFIG_KEY)
+            root.remove(ALIASES_CONFIG_KEY)
             return root.toString()
         }
     }

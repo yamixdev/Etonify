@@ -690,7 +690,7 @@ class MeowBoxService(
         val runtime = serviceGeneration
         val profile = networkServerProfile ?: return
         if ((profileId != null && profileId != profile.id) || !canSelectVpnOutbound(runtime)) return
-        val policy = NetworkServerPreferences.read(profile.id)
+        val policy = NetworkServerPreferences.read(profile.id).resolveAliases(profile.selectionAliases)
         setNetworkServerSocketBinding(policy.enabled)
         val network = MeowDefaultNetworkMonitor.serverNetworkSnapshot()
         if (onlyNetwork != null && network?.network != onlyNetwork) return
@@ -1260,7 +1260,9 @@ class MeowBoxService(
             return
         }
         val startupProfile = preparedRuntimeConfig.networkServerProfile.takeIf { mode == RuntimeServiceModeResolver.VPN }
-        val startupPolicy = startupProfile?.let { NetworkServerPreferences.read(it.id) }
+        val startupPolicy = startupProfile?.let {
+            NetworkServerPreferences.read(it.id).resolveAliases(it.selectionAliases)
+        }
         try {
             val policyActive = startupPolicy?.enabled == true
             val hasNetworkTargets = startupProfile != null && startupPolicy != null &&
@@ -1276,6 +1278,14 @@ class MeowBoxService(
                 }, delayMillis = 1_000L)
                 return
             }
+            val startupTag = if (startupProfile != null && startupPolicy != null && policyActive) {
+                startupServerTag(startupProfile, startupPolicy, MeowDefaultNetworkMonitor.upstreamServerNetwork())
+            } else null
+            val effectiveTag = startupTag ?: preparedRuntimeConfig.networkServerProfile?.defaultTag
+            if (effectiveTag == NetworkServerProfile.REJECTED_PROFILE_TAG) {
+                fail("The selected subscription profile has no compatible VPN route")
+                return
+            }
             val runtimeConfig = if (startupProfile == null || startupPolicy == null) {
                 preparedRuntimeConfig.config
             } else {
@@ -1283,7 +1293,7 @@ class MeowBoxService(
                 setNetworkServerSocketBinding(policyActive)
                 prepareNetworkServerRuntime(
                     preparedRuntimeConfig.config,
-                    if (policyActive) startupServerTag(startupProfile, startupPolicy, MeowDefaultNetworkMonitor.upstreamServerNetwork()) else null,
+                    startupTag,
                     if (policyActive) prepareStartupSelectionCache() else null,
                     binder.path,
                 )
@@ -1905,7 +1915,7 @@ class MeowBoxService(
                 val outbound = outbounds?.optJSONObject(index) ?: continue
                 val type = outbound.optString("type")
                 val tag = outbound.optString("tag")
-                if (tag.isNotEmpty() && type != "selector" && type != "urltest") {
+                if (tag.isNotEmpty() && type !in setOf("selector", "urltest", "profile", "profile-balancer")) {
                     exclusionEligibleTags += tag
                 }
                 if (type == "vless" && outbound.has("packet_encoding")) {
