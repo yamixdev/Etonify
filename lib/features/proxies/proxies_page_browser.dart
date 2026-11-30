@@ -11,7 +11,9 @@ extension _ProxyBrowser on _ProxiesPageState {
 
   void _rememberBrowserLocation() {
     _browserLocations[_browserLocation] = (
-      offset: _browserScroll.hasClients ? _browserScroll.offset : 0,
+      offset:
+          _browserPendingOffset ??
+          (_browserScroll.hasClients ? _browserScroll.offset : 0),
       query: _browserSearch.text,
     );
   }
@@ -30,15 +32,18 @@ extension _ProxyBrowser on _ProxiesPageState {
   void _restoreBrowserScrollAfterLayout() {
     if (_browserPendingOffset == null) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_browserScroll.hasClients || _presentationLoading) {
+      if (!mounted ||
+          !widget.browserActive ||
+          !_browserScroll.hasClients ||
+          _presentationLoading) {
         return;
       }
       final offset = _browserPendingOffset;
       if (offset == null) return;
       _browserPendingOffset = null;
-      _browserScroll.jumpTo(
-        offset.clamp(0, _browserScroll.position.maxScrollExtent),
-      );
+      final position = _browserScroll.position;
+      final target = offset.clamp(0, position.maxScrollExtent).toDouble();
+      if (position.pixels != target) _browserScroll.jumpTo(target);
     });
   }
 
@@ -46,9 +51,9 @@ extension _ProxyBrowser on _ProxiesPageState {
     final tag = widget.showGroupMembers
         ? widget.browserRequest?.groupTag
         : null;
-    final group = widget.proxies
-        .where((p) => p.tag == tag && p.isGroup)
-        .firstOrNull;
+    final group = tag == null
+        ? null
+        : widget.proxies.where((p) => p.tag == tag && p.isGroup).firstOrNull;
     if (tag != null &&
         group == null &&
         (widget.loading || !widget.catalogReady)) {
@@ -65,8 +70,8 @@ extension _ProxyBrowser on _ProxiesPageState {
     _restoreBrowserLocation();
   }
 
-  void _validateBrowserPath() {
-    if (!widget.catalogReady || widget.loading) return;
+  bool _validateBrowserPath() {
+    if (!widget.catalogReady || widget.loading) return false;
     var items = widget.proxies;
     var valid = 0;
     AppProxySummary? group;
@@ -83,10 +88,10 @@ extension _ProxyBrowser on _ProxiesPageState {
     _browserAncestors.removeWhere(
       (tag, _) => !_browserPath.take(valid).contains(tag),
     );
-    if (valid == _browserPath.length) return;
+    if (valid == _browserPath.length) return false;
     _browserPath.removeRange(valid, _browserPath.length);
     _restoreBrowserLocation();
-    _rebuildVisibleItems();
+    return true;
   }
 
   void _openBrowserGroup(AppProxySummary group) {

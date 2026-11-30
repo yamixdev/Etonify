@@ -389,9 +389,13 @@ class ProxyRuntimeController {
           lowestSelections.remove(tag);
         }
       } else if (subscriptionGroupTags.contains(tag)) {
-        final selected = group['selected']?.toString() ?? '';
-        if (selected.isNotEmpty) {
-          groupSelections[tag] = selected;
+        if (group['selected'] case final String selected) {
+          final childTag = selected.trim();
+          if (childTag.isEmpty) {
+            groupSelections.remove(tag);
+          } else {
+            groupSelections[tag] = childTag;
+          }
         }
       }
       final items = (group['items'] as List?) ?? const [];

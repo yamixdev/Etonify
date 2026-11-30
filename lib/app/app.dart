@@ -275,10 +275,12 @@ class _MeowClientState extends ConsumerState<MeowClient>
   final UrlTestProgressCounter _urlTestProgressCounter =
       UrlTestProgressCounter();
   bool _partialGroupUrlTestInProgress = false;
+  Set<String> _partialUrlTestTags = const {};
   final PendingRuntimeUrlTestResults _pendingUrlTestResults =
       PendingRuntimeUrlTestResults();
   OfflineUrlTestSession? _offlineUrlTestSession;
   final _offlineUrlTestRequests = OfflineUrlTestRequests();
+  int? _offlineUrlTestPreparingGeneration;
   bool _offlineProgressPublished = false;
   ProbeConfigBuildResult? _offlineProbeConfig;
   bool _offlineProbeRunning = false;
@@ -286,6 +288,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
   bool _automaticSubscriptionApplyInFlight = false;
   bool _manualUrlTestPreparing = false;
   Future<bool>? _manualRowUrlTestPreparation;
+  final Set<String> _pendingTargetVisualTags = {};
   int _offlineProbeRuntimeGeneration = 0;
   int _physicalNetworkEpoch = 0;
   String _physicalInterfaceKey = '';
@@ -320,6 +323,10 @@ class _MeowClientState extends ConsumerState<MeowClient>
   List<Outbound> _activeVisibleOutboundsLookup = const [];
   Map<String, Outbound> _activeOutboundByTagLookup = const {};
   Map<String, SubscriptionGroup> _activeGroupByTagLookup = const {};
+  Object? _latencyMembersGroupSource;
+  Object? _latencyMembersServerSource;
+  Map<String, Set<String>> _latencyMembersGraph = const {};
+  final Map<String, List<String>> _latencyMembersCache = {};
   Object? _latencyDependencyGroupSource;
   int _latencyChildMembershipGeneration = 0;
   int _latencyDependencyChildGeneration = -1;
@@ -696,6 +703,21 @@ class _MeowClientState extends ConsumerState<MeowClient>
       _urlTestInFlightNotifier.value ||
       ref.read(proxyLatencySessionProvider).running;
 
+  bool get _checkingAllServers =>
+      (_latencyCoordinator.kind == LatencySessionKind.full &&
+          !_latencyCoordinator.isPartialSession) ||
+      (_offlineUrlTestPreparing && _offlineUrlTestRequests.checkingAll) ||
+      (_offlineUrlTestSession?.isUserSweep == true &&
+          _offlineUrlTestSession?.isTerminal == false);
+
+  bool get _offlineUrlTestPreparing =>
+      _offlineUrlTestPreparingGeneration == _offlineStartGeneration;
+
+  bool _latencyCheckingForTag(String tag) =>
+      _latencyCoordinator.isChecking(tag) ||
+      (_offlineUrlTestPreparing && _offlineUrlTestRequests.isChecking(tag)) ||
+      (_offlineUrlTestSession?.isChecking(tag) ?? false);
+
   int? get _lowestLatency => _proxyRuntime.lowestLatency;
   set _lowestLatency(int? value) => _proxyRuntime.lowestLatency = value;
 
@@ -909,6 +931,12 @@ class _MeowClientState extends ConsumerState<MeowClient>
         return;
       }
       if (pendingScope != null) {
+        if (pendingScope == ProxyCacheBuildScope.full &&
+            _fullProxyListCacheRequested &&
+            !_fullProxyListCacheReady) {
+          _runDerivedCacheBuild();
+          return;
+        }
         _derivedCacheBuildTimer?.cancel();
         _derivedCacheBuildTimer = Timer(
           _derivedCacheBuildDebounce,
@@ -934,8 +962,9 @@ class _MeowClientState extends ConsumerState<MeowClient>
     }
     setState(() {
       _fullProxyListCacheRequested = true;
-      _rebuildDerivedCaches();
+      ++_derivedCacheBuildGeneration;
     });
+    _runDerivedCacheBuild();
   }
 
   void _cancelScheduledProxyListCacheRelease() {
@@ -1043,7 +1072,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
       runtimeLowestSelections: Map<String, String>.from(
         _runtimeLowestSelections,
       ),
-      urlTestInFlight: _urlTestInFlight,
+      urlTestInFlight: _checkingAllServers,
       runtimeLatencies: Map<String, int>.from(_runtimeLatencies),
       unavailableLatencyTags: Set<String>.from(_unavailableLatencyTags),
       latencyErrors: Map<String, String>.from(_latencyErrors),
@@ -1875,7 +1904,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
       ip: outbound.info.externalIp?.trim() ?? '',
       latency: runtimeLatency ?? outbound.info.latestPing,
       latencyFresh: !latencyInvalidated && runtimeLatency != null,
-      latencyChecking: _latencyCoordinator.isChecking(outbound.tag),
+      latencyChecking: _latencyCheckingForTag(outbound.tag),
       latencyUnavailable: latencyUnavailable,
       latencyError: latencyInvalidated ? null : _latencyErrors[outbound.tag],
       protocolLabel: protocolLabel,
@@ -1892,7 +1921,15 @@ class _MeowClientState extends ConsumerState<MeowClient>
     final selectedChildName = selectedSummary?.protocolLabel;
     final hasSelectedChild =
         selectedChildName != null && selectedChildName.isNotEmpty;
-    final childCount = _concreteTagsForProxyGroup(group.tag).length;
+    final members = _concreteTagsForProxyGroup(group.tag);
+    final childCount = members.length;
+    final groupDelay = !_connected
+        ? summarizeMeasuredGroupLatency(
+            members,
+            (tag) => _runtimeLatencies[tag],
+            _urlTestProgressResultForTag,
+          )
+        : null;
     return AppProxySummary(
       tag: group.tag,
       displayName: group.name.trim().isEmpty ? group.tag : group.name,
@@ -1909,12 +1946,17 @@ class _MeowClientState extends ConsumerState<MeowClient>
           ? 'URLTest · $selectedChildName'
           : 'URLTest · $childCount outbounds',
       ip: selectedSummary?.ip ?? '',
-      latency: selectedSummary?.latency,
-      latencyFresh: selectedSummary?.latencyFresh ?? false,
+      latency: groupDelay?.delay ?? selectedSummary?.latency,
+      latencyFresh: groupDelay != null
+          ? groupDelay.delay != null
+          : selectedSummary?.latencyFresh ?? false,
       latencyChecking:
-          selectedSummary?.latencyChecking ??
-          (_urlTestInFlight && selectedChild == null),
-      latencyUnavailable: selectedSummary?.latencyUnavailable ?? false,
+          (selectedSummary?.latencyChecking ?? false) ||
+          members.any(_latencyCheckingForTag),
+      latencyUnavailable:
+          groupDelay?.unavailable ??
+          selectedSummary?.latencyUnavailable ??
+          false,
       latencyError: selectedSummary?.latencyError,
       protocolLabel: hasSelectedChild
           ? 'URLTest · $selectedChildName'
@@ -1965,9 +2007,9 @@ class _MeowClientState extends ConsumerState<MeowClient>
           ipChecking: false,
           clearLatency: true,
           latencyFresh: false,
-          latencyChecking: _urlTestInFlight,
+          latencyChecking: _checkingAllServers,
           latencyUnavailable:
-              !_urlTestInFlight &&
+              !_checkingAllServers &&
               _activeVisibleOutboundsLookup.isNotEmpty &&
               _activeVisibleOutboundsLookup.every(
                 (outbound) => _unavailableLatencyTags.contains(outbound.tag),
@@ -2068,8 +2110,8 @@ class _MeowClientState extends ConsumerState<MeowClient>
         latencyChecking:
             selectedChildWithRuntime?.latencyChecking ??
             (selectedChildTag != null
-                ? _latencyCoordinator.isChecking(selectedChildTag)
-                : _urlTestInFlight),
+                ? _latencyCheckingForTag(selectedChildTag)
+                : fullChildTags.any(_latencyCheckingForTag)),
         latencyUnavailable: unavailable,
         latencyError: selectedChildWithRuntime?.latencyError,
         clearLatencyError: selectedChildWithRuntime?.latencyError == null,
@@ -2095,7 +2137,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
 
   AppProxySummary _withDirectRuntimeProxyState(AppProxySummary proxy) {
     final currentOutbound = _activeOutboundByTagLookup[proxy.tag];
-    final latencyChecking = _latencyCoordinator.isChecking(proxy.tag);
+    final latencyChecking = _latencyCheckingForTag(proxy.tag);
     final latencyInvalidated = _proxyRuntime.isLatencyInvalidated(proxy.tag);
     final runtimeLatency = _runtimeLatencies[proxy.tag];
     final latencyUnavailable =
@@ -2575,12 +2617,23 @@ class _MeowClientState extends ConsumerState<MeowClient>
       expectedTags: () => _expectedLatencyTagsForSession(''),
       excludedTags: () => _userExcludedTags,
       onTargetCheckChanged: (tag) {
-        if (!mounted) return;
-        _publishProxyRuntimeVisualStatesForUrlTestTags([tag]);
+        final pending = _pendingTargetVisualTags;
+        final schedule = pending.isEmpty;
+        pending.add(tag);
+        if (schedule) {
+          scheduleMicrotask(() {
+            final tags = pending.toList(growable: false);
+            pending.clear();
+            if (mounted) _publishProxyRuntimeVisualStatesForUrlTestTags(tags);
+          });
+        }
       },
       onSessionChanged: (running, kind, targetTag) {
         if (running && kind == LatencySessionKind.full) {
           _partialGroupUrlTestInProgress = _latencyCoordinator.isPartialSession;
+          _partialUrlTestTags = _partialGroupUrlTestInProgress
+              ? _latencyCoordinator.sessionExpectedTags
+              : const {};
         }
         final fullSessionRunning = running && kind == LatencySessionKind.full;
         final startingFullSession =
@@ -2614,6 +2667,9 @@ class _MeowClientState extends ConsumerState<MeowClient>
         _updateUrlTestProgress(
           isRunning: fullSessionRunning,
           resetCounter: startingFullSession && !_partialGroupUrlTestInProgress,
+          publishVisualRevision:
+              kind != LatencySessionKind.targeted &&
+              _partialUrlTestTags.isEmpty,
         );
         if (_offlineUrlTestSession != null) {
           _publishOfflineUrlTestProgress();
@@ -2624,6 +2680,9 @@ class _MeowClientState extends ConsumerState<MeowClient>
           // Starting/stopping one probe must not map every proxy or rebuild
           // the connection control and the rest of the application shell.
           _publishProxyRuntimeVisualStatesForUrlTestTags([targetTag]);
+        } else if (_partialUrlTestTags.isNotEmpty) {
+          _publishProxyRuntimeVisualStatesForUrlTestTags(_partialUrlTestTags);
+          if (!running) _partialUrlTestTags = const {};
         } else {
           setState(_applyRuntimeStateToDerivedCaches);
         }
@@ -4051,6 +4110,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
       connected: _connected,
       outboundTag: outbound?.tag ?? '',
       selectedProxyTag: _selectedProxyTag,
+      selectedProxyIsChain: _isProxyChainTag(_selectedProxyTag),
       presentedChildTag: _displayProxyCache?.selectedChildTag ?? '',
       presentedEndpoint: _displayProxyCache?.endpointLabel ?? '',
       name: outbound?.name.trim().isNotEmpty == true
@@ -4134,9 +4194,22 @@ class _MeowClientState extends ConsumerState<MeowClient>
   }
 
   void _applyActiveProxyIpSnapshot(ActiveProxyIpSnapshot snapshot) {
+    final previousTag = _activeProxyIp.outboundTag;
     _activeProxyIp = snapshot;
-    _applyRuntimeStateToDerivedCaches();
-    _serverConnectionInfo.value = _currentServerConnectionInfo();
+    final display = _displayProxyCache;
+    if (display != null) {
+      _displayProxyCache = _withRuntimeProxyState(
+        display,
+        _proxySummariesByTagCache,
+      );
+    }
+    _publishProxyRuntimeVisualStatesForTags({
+      if (display != null) display.tag,
+      previousTag,
+      snapshot.outboundTag,
+    });
+    _publishTrafficDashboardSnapshot();
+    _scheduleVpnNotificationSync();
   }
 
   void _publishActiveProxyIpSnapshot(ActiveProxyIpSnapshot snapshot) {
@@ -4144,9 +4217,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
       _activeProxyIp = snapshot;
       return;
     }
-    setState(() {
-      _applyActiveProxyIpSnapshot(snapshot);
-    });
+    _applyActiveProxyIpSnapshot(snapshot);
   }
 
   void _resetActiveProxyIpState({bool rebuild = true}) {
@@ -5366,6 +5437,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
     bool? isRunning,
     bool? isCancelled,
     bool resetCounter = true,
+    bool publishVisualRevision = true,
   }) {
     _synchronizeUrlTestProgressCatalog();
     if (resetCounter) {
@@ -5400,7 +5472,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
     } else {
       _urlTestProgressNotifier.value = nextState;
     }
-    if (isRunning == false) {
+    if (isRunning == false && publishVisualRevision) {
       _proxyVisualRevisionDebounceTimer?.cancel();
       _proxyRuntimeVisualStates.notifyRevision();
       AppLogStore.info(
@@ -7809,7 +7881,17 @@ class _MeowClientState extends ConsumerState<MeowClient>
     return _offlineUrlTestRequests.run(
       tags: requestedTags,
       isCurrent: current,
-      extend: rows?.add,
+      extend: rows == null
+          ? null
+          : (tags) {
+              if (!rows.add(tags)) return false;
+              scheduleMicrotask(() {
+                if (current()) {
+                  _publishProxyRuntimeVisualStatesForUrlTestTags(tags);
+                }
+              });
+              return true;
+            },
       execute: () => _executeOfflineUrlTest(
         requestedTags: rows?.tags ?? requestedTags,
         isCurrent: current,
@@ -7824,7 +7906,17 @@ class _MeowClientState extends ConsumerState<MeowClient>
     OfflineUrlTestRowBatch? rows,
   }) async {
     final generation = ++_offlineStartGeneration;
+    _offlineUrlTestPreparingGeneration = generation;
     _urlTestInFlightNotifier.value = true;
+    scheduleMicrotask(() {
+      if (mounted &&
+          generation == _offlineStartGeneration &&
+          _offlineUrlTestPreparing) {
+        _publishProxyRuntimeVisualStatesForUrlTestTags(
+          requestedTags ?? _userVisibleServerTags(),
+        );
+      }
+    });
     try {
       if (_offlineProbeRunning && _offlineUrlTestSession?.isTerminal == true) {
         await _stopOfflineProbe();
@@ -7888,6 +7980,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
         },
       );
       _offlineUrlTestSession = session;
+      _offlineUrlTestPreparingGeneration = null;
       _offlineProbeConfig = probe;
       void completeRejected(Iterable<String> tags) {
         for (final tag in tags) {
@@ -8004,6 +8097,14 @@ class _MeowClientState extends ConsumerState<MeowClient>
       if (_offlineProbeRunning) await _stopOfflineProbe();
     } finally {
       rows?.close();
+      if (_offlineUrlTestPreparingGeneration == generation) {
+        _offlineUrlTestPreparingGeneration = null;
+      }
+      if (mounted) {
+        _publishProxyRuntimeVisualStatesForUrlTestTags(
+          requestedTags ?? _userVisibleServerTags(),
+        );
+      }
       if (generation == _offlineStartGeneration &&
           !_latencyCoordinator.isRunning) {
         _offlineProbeStartError = null;
@@ -8130,28 +8231,51 @@ class _MeowClientState extends ConsumerState<MeowClient>
   }
 
   Future<void> _runActiveProxyUrlTest({bool haptic = true}) async {
-    final members = _concreteTagsForProxyGroup(_selectedProxyTag);
-    if (members.isNotEmpty) {
-      if (!await _prepareManualUrlTest('manual_active_group')) return;
+    final selectionTag = _selectedProxyTag;
+    final profile = _activeSubscription;
+    final selection = _proxySelection.generation;
+    final networkEpoch = _physicalNetworkEpoch;
+    final runtimeGeneration = _runtimeOperations.currentKey.runtimeGeneration;
+    final hasGroupMembers = _concreteTagsForProxyGroup(selectionTag).isNotEmpty;
+    final pendingTarget = _currentResolvedActiveOutboundTag()?.trim() ?? '';
+    final checkingTarget =
+        pendingTarget.isNotEmpty &&
+        (_latencyCoordinator.hasActiveTargetCheck(pendingTarget) ||
+            (_latencyCoordinator.kind == LatencySessionKind.targeted &&
+                _latencyCoordinator.isChecking(pendingTarget)));
+    if (!hasGroupMembers &&
+        (_userExcludedTags.contains(pendingTarget) || checkingTarget)) {
+      // Ignore a repeated home tap before preparation can cancel the probe.
+      return;
+    }
+    final reason = hasGroupMembers ? 'manual_active_group' : 'manual_active';
+    if (!await _prepareManualUrlTest(reason) ||
+        !mounted ||
+        !_connected ||
+        selectionTag != _selectedProxyTag ||
+        !_proxySelection.isCurrentGeneration(selection) ||
+        profile?.id != _activeSubscription?.id ||
+        profile?.payloadRevision != _activeSubscription?.payloadRevision ||
+        networkEpoch != _physicalNetworkEpoch ||
+        runtimeGeneration != _runtimeOperations.currentKey.runtimeGeneration) {
+      return;
+    }
+
+    final capabilities = _latencyCoordinator.capabilities;
+    if (_concreteTagsForProxyGroup(selectionTag).isNotEmpty) {
+      if (!capabilities.supportsGroupUrlTestSessions) {
+        AppLogStore.warning('latency', 'active group URLTest not supported');
+        return;
+      }
       if (haptic) _haptic();
       _groupUrlTestScheduler.cancel();
       await _checkProxyGroup(
-        _selectedProxyTag,
+        selectionTag,
         force: true,
         reason: 'manual_active_group',
       );
       return;
     }
-    final pendingTarget = _currentResolvedActiveOutboundTag()?.trim() ?? '';
-    if (_userExcludedTags.contains(pendingTarget)) return;
-    if (pendingTarget.isNotEmpty &&
-        (_latencyCoordinator.hasActiveTargetCheck(pendingTarget) ||
-            (_latencyCoordinator.kind == LatencySessionKind.targeted &&
-                _latencyCoordinator.isChecking(pendingTarget)))) {
-      // Ignore a repeated home tap before preparation can cancel the probe.
-      return;
-    }
-    if (!await _prepareManualUrlTest('manual_active')) return;
     final targetTag = _currentResolvedActiveOutboundTag()?.trim() ?? '';
     if (targetTag.isEmpty) {
       AppLogStore.warning(
@@ -8160,14 +8284,23 @@ class _MeowClientState extends ConsumerState<MeowClient>
       );
       return;
     }
+    if ((pendingTarget.isNotEmpty && pendingTarget != targetTag) ||
+        _userExcludedTags.contains(targetTag)) {
+      return;
+    }
+    if (!capabilities.supportsTargetedUrlTest) {
+      AppLogStore.warning('latency', 'active targeted URLTest not supported');
+      return;
+    }
+    if (_recordUrlTestRejections(_runtimeRecovery.urlTestRejections, {
+      targetTag,
+    }, showReason: true).isNotEmpty) {
+      return;
+    }
     if (haptic) {
       _haptic();
     }
     _groupUrlTestScheduler.cancel();
-    if (!_latencyCoordinator.capabilities.supportsTargetedUrlTest) {
-      await _latencyCoordinator.runFull(reason: 'manual_active_fallback');
-      return;
-    }
     final test = _latencyCoordinator.runTarget(
       targetOutboundTag: targetTag,
       reason: 'manual_active',
@@ -8198,18 +8331,26 @@ class _MeowClientState extends ConsumerState<MeowClient>
 
   Future<void> _runProxyUrlTest(String tag) async {
     if (_userExcludedTags.contains(tag)) return;
+    final profile = _activeSubscription;
+    final networkEpoch = _physicalNetworkEpoch;
+    bool isCurrent() =>
+        mounted &&
+        _activeSubscription?.id == profile?.id &&
+        _activeSubscription?.payloadRevision == profile?.payloadRevision &&
+        _physicalNetworkEpoch == networkEpoch;
     if (!_connected) {
       if (!_foregroundLifecycleActive || _automaticSubscriptionApplyInFlight) {
         return;
       }
       final startupCore = _startupCoreReady;
       if (startupCore != null && !(await startupCore).isCompatible) return;
-      if (!mounted || !await _ensureActiveSubscriptionHydratedForRuntime()) {
+      if (!isCurrent() ||
+          !await _ensureActiveSubscriptionHydratedForRuntime() ||
+          !isCurrent()) {
         return;
       }
       _ensureActiveLookupCaches();
       final members = _concreteTagsForProxyGroup(tag).toSet();
-      final isGroup = members.isNotEmpty;
       if (members.isEmpty &&
           (_activeOutboundByTagLookup.containsKey(tag) ||
               _proxyChainForTag(tag) != null)) {
@@ -8218,7 +8359,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
       if (members.isEmpty) return;
       _haptic();
       _groupUrlTestScheduler.cancel();
-      await _startOfflineUrlTest(requestedTags: members, extendRows: !isGroup);
+      await _startOfflineUrlTest(requestedTags: members, extendRows: true);
       return;
     }
     final pendingTarget = latencyTargetTag(tag, _runtimeGroupSelections);
@@ -8233,7 +8374,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
         _prepareManualUrlTest('manual_row').whenComplete(() {
           _manualRowUrlTestPreparation = null;
         });
-    if (!await preparation) return;
+    if (!await preparation || !isCurrent()) return;
     _ensureActiveLookupCaches();
     if (!_activeOutboundByTagLookup.containsKey(tag) &&
         !_activeGroupByTagLookup.containsKey(tag) &&
@@ -8277,11 +8418,11 @@ class _MeowClientState extends ConsumerState<MeowClient>
           _latencyCoordinator.kind != LatencySessionKind.full ||
           _urlTestProgressResultForTag(target) != null,
     );
-    final profile = _activeSubscription?.id;
+    final profileId = _activeSubscription?.id;
     final latencyRevision = _proxyRuntime.runtimeLatencyRevisions[target];
     await test;
     if (mounted &&
-        profile == _activeSubscription?.id &&
+        profileId == _activeSubscription?.id &&
         latencyRevision != _proxyRuntime.runtimeLatencyRevisions[target]) {
       if (_latencyErrors[target] case final String error) {
         _showAppSnackBar(error);
@@ -8305,19 +8446,36 @@ class _MeowClientState extends ConsumerState<MeowClient>
     bool includeExcluded = false,
   }) {
     _ensureActiveLookupCaches();
-    final visible =
-        (_activeSubscription?.concreteServerTags ?? const <String>{})
-            .difference(includeExcluded ? const {} : _userExcludedTags);
-    if (isLowestProxyTag(tag)) return visible.toList(growable: false);
-    if (!_activeGroupByTagLookup.containsKey(tag)) return const [];
-    return latencyConcreteGroupTags(tag, {
-      for (final group in _activeGroupByTagLookup.values)
-        group.tag: <String>{
-          ...group.outboundTags,
-          if (group.config['outbounds'] is List)
-            ...(group.config['outbounds'] as List).whereType<String>(),
-        },
-    }, visible);
+    final lowest = isLowestProxyTag(tag);
+    if (!lowest && !_activeGroupByTagLookup.containsKey(tag)) return const [];
+    final visible = _proxyServerCatalog.tagsFor(_activeSubscription);
+    if (!identical(_latencyMembersGroupSource, _activeGroupByTagLookup) ||
+        !identical(_latencyMembersServerSource, visible)) {
+      _latencyMembersGroupSource = _activeGroupByTagLookup;
+      _latencyMembersServerSource = visible;
+      _latencyMembersGraph = {
+        for (final group in _activeGroupByTagLookup.values)
+          group.tag: <String>{
+            ...group.outboundTags,
+            if (group.config['outbounds'] is List)
+              ...(group.config['outbounds'] as List).whereType<String>(),
+          },
+      };
+      _latencyMembersCache.clear();
+    }
+    final members = _latencyMembersCache.putIfAbsent(
+      tag,
+      () => lowest
+          ? visible.toList(growable: false)
+          : latencyConcreteGroupTags(tag, _latencyMembersGraph, visible),
+    );
+    if (includeExcluded) return members;
+    final excluded = _userExcludedTags;
+    return excluded.isEmpty
+        ? members
+        : members
+              .where((tag) => !excluded.contains(tag))
+              .toList(growable: false);
   }
 
   Future<bool> _checkProxyGroup(
@@ -8352,14 +8510,27 @@ class _MeowClientState extends ConsumerState<MeowClient>
           )
         : const <String>{};
     final members = requested.difference(rejected);
-    final success = await _latencyCoordinator.runMembers(
-      tags: members,
-      reason: reason,
-      force: force,
-      hasFreshResult: _hasFreshUrlTestResult,
-      isAvailable: (member) => _urlTestProgressResultForTag(member) == true,
-      isCurrent: current,
-    );
+    final success =
+        reason == 'manual_group' &&
+            current() &&
+            _latencyCoordinator.capabilities.supportsTargetedUrlTest
+        ? (await Future.wait([
+            for (final member in members)
+              _latencyCoordinator.runTarget(
+                targetOutboundTag: member,
+                reason: 'manual_row',
+                force: force,
+              ),
+          ])).contains(true)
+        : await _latencyCoordinator.runMembers(
+            tags: members,
+            reason: reason,
+            force: force,
+            hasFreshResult: _hasFreshUrlTestResult,
+            isAvailable: (member) =>
+                _urlTestProgressResultForTag(member) == true,
+            isCurrent: current,
+          );
     if (!success &&
         current() &&
         !_urlTestCancelled &&
@@ -10334,8 +10505,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
           'networkGeneration=$_networkInterfaceGeneration '
           'selected=$_selectedProxyTag',
     );
-    // Defer the external IP provider lookup independently of the first ping.
-    _scheduleActiveOutboundIpRefresh(delay: const Duration(seconds: 5));
+    _scheduleActiveOutboundIpRefresh();
     final nativeGeneration = _runtimeOperations.nativeRuntimeGeneration;
     if (nativeGeneration > 0 &&
         _startupGroupUrlTestNativeGeneration != nativeGeneration) {
@@ -10453,18 +10623,10 @@ class _MeowClientState extends ConsumerState<MeowClient>
       group.tag,
       _runtimeGroupSelections,
     );
-    if (runtimeSelectedTag != null &&
-        _concreteTagsForProxyGroup(
-          group.tag,
-          includeExcluded: true,
-        ).contains(runtimeSelectedTag)) {
-      final outbound = _activeOutboundByTagLookup[runtimeSelectedTag];
-      if (outbound != null) {
-        return outbound;
-      }
-    }
-
-    return null;
+    final outbound = _activeOutboundByTagLookup[runtimeSelectedTag];
+    return outbound != null && isConcreteSubscriptionServer(outbound)
+        ? outbound
+        : null;
   }
 
   String? _currentResolvedActiveOutboundTag() {
@@ -10904,7 +11066,9 @@ class _MeowClientState extends ConsumerState<MeowClient>
       ),
       callbacks: HomePresentationCallbacks(
         openProxies: openProxies == null ? null : () => openProxies(null),
-        openProxyGroup: openProxies,
+        openProxyGroup: activeSubscription?.showGroupMembers == true
+            ? openProxies
+            : null,
         toggleConnection: () => unawaited(
           _vpnLifecycleCommands.toggle(source: 'home.connection_button'),
         ),

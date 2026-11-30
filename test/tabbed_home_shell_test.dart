@@ -228,7 +228,7 @@ void main() {
   }
 
   testWidgets(
-    'tab content fades promptly and interrupts without losing state',
+    'proxy transitions switch immediately while home and settings still fade',
     (tester) async {
       await tester.pumpWidget(_scrubApp());
       await tester.pumpAndSettle();
@@ -236,13 +236,19 @@ void main() {
       await tester.pump();
       final content = find.byKey(const ValueKey('home-tab-content-transition'));
       expect(content, findsOneWidget);
-      expect(tester.widget<FadeTransition>(content).opacity.value, lessThan(1));
+      expect(tester.widget<FadeTransition>(content).opacity.value, 1);
       expect(find.text('Proxies body').hitTestable(), findsOneWidget);
       await tester.pump(const Duration(milliseconds: 40));
       await tester.tap(find.byKey(const ValueKey('settings-tab')));
       await tester.pump();
       expect(find.text('Settings body').hitTestable(), findsOneWidget);
-      await tester.pump(const Duration(milliseconds: 150));
+      expect(tester.widget<FadeTransition>(content).opacity.value, 1);
+      await tester.tap(find.byKey(const ValueKey('home-tab')));
+      await tester.pump();
+      expect(tester.widget<FadeTransition>(content).opacity.value, lessThan(1));
+      await tester.tap(find.byKey(const ValueKey('proxies-tab')));
+      await tester.pump();
+      expect(find.text('Proxies body').hitTestable(), findsOneWidget);
       expect(tester.widget<FadeTransition>(content).opacity.value, 1);
       expect(tester.takeException(), isNull);
     },

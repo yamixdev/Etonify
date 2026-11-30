@@ -4,6 +4,35 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:meow_client/app/offline_url_test_requests.dart';
 
 void main() {
+  test('overlapping group taps extend one scoped startup', () async {
+    final requests = OfflineUrlTestRequests();
+    final ready = Completer<void>();
+    final batch = OfflineUrlTestRowBatch({'a', 'b'});
+    var starts = 0;
+    final first = requests.run(
+      tags: batch.tags,
+      isCurrent: () => true,
+      extend: batch.add,
+      execute: () {
+        starts++;
+        return ready.future;
+      },
+    );
+    expect(requests.isChecking('a'), isTrue);
+    expect(requests.isChecking('c'), isFalse);
+    final second = requests.run(
+      tags: {'b', 'c'},
+      isCurrent: () => true,
+      execute: () async => starts++,
+    );
+    expect(batch.tags, {'a', 'b', 'c'});
+    expect(requests.isChecking('c'), isTrue);
+    expect(requests.isChecking('unrelated'), isFalse);
+    ready.complete();
+    await Future.wait([first, second]);
+    expect(starts, 1);
+    expect(requests.isChecking('a'), isFalse);
+  });
   test(
     'fresh same-row tap waits for canceled owner then starts again',
     () async {

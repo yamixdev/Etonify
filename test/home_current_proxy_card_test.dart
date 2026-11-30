@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -9,6 +10,7 @@ import 'package:meow_client/models/app_view_models.dart';
 import 'package:meow_client/models/proxy_runtime_visual_state.dart';
 import 'package:meow_client/models/server_connection_info.dart';
 import 'package:meow_client/theme/app_theme.dart';
+import 'package:meow_client/widgets/app_loading_indicator.dart';
 import 'package:meow_client/widgets/country_flag_badge.dart';
 
 const _proxy = AppProxySummary(
@@ -50,6 +52,9 @@ HomePage _home({
   VoidCallback? refresh,
   ValueChanged<String>? group,
   ProxyRuntimeVisualStore? states,
+  bool panel = false,
+  bool hideIp = false,
+  ValueListenable<ServerConnectionInfo>? connection,
 }) => HomePage(
   state: HomeViewState(
     connected: true,
@@ -71,8 +76,9 @@ HomePage _home({
       outboundTag: proxy.tag,
       exitIp: '203.0.113.7',
     ),
+    serverConnectionListenable: connection,
     runtimeStates: states,
-    hideServerIp: false,
+    hideServerIp: hideIp,
     hapticEnabled: false,
     speedBytesPerSecond: 0,
     trafficBytes: 0,
@@ -86,7 +92,7 @@ HomePage _home({
     addSubscription: () {},
     openSettings: () {},
     openChangelog: () {},
-    openProxies: open ?? () {},
+    openProxies: panel ? null : (open ?? () {}),
     openProxyGroup: group,
     openServerInfo: () {},
   ),
@@ -94,6 +100,101 @@ HomePage _home({
 );
 
 void main() {
+  test('a direct proxy cannot show an IP from a different outbound', () {
+    const info = ServerConnectionInfo(
+      connected: true,
+      outboundTag: 'other',
+      selectedProxyTag: 'auto',
+      presentedChildTag: 'nested',
+      presentedEndpoint: 'example.com:443',
+      exitIp: '203.0.113.7',
+    );
+    expect(info.matchesDisplayedProxy(_proxy), isFalse);
+    expect(
+      info.matchesDisplayedProxy(_proxy.copyWith(selectedChildTag: 'nested')),
+      isFalse,
+    );
+  });
+
+  test('legacy Lowest may present an intermediate group for the exit IP', () {
+    const info = ServerConnectionInfo(
+      connected: true,
+      outboundTag: 'leaf',
+      selectedProxyTag: 'lowest',
+      presentedChildTag: 'auto',
+      presentedEndpoint: 'example.com:443',
+      exitIp: '203.0.113.7',
+    );
+    final lowest = _proxy.copyWith(tag: 'lowest', selectedChildTag: 'auto');
+    expect(info.matchesDisplayedProxy(lowest), isTrue);
+  });
+
+  testWidgets('panel footer follows child selection and masks its exit IP', (
+    tester,
+  ) async {
+    final states = ProxyRuntimeVisualStore();
+    addTearDown(states.dispose);
+    final connection = ValueNotifier(
+      const ServerConnectionInfo(
+        connected: true,
+        outboundTag: 'old',
+        selectedProxyTag: 'auto',
+        presentedChildTag: 'old',
+        presentedEndpoint: 'example.com:443',
+        exitIp: '203.0.113.7',
+      ),
+    );
+    addTearDown(connection.dispose);
+    final profile = _proxy.copyWith(
+      displayName: 'Provider group',
+      isGroup: true,
+      selectedChildTag: 'old',
+      selectedChildName: 'Stockholm',
+    );
+    await tester.pumpWidget(
+      _app(
+        _home(
+          proxy: profile,
+          states: states,
+          panel: true,
+          hideIp: true,
+          connection: connection,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Provider group · Stockholm'), findsOneWidget);
+    expect(find.text('203.0.*.*'), findsOneWidget);
+
+    states.replaceAll({
+      'auto': ProxyRuntimeVisualState(
+        presentation: profile.copyWith(
+          selectedChildTag: 'new',
+          selectedChildName: 'proxy',
+          endpointLabel: 'new.example.com:443',
+          countryCode: 'FR',
+        ),
+      ),
+    });
+    await tester.pump();
+    expect(find.text('203.0.*.*'), findsNothing);
+
+    connection.value = const ServerConnectionInfo(
+      connected: true,
+      outboundTag: 'new',
+      selectedProxyTag: 'auto',
+      presentedChildTag: 'new',
+      presentedEndpoint: 'new.example.com:443',
+      protocol: 'VLESS',
+      exitIp: '198.51.100.7',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Provider group · VLESS · FR'), findsOneWidget);
+    expect(find.text('198.51.*.*'), findsOneWidget);
+    expect(find.text('198.51.100.7'), findsNothing);
+    expect(find.text('203.0.*.*'), findsNothing);
+  });
+
   for (final textScale in [1.0, 2.0]) {
     testWidgets(
       'home ping does not resize the connection control ($textScale)',
@@ -227,6 +328,94 @@ void main() {
       await tester.tap(indicator);
       expect(refreshes, 1);
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'central ping keeps its layout and disposes the completed loader',
+    (tester) async {
+      Widget indicator(AppProxySummary proxy) => _app(
+        Scaffold(
+          body: Center(
+            child: ActiveProxyDelayIndicator(
+              connected: true,
+              proxy: proxy,
+              onRefresh: () {},
+            ),
+          ),
+        ),
+        textScale: 2,
+      );
+      final ping = find.byType(ActiveProxyDelayIndicator);
+      await tester.pumpWidget(
+        indicator(_proxy.copyWith(latencyChecking: true)),
+      );
+      final checkingBounds = tester.getRect(ping);
+      expect(find.byType(AppLoadingIndicator), findsOneWidget);
+      await tester.pumpWidget(indicator(_proxy));
+      expect(tester.getRect(ping), checkingBounds);
+      expect(find.byType(AppLoadingIndicator), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'home shows confirmed leaf identity and IP after selection migration',
+    (tester) async {
+      final provider = _proxy.copyWith(
+        displayName: 'Provider profile',
+        isGroup: true,
+        selectedChildTag: 'new-leaf',
+        selectedChildName: 'Stockholm',
+      );
+      const connection = ServerConnectionInfo(
+        connected: true,
+        selectedProxyTag: 'lowest',
+        outboundTag: 'new-leaf',
+        presentedChildTag: 'new-leaf',
+        presentedEndpoint: 'example.com:443',
+        exitIp: '203.0.113.7',
+      );
+      await tester.pumpWidget(
+        _app(
+          HomeCurrentProxyCard(
+            proxy: provider,
+            connectionInfo: connection,
+            onTap: () {},
+          ),
+        ),
+      );
+      expect(find.text('Provider profile · Stockholm'), findsOneWidget);
+      expect(find.text('203.0.113.7'), findsOneWidget);
+
+      await tester.pumpWidget(
+        _app(
+          HomeCurrentProxyCard(
+            proxy: provider.copyWith(selectedChildTag: 'old-leaf'),
+            connectionInfo: const ServerConnectionInfo(
+              connected: true,
+              selectedProxyTag: 'auto',
+              outboundTag: 'new-leaf',
+              presentedChildTag: 'old-leaf',
+              presentedEndpoint: 'example.com:443',
+              exitIp: '203.0.113.7',
+            ),
+            onTap: () {},
+          ),
+        ),
+      );
+      expect(find.text('203.0.113.7'), findsNothing);
+
+      await tester.pumpWidget(
+        _app(
+          HomeCurrentProxyCard(
+            proxy: _proxy.copyWith(displayName: 'proxy'),
+            onTap: () {},
+          ),
+        ),
+      );
+      expect(find.text('VLESS · SE'), findsOneWidget);
+      expect(find.text('proxy'), findsNothing);
     },
   );
 

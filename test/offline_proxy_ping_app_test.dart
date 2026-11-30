@@ -21,7 +21,7 @@ import 'package:meow_client/singbox/singbox_runtime.dart';
 
 import 'support/windows_storage_fixture.dart';
 
-const _subscription = Subscription(
+final _subscription = Subscription(
   id: 'offline-ping',
   name: 'Offline checks',
   url: '',
@@ -39,6 +39,16 @@ const _subscription = Subscription(
       config: {'type': 'socks', 'server': '192.0.2.2', 'server_port': 1080},
       info: OutboundInfo(latestPing: 102),
     ),
+    for (var i = 0; i < 5; i++)
+      Outbound(
+        tag: 'extra-$i',
+        name: 'Extra server $i',
+        config: {
+          'type': 'socks',
+          'server': '192.0.2.${i + 3}',
+          'server_port': 1080,
+        },
+      ),
   ],
   groups: [
     SubscriptionGroup(
@@ -50,6 +60,11 @@ const _subscription = Subscription(
       tag: 'inner',
       name: 'Inner group',
       outboundTags: ['selected', 'single'],
+    ),
+    const SubscriptionGroup(
+      tag: 'unrelated',
+      name: 'Unrelated group',
+      outboundTags: ['extra-4'],
     ),
   ],
 );
@@ -228,9 +243,13 @@ void main() {
     }
   });
 
-  for (final (tag, expected, additionalTag) in [
-    ('single', ['single'], 'selected'),
-    ('group', ['single', 'selected'], null),
+  for (final (tag, expected, additionalTags) in [
+    (
+      'single',
+      ['single'],
+      ['selected', 'extra-0', 'extra-1', 'extra-2', 'extra-3'],
+    ),
+    ('group', ['single', 'selected'], <String>[]),
   ]) {
     testWidgets(
       'disconnected $tag ping uses one scoped probe without selecting',
@@ -314,7 +333,11 @@ void main() {
               .join('\n'),
         );
         runtime.probeReady.complete();
-        for (var i = 0; i < 20 && runtime.requests.isEmpty; i++) {
+        for (
+          var i = 0;
+          i < 20 && runtime.requests.length < expected.length;
+          i++
+        ) {
           await tester.runAsync(
             () => Future<void>.delayed(const Duration(milliseconds: 20)),
           );
@@ -322,22 +345,34 @@ void main() {
         }
         expect(
           runtime.requests,
-          hasLength(1),
+          hasLength(expected.length),
           reason: AppLogStore.entries.value
               .map((e) => '${e.title}: ${e.message}')
               .join('\n'),
         );
-        expect(runtime.requests.single, unorderedEquals(expected));
-        final additional = additionalTag == null
-            ? Future<void>.value()
-            : page.onProxyUrlTest!(additionalTag);
-        if (additionalTag != null) {
-          for (var i = 0; i < 20 && runtime.requests.length < 2; i++) {
+        expect(runtime.requests, everyElement(hasLength(1)));
+        expect(
+          runtime.requests.expand((request) => request),
+          unorderedEquals(expected),
+        );
+        expect(
+          page.runtimeStates?.valueFor('unrelated')?.latencyChecking,
+          isNot(true),
+        );
+        final additional = Future.wait(
+          additionalTags.map(page.onProxyUrlTest!),
+        );
+        if (additionalTags.isNotEmpty) {
+          for (
+            var i = 0;
+            i < 20 && runtime.requests.length < 1 + additionalTags.length;
+            i++
+          ) {
             await tester.pump(const Duration(milliseconds: 100));
           }
           expect(runtime.requests, [
             expected,
-            [additionalTag],
+            for (final tag in additionalTags) [tag],
           ]);
           expect(runtime.startedConfigs, hasLength(1));
         }
@@ -346,7 +381,8 @@ void main() {
           container.read(subscriptionCatalogProvider).selectedProxyTag,
           'selected',
         );
-        if (additionalTag != null) {
+        if (additionalTags.isNotEmpty) {
+          final additionalTag = additionalTags.first;
           expect(
             page.runtimeStates?.valueFor(additionalTag)?.latencyChecking,
             isTrue,
@@ -359,9 +395,19 @@ void main() {
             page.runtimeStates?.valueFor(additionalTag)?.latencyFresh,
             isTrue,
           );
-          runtime.finishTarget(tag, 2);
+          for (var i = 1; i < additionalTags.length; i++) {
+            runtime.finishTarget(additionalTags[i], i + 1);
+          }
+          runtime.finishTarget(tag, additionalTags.length + 1);
         } else {
-          unawaited(page.onUrlTest());
+          runtime.finishTarget('single', 1);
+          await tester.pump();
+          expect(page.runtimeStates?.valueFor('group')?.latency, 101);
+          expect(
+            page.runtimeStates?.valueFor('group')?.latencyChecking,
+            isTrue,
+          );
+          runtime.finishTarget('selected', 2);
         }
         await tester.pump();
         var finished = false;
@@ -386,7 +432,18 @@ void main() {
         notifier.dispose();
         scroll.dispose();
         container.dispose();
-        await runtime.close();
+
+        // The probe result flush can leave Hive callbacks on the widget test's
+        // fake clock. Let both clocks progress until the boxes have closed.
+        var storageClosed = false;
+        unawaited(SubscriptionStore.close().then((_) => storageClosed = true));
+        for (var i = 0; i < 50 && !storageClosed; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 20)),
+          );
+          await tester.pump();
+        }
+        expect(storageClosed, isTrue);
       },
     );
   }

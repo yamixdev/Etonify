@@ -49,6 +49,9 @@ class _Runtime extends Fake implements SingboxRuntime {
   var prepareCalls = 0;
   var prepareStartupPingCalls = 0;
   var statusCalls = 0;
+  var networkCalls = 0;
+  bool legacyCore = false;
+  final urlTestRequests = <(String, List<String>)>[];
   String? configPath;
   bool rejectExclusions = false;
   final exclusionCalls = <(List<String>, int)>[];
@@ -64,6 +67,7 @@ class _Runtime extends Fake implements SingboxRuntime {
   Completer<bool>? prepareGate;
   Completer<void>? stopGate;
   Completer<Map<String, dynamic>>? statusGate;
+  Completer<NetworkInterfaceSnapshot>? networkGate;
   Map<String, dynamic> externalIpInfo = {};
   NetworkInterfaceSnapshot network = const NetworkInterfaceSnapshot(
     available: true,
@@ -112,8 +116,9 @@ class _Runtime extends Fake implements SingboxRuntime {
     versionCode: 39,
   );
   @override
-  Future<LibboxCapabilities> getCoreCapabilities() async =>
-      LibboxCapabilities.parseOrLegacy('''{
+  Future<LibboxCapabilities> getCoreCapabilities() async => legacyCore
+      ? LibboxCapabilities.bundledLegacy
+      : LibboxCapabilities.parseOrLegacy('''{
         "api_version":4,"core_version":"1.15.0","tun_stacks":["native","system"],
         "supports_url_test_handoff":true,"supports_group_url_test_sessions":true,
         "supports_targeted_url_test":true,
@@ -121,6 +126,27 @@ class _Runtime extends Fake implements SingboxRuntime {
         "supports_url_test_delta_stream":true,"supports_url_test_session_status":true,
         "url_test_completion_model":"session_events"
       }''');
+
+  @override
+  Future<void> urlTest({
+    required String groupTag,
+    String targetOutboundTag = '',
+    String priorityOutboundTag = '',
+    String excludeOutboundTag = '',
+    String url = '',
+    int timeoutMillis = 3000,
+    int concurrency = 0,
+    int deadlineMillis = 10000,
+    bool force = true,
+    String mode = 'background',
+    List<String> includeOutboundTags = const [],
+    String logicalSessionId = '',
+    int physicalNetworkEpoch = 0,
+    int startupLeaseToken = 0,
+  }) async {
+    urlTestRequests.add((targetOutboundTag, List.of(includeOutboundTags)));
+  }
+
   @override
   Future<bool> prepareVpn({required bool requiresVpn}) async {
     prepareCalls++;
@@ -128,7 +154,11 @@ class _Runtime extends Fake implements SingboxRuntime {
   }
 
   @override
-  Future<NetworkInterfaceSnapshot> getNetworkInterfaceState() async => network;
+  Future<NetworkInterfaceSnapshot> getNetworkInterfaceState() async {
+    networkCalls++;
+    return networkGate == null ? network : networkGate!.future;
+  }
+
   @override
   Future<void> start({
     required String config,
@@ -235,6 +265,123 @@ void main() {
           .setMockMethodCallHandler(MethodChannel(name), null);
     }
   });
+
+  for (final (scenario, legacy, changeSelection) in [
+    ('checks exactly the selected proxy', false, false),
+    ('never requests a whole profile on a legacy core', true, false),
+    (
+      'ignores the old tap when selection changes during readiness',
+      false,
+      true,
+    ),
+  ]) {
+    testWidgets('home manual ping $scenario', (tester) async {
+      runtime.legacyCore = legacy;
+      final profile = changeSelection
+          ? _subscription.copyWith(
+              outbounds: [
+                ..._subscription.outbounds,
+                const Outbound(
+                  tag: 'other',
+                  name: 'Other',
+                  config: {
+                    'type': 'socks',
+                    'server': '192.0.2.2',
+                    'server_port': 1080,
+                  },
+                ),
+              ],
+            )
+          : _subscription;
+      final settings = AppSettingsController()
+          .toState(
+            onboardingCompleted: true,
+            acceptedLegalVersion: '0.2.1',
+            acceptedLegalAtMillis: 1,
+            activeProfileId: _subscription.id,
+            selectedProxyTag: 'test',
+          )
+          .copyWith(
+            localeCode: 'en',
+            autoConnectOnLaunch: false,
+            autoCheckServers: false,
+            autoCheckNoticeAcknowledged: true,
+            hwidDefaultNoticeShown: true,
+          );
+      final container = ProviderContainer(
+        overrides: [singboxRuntimeProvider.overrideWithValue(runtime)],
+      );
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(seconds: 16));
+        container.dispose();
+      });
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MeowClient(store: MemoryAppSettingsStore(settings)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      container
+          .read(subscriptionCatalogProvider.notifier)
+          .replace(
+            subscriptions: [profile],
+            activeProfileId: _subscription.id,
+            selectedProxyTag: 'test',
+          );
+      await tester.pumpAndSettle();
+      runtime.stateRevision++;
+      runtime.controller.add({'type': 'state', ...runtime.snapshot()});
+      await tester.pump();
+      runtime.controller.add({
+        'type': 'network',
+        'reason': 'default_interface',
+        'networkGeneration': 1,
+        'interfaceName': 'wlan0',
+        'interfaceIndex': 1,
+      });
+      await tester.pump();
+      final home = tester.widget<HomePage>(find.byType(HomePage));
+      expect(home.connected, isTrue);
+      if (changeSelection) {
+        runtime.controller.add({
+          'type': 'network',
+          'reason': 'no_default_interface',
+          'networkGeneration': 2,
+        });
+        await tester.pump();
+        final queries = runtime.networkCalls;
+        final gate = runtime.networkGate =
+            Completer<NetworkInterfaceSnapshot>();
+        home.actions.refreshLatency();
+        await tester.pump();
+        expect(runtime.networkCalls, greaterThan(queries));
+        expect(runtime.urlTestRequests, isEmpty);
+        container
+            .read(subscriptionCatalogProvider.notifier)
+            .selectProxy('other');
+        gate.complete(runtime.network);
+        await tester.pump();
+        expect(runtime.urlTestRequests, isEmpty);
+      }
+      home.actions.refreshLatency();
+      await tester.pump();
+      if (legacy) {
+        expect(runtime.urlTestRequests, isEmpty);
+        expect(
+          AppLogStore.entries.value.any(
+            (entry) => entry.message == 'active targeted URLTest not supported',
+          ),
+          isTrue,
+        );
+      } else {
+        final (target, members) = runtime.urlTestRequests.single;
+        expect(target, changeSelection ? 'other' : 'test');
+        expect(members, isEmpty);
+      }
+    });
+  }
 
   for (final connected in [false, true]) {
     for (final hasEligible in [false, true]) {
@@ -512,7 +659,8 @@ void main() {
           tester
               .widget<HomePage>(find.byType(HomePage))
               .state
-              .serverConnectionInfo
+              .serverConnectionListenable!
+              .value
               .exitIp,
           '203.0.113.7',
           reason: AppLogStore.entries.value

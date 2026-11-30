@@ -104,3 +104,26 @@ List<String> latencyConcreteGroupTags(
   visit(groupTag);
   return result.toList(growable: false);
 }
+
+/// Offline groups have no selected egress. Report the best measured member
+/// without interpreting untested or stale entries as failures.
+({int? delay, bool unavailable}) summarizeMeasuredGroupLatency(
+  Iterable<String> tags,
+  int? Function(String) delayFor,
+  bool? Function(String) availableFor,
+) {
+  int? best;
+  var count = 0;
+  var failures = 0;
+  for (final tag in tags) {
+    count++;
+    final available = availableFor(tag);
+    if (available == false) failures++;
+    if (available != true) continue;
+    final delay = delayFor(tag);
+    if (delay != null && delay > 0 && (best == null || delay < best)) {
+      best = delay;
+    }
+  }
+  return (delay: best, unavailable: count > 0 && failures == count);
+}

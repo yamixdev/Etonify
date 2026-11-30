@@ -62,6 +62,12 @@ class ProbeConfigBuildResult {
   final Map<String, String> invalidOutbounds;
 }
 
+Future<String> _probeFingerprintInBackground(Map<String, dynamic> config) =>
+    Isolate.run(
+      () => probeFingerprintForConfig(config),
+      debugName: 'meow-probe-fingerprint',
+    );
+
 /// Hashes probe-relevant configuration without the current selector choice or
 /// local inbounds. The same physical servers can continue after TUN startup.
 String probeFingerprintForConfig(Map<String, dynamic> config) {
@@ -903,9 +909,13 @@ class SingboxConfigCoordinator {
     if (!current() || currentFingerprint != initialFingerprint) {
       return null;
     }
+    final probeFingerprint = await _probeFingerprintInBackground(
+      build.plan.config,
+    );
+    if (!current()) return null;
     return ProbeConfigBuildResult(
       build: build,
-      probeFingerprint: probeFingerprintForConfig(build.plan.config),
+      probeFingerprint: probeFingerprint,
       invalidOutbounds: Map.unmodifiable({
         ...invalidOutbounds,
         ...rejectedByCore,

@@ -2,6 +2,32 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:meow_client/app/latency_dependencies.dart';
 
 void main() {
+  test('offline group shows a successful member without inventing egress', () {
+    final delays = {'slow': 110, 'fast': 41, 'untested': 15};
+    final outcomes = {'slow': true, 'fast': true, 'failed': false};
+    final measured = summarizeMeasuredGroupLatency(
+      ['slow', 'fast', 'failed', 'untested'],
+      (tag) => delays[tag],
+      (tag) => outcomes[tag],
+    );
+    expect(measured, (delay: 41, unavailable: false));
+    expect(
+      summarizeMeasuredGroupLatency(
+        ['failed', 'untested'],
+        (_) => null,
+        (tag) => outcomes[tag],
+      ).unavailable,
+      isFalse,
+    );
+    expect(
+      summarizeMeasuredGroupLatency(
+        ['failed'],
+        (_) => null,
+        (tag) => outcomes[tag],
+      ).unavailable,
+      isTrue,
+    );
+  });
   test(
     'group selection only reuses recent terminal results on this network',
     () {

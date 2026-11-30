@@ -12,6 +12,7 @@ import 'package:meow_client/features/home/home_subscription_card.dart';
 import 'package:meow_client/l10n/generated/app_localizations.dart';
 import 'package:meow_client/models/app_view_models.dart';
 import 'package:meow_client/models/proxy_runtime_visual_state.dart';
+import 'package:meow_client/models/server_connection_info.dart';
 
 export 'home_active_proxy.dart';
 export 'home_connection_button.dart';
@@ -259,12 +260,7 @@ class HomePage extends StatelessWidget {
               onTap: onToggleConnection,
             ),
             const Gap(8),
-            SizedBox(
-              width: 220,
-              child: RepaintBoundary(
-                child: _buildActiveProxyDelayIndicator(proxy),
-              ),
-            ),
+            RepaintBoundary(child: _buildActiveProxyDelayIndicator(proxy)),
           ],
         ),
       ),
@@ -300,53 +296,71 @@ class HomePage extends StatelessWidget {
     if (!showActiveProxyFooter || proxy == null) {
       return null;
     }
-    if (actions.openProxies != null) {
-      Widget buildCard(ProxyRuntimeVisualState? state) => HomeCurrentProxyCard(
-        proxy: state?.presentation ?? proxy,
-        connectionInfo: this.state.serverConnectionInfo,
-        connectionListenable: this.state.serverConnectionListenable,
-        hideIp: hideServerIp,
-        onOpenInfo: actions.openServerInfo ?? onOpenTrafficDashboard,
-        onTap: actions.openProxies!,
-        onOpenGroup: proxy.isGroup && actions.openProxyGroup != null
-            ? () => actions.openProxyGroup!(proxy.tag)
-            : null,
+    Widget buildLegacyFooter(
+      AppProxySummary presentedProxy,
+      ServerConnectionInfo connectionInfo,
+    ) {
+      final matches = connectionInfo.matchesDisplayedProxy(presentedProxy);
+      final showIp = connectionInfo.connected && matches;
+      final footerProxy = presentedProxy.copyWith(
+        ip: showIp ? connectionInfo.exitIp : '',
+        ipChecking: showIp && connectionInfo.ipChecking,
       );
-      final states = runtimeStates;
-      return states == null
-          ? buildCard(null)
-          : ValueListenableBuilder<ProxyRuntimeVisualState?>(
-              valueListenable: states.listenableFor(proxy.tag),
-              builder: (context, state, _) => buildCard(state),
-            );
-    }
-    if (trafficListenable == null) {
-      return ActiveProxyFooter(
+      Widget buildFooter(double speed, double bytes) => ActiveProxyFooter(
         connected: connected,
-        proxy: proxy,
+        proxy: footerProxy,
+        connectionInfo: matches ? connectionInfo : const ServerConnectionInfo(),
         hideIp: hideServerIp,
         hapticEnabled: hapticEnabled,
-        speedBytesPerSecond: speedBytesPerSecond,
-        trafficBytes: trafficBytes,
+        speedBytesPerSecond: speed,
+        trafficBytes: bytes,
         unknownText: '—',
         onRefreshIp: onRefreshActiveProxyIp,
       );
+      final trafficSource = trafficListenable;
+      return trafficSource == null
+          ? buildFooter(speedBytesPerSecond, trafficBytes)
+          : ValueListenableBuilder<TrafficUiSnapshot>(
+              valueListenable: trafficSource,
+              builder: (context, traffic, _) => buildFooter(
+                traffic.speedBytesPerSecond,
+                traffic.trafficBytes,
+              ),
+            );
     }
-    return ValueListenableBuilder<TrafficUiSnapshot>(
-      valueListenable: trafficListenable!,
-      builder: (context, traffic, _) {
-        return ActiveProxyFooter(
-          connected: connected,
-          proxy: proxy,
+
+    Widget buildPresentation(AppProxySummary presentedProxy) {
+      if (actions.openProxies case final openProxies?) {
+        return HomeCurrentProxyCard(
+          proxy: presentedProxy,
+          connectionInfo: state.serverConnectionInfo,
+          connectionListenable: state.serverConnectionListenable,
           hideIp: hideServerIp,
-          hapticEnabled: hapticEnabled,
-          speedBytesPerSecond: traffic.speedBytesPerSecond,
-          trafficBytes: traffic.trafficBytes,
-          unknownText: '—',
-          onRefreshIp: onRefreshActiveProxyIp,
+          onOpenInfo: actions.openServerInfo ?? onOpenTrafficDashboard,
+          onTap: openProxies,
+          onOpenGroup: presentedProxy.isGroup && actions.openProxyGroup != null
+              ? () => actions.openProxyGroup!(presentedProxy.tag)
+              : null,
         );
-      },
-    );
+      }
+      final connectionSource = state.serverConnectionListenable;
+      return connectionSource == null
+          ? buildLegacyFooter(presentedProxy, state.serverConnectionInfo)
+          : ValueListenableBuilder<ServerConnectionInfo>(
+              valueListenable: connectionSource,
+              builder: (context, info, _) =>
+                  buildLegacyFooter(presentedProxy, info),
+            );
+    }
+
+    final states = runtimeStates;
+    return states == null
+        ? buildPresentation(proxy)
+        : ValueListenableBuilder<ProxyRuntimeVisualState?>(
+            valueListenable: states.listenableFor(proxy.tag),
+            builder: (context, state, _) =>
+                buildPresentation(state?.presentation ?? proxy),
+          );
   }
 }
 

@@ -1,4 +1,6 @@
 import 'package:flutter/foundation.dart';
+import 'package:meow_client/core/lowest_proxy_groups.dart';
+import 'package:meow_client/models/app_view_models.dart';
 
 @immutable
 class ServerConnectionInfo {
@@ -6,6 +8,7 @@ class ServerConnectionInfo {
     this.key = '',
     this.outboundTag = '',
     this.selectedProxyTag = '',
+    this.selectedProxyIsChain = false,
     this.presentedChildTag = '',
     this.presentedEndpoint = '',
     this.connected = false,
@@ -23,6 +26,7 @@ class ServerConnectionInfo {
   final String key;
   final String outboundTag;
   final String selectedProxyTag;
+  final bool selectedProxyIsChain;
   final String presentedChildTag;
   final String presentedEndpoint;
   final bool connected;
@@ -36,12 +40,30 @@ class ServerConnectionInfo {
   final String transport;
   final String security;
 
+  bool matchesDisplayedProxy(AppProxySummary proxy) {
+    final shownChild = proxy.selectedChildTag ?? '';
+    final sameLeaf =
+        outboundTag.isNotEmpty &&
+        (outboundTag == proxy.tag || outboundTag == shownChild);
+    if (selectedProxyTag.isEmpty) return sameLeaf;
+    if (presentedEndpoint != proxy.endpointLabel) return false;
+    if (sameLeaf) return true;
+    // Lowest and configured chains can present an alias for the exit leaf.
+    if (!selectedProxyIsChain &&
+        !isLowestProxyTag(proxy.tag) &&
+        (!proxy.isGroup || shownChild.isNotEmpty)) {
+      return false;
+    }
+    return selectedProxyTag == proxy.tag && presentedChildTag == shownChild;
+  }
+
   @override
   bool operator ==(Object other) =>
       other is ServerConnectionInfo &&
       other.key == key &&
       other.outboundTag == outboundTag &&
       other.selectedProxyTag == selectedProxyTag &&
+      other.selectedProxyIsChain == selectedProxyIsChain &&
       other.presentedChildTag == presentedChildTag &&
       other.presentedEndpoint == presentedEndpoint &&
       other.connected == connected &&
@@ -60,6 +82,7 @@ class ServerConnectionInfo {
     key,
     outboundTag,
     selectedProxyTag,
+    selectedProxyIsChain,
     presentedChildTag,
     presentedEndpoint,
     connected,

@@ -81,6 +81,7 @@ class _TabbedHomeShellState extends State<TabbedHomeShell>
 
   void _select(int index) {
     if (index == _index) return;
+    final usesProxyBrowser = _index == 1 || index == 1;
     FocusScope.of(context).unfocus();
     if (index == 1) widget.onProxiesRequested?.call();
     setState(() {
@@ -88,7 +89,10 @@ class _TabbedHomeShellState extends State<TabbedHomeShell>
       if (index == 1) _proxiesMounted = true;
       if (index == 2) _settingsMounted = true;
     });
-    if (widget.effectsEnabled &&
+    // Keep the browser and navigation surface off a shared, full-screen
+    // opacity layer while mounting or detaching the proxy list.
+    if (!usesProxyBrowser &&
+        widget.effectsEnabled &&
         !MediaQuery.disableAnimationsOf(context) &&
         !MediaQuery.accessibleNavigationOf(context)) {
       _contentTransition.forward(from: 0);
@@ -224,7 +228,9 @@ class _TabbedHomeShellState extends State<TabbedHomeShell>
                         excluding: _index != 0,
                         child: TickerMode(
                           enabled: _index == 0,
-                          child: widget.homeBuilder(context, _openProxies),
+                          child: RepaintBoundary(
+                            child: widget.homeBuilder(context, _openProxies),
+                          ),
                         ),
                       ),
                       if (_proxiesMounted)
@@ -232,11 +238,13 @@ class _TabbedHomeShellState extends State<TabbedHomeShell>
                           excluding: _index != 1,
                           child: TickerMode(
                             enabled: _index == 1,
-                            child: widget.proxiesBuilder(
-                              context,
-                              _index == 1,
-                              () => _select(0),
-                              _request,
+                            child: RepaintBoundary(
+                              child: widget.proxiesBuilder(
+                                context,
+                                _index == 1,
+                                () => _select(0),
+                                _request,
+                              ),
                             ),
                           ),
                         )
@@ -247,7 +255,9 @@ class _TabbedHomeShellState extends State<TabbedHomeShell>
                           excluding: _index != 2,
                           child: TickerMode(
                             enabled: _index == 2,
-                            child: widget.settingsBuilder!(context),
+                            child: RepaintBoundary(
+                              child: widget.settingsBuilder!(context),
+                            ),
                           ),
                         )
                       else

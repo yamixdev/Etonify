@@ -1,6 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meow_client/core/lowest_proxy_groups.dart';
+import 'package:meow_client/features/home/home_presentation.dart';
 import 'package:meow_client/l10n/generated/app_localizations.dart';
 import 'package:meow_client/models/app_view_models.dart';
 import 'package:meow_client/models/server_connection_info.dart';
@@ -26,18 +26,6 @@ class HomeCurrentProxyCard extends StatelessWidget {
   final bool hideIp;
   final ValueListenable<ServerConnectionInfo>? connectionListenable;
 
-  String _title(AppLocalizations l10n) {
-    if (!isLowestProxyTag(proxy.tag)) return proxy.displayName;
-    var selected = proxy.selectedChildName?.trim() ?? '';
-    final prefix = '${lowestProxyBaseLabel(proxy.tag)} · ';
-    if (selected.isEmpty && proxy.displayName.startsWith(prefix)) {
-      selected = proxy.displayName.substring(prefix.length).trim();
-    }
-    return selected.isEmpty
-        ? l10n.proxyLowestName
-        : '${l10n.proxyLowestName} · $selected';
-  }
-
   @override
   Widget build(BuildContext context) {
     final source = connectionListenable;
@@ -52,20 +40,18 @@ class HomeCurrentProxyCard extends StatelessWidget {
   Widget _buildCard(BuildContext context, ServerConnectionInfo connectionInfo) {
     final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context);
-    final title = _title(l10n);
-    final matches = connectionInfo.selectedProxyTag.isNotEmpty
-        ? connectionInfo.selectedProxyTag == proxy.tag &&
-              connectionInfo.presentedChildTag ==
-                  (proxy.selectedChildTag ?? '') &&
-              connectionInfo.presentedEndpoint == proxy.endpointLabel
-        : connectionInfo.outboundTag == proxy.tag ||
-              connectionInfo.outboundTag == proxy.selectedChildTag;
+    final matches = connectionInfo.matchesDisplayedProxy(proxy);
+    final title = homeProxyTitle(
+      proxy,
+      l10n,
+      matches ? connectionInfo : const ServerConnectionInfo(),
+    );
     final ip = connectionInfo.connected && matches ? connectionInfo.exitIp : '';
     final ipText = !connectionInfo.connected
         ? l10n.trafficDashboardStateDisconnected
         : ip.isNotEmpty
         ? networkAddressText(ip, hidden: hideIp)
-        : connectionInfo.ipChecking
+        : matches && connectionInfo.ipChecking
         ? l10n.loading
         : l10n.notAvailableShort;
     final subtitle = Text(

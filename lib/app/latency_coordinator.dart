@@ -205,6 +205,7 @@ class LatencyCoordinator {
       _phase == LatencySessionPhase.collectingEvents;
   bool _partialSession = false;
   bool get isPartialSession => isRunning && _partialSession;
+  Set<String> get sessionExpectedTags => Set.unmodifiable(_sessionExpectedTags);
   bool get awaitingCoreSession =>
       _usesSessionEvents && isRunning && _nativeSessionId == 0;
   bool hasActiveTargetCheck(String tag) =>
@@ -990,9 +991,6 @@ class LatencyCoordinator {
     _sessionOperationGeneration = _operationGeneration();
     _sessionStartedAtSeconds = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     final baselineTimes = _eventBaselineTimes();
-    _baselineEventTimes = targetTag.isNotEmpty
-        ? <String, int>{targetTag: baselineTimes[targetTag] ?? 0}
-        : Map<String, int>.from(baselineTimes);
     _sessionExpectedTags = targetTag.isNotEmpty
         ? <String>{targetTag}
         : (request.includeOutboundTags.isNotEmpty
@@ -1001,6 +999,9 @@ class LatencyCoordinator {
               .map((tag) => tag.trim())
               .where((tag) => tag.isNotEmpty)
               .toSet();
+    _baselineEventTimes = _sessionExpectedTags.isEmpty
+        ? Map<String, int>.from(baselineTimes)
+        : {for (final tag in _sessionExpectedTags) tag: ?baselineTimes[tag]};
     _partialSession = request.includeOutboundTags.isNotEmpty;
     _acceptedEventTimes.clear();
     _successfulTags.clear();

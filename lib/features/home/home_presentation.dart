@@ -1,7 +1,54 @@
 import 'package:flutter/foundation.dart';
+import 'package:meow_client/core/lowest_proxy_groups.dart';
+import 'package:meow_client/l10n/generated/app_localizations.dart';
 import 'package:meow_client/models/app_view_models.dart';
 import 'package:meow_client/models/proxy_runtime_visual_state.dart';
 import 'package:meow_client/models/server_connection_info.dart';
+
+String homeProxyTitle(
+  AppProxySummary proxy,
+  AppLocalizations l10n,
+  ServerConnectionInfo info,
+) {
+  bool hasServerName(String value) =>
+      value.isNotEmpty && value.toLowerCase() != 'proxy';
+
+  final label = proxy.displayName.trim();
+  var selected = proxy.selectedChildName?.trim() ?? '';
+  final protocol = info.protocol.trim().isNotEmpty
+      ? info.protocol.trim()
+      : proxy.type.toUpperCase();
+  final fallback = [
+    if (protocol.isNotEmpty && protocol != 'URLTEST') protocol,
+    if (proxy.countryCode.isNotEmpty) proxy.countryCode,
+  ].join(' · ');
+  final confirmedName = info.name.trim();
+  final serverLabel = hasServerName(confirmedName)
+      ? confirmedName
+      : fallback.isEmpty
+      ? l10n.selectedProxyLabel
+      : fallback;
+  if (!isLowestProxyTag(proxy.tag)) {
+    if (proxy.isGroup && hasServerName(selected) && selected != label) {
+      return hasServerName(label) ? '$label · $selected' : selected;
+    }
+    if (proxy.isGroup &&
+        selected.toLowerCase() == 'proxy' &&
+        hasServerName(label) &&
+        (hasServerName(confirmedName) || fallback.isNotEmpty)) {
+      return '$label · $serverLabel';
+    }
+    return hasServerName(label) ? label : serverLabel;
+  }
+  final prefix = '${lowestProxyBaseLabel(proxy.tag)} · ';
+  if (selected.isEmpty && label.startsWith(prefix)) {
+    selected = label.substring(prefix.length).trim();
+  }
+  if (selected.toLowerCase() == 'proxy') selected = serverLabel;
+  return selected.isEmpty
+      ? l10n.proxyLowestName
+      : '${l10n.proxyLowestName} · $selected';
+}
 
 @immutable
 class HomeViewState {

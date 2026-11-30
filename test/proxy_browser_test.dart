@@ -907,6 +907,46 @@ void main() {
     },
   );
   testWidgets(
+    'hidden browser releases row listeners and restores the source list offset',
+    (tester) async {
+      final states = _CountingRuntimeStore();
+      addTearDown(states.dispose);
+      final proxies = [for (var i = 0; i < 289; i++) _proxy('Server $i')];
+      final groups = <String, List<AppProxySummary>>{};
+      var resolved = 0;
+      ProxyRuntimeVisualState resolve(String tag) {
+        resolved++;
+        return const ProxyRuntimeVisualState();
+      }
+
+      states.replaceResolver(resolve);
+      Widget page(bool active) => _app(
+        _page(proxies: proxies, groups: groups, active: active, states: states),
+      );
+      final list = find.byKey(const ValueKey('proxy-browser-list'));
+      await tester.pumpWidget(page(true));
+      await tester.pumpAndSettle();
+      expect(states.reads, 0);
+      expect(resolved, lessThan(289));
+      await tester.drag(list, const Offset(0, -500));
+      await tester.pumpAndSettle();
+      final offset = tester.widget<ListView>(list).controller!.offset;
+      expect(offset, greaterThan(0));
+
+      await tester.pumpWidget(page(false));
+      await tester.pumpAndSettle();
+      expect(find.byType(ProxyTile), findsNothing);
+      final previous = resolved;
+      states.replaceResolver(resolve);
+      await tester.pump();
+      expect(resolved, previous);
+
+      await tester.pumpWidget(page(true));
+      expect(tester.widget<ListView>(list).controller!.offset, offset);
+      expect(states.reads, 0);
+    },
+  );
+  testWidgets(
     'temporary catalog eviction retains group search until rehydration',
     (tester) async {
       await tester.pumpWidget(_app(_page()));
@@ -921,7 +961,7 @@ void main() {
         ),
       );
       await tester.pump();
-      expect(find.byType(AppLoadingIndicator), findsOneWidget);
+      expect(find.byType(AppLoadingIndicator), findsNothing);
       await tester.pumpWidget(_app(_page()));
       await tester.pumpAndSettle();
       expect(

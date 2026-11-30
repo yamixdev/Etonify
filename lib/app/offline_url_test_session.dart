@@ -69,6 +69,8 @@ class OfflineUrlTestSession {
       phase == OfflineUrlTestPhase.cancelled ||
       phase == OfflineUrlTestPhase.failed;
   Set<String> get pendingTags => _tags.difference(_measurements.keys.toSet());
+  bool isChecking(String tag) =>
+      !isTerminal && _tags.contains(tag) && !_measurements.containsKey(tag);
   Map<String, OfflineUrlTestMeasurement> get measurements =>
       Map<String, OfflineUrlTestMeasurement>.unmodifiable(_measurements);
 

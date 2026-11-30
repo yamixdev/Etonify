@@ -4,6 +4,41 @@ import 'package:meow_client/models/subscription.dart';
 import 'package:meow_client/models/url_test_progress.dart';
 
 void main() {
+  test('an explicit empty provider selection clears the previous egress', () {
+    final controller = ProxyRuntimeController();
+    addTearDown(controller.dispose);
+    controller.runtimeGroupSelections['provider'] = 'vless-1';
+    const groups = [
+      SubscriptionGroup(
+        tag: 'provider',
+        name: 'Provider',
+        outboundTags: ['vless-1'],
+      ),
+    ];
+    controller.applyGroupUpdates(
+      _input(
+        groups: groups,
+        selectedProxyTag: 'provider',
+        rawGroups: [
+          {'tag': 'provider'},
+        ],
+      ),
+    );
+    expect(controller.runtimeGroupSelections['provider'], 'vless-1');
+
+    final cleared = controller.applyGroupUpdates(
+      _input(
+        groups: groups,
+        selectedProxyTag: 'provider',
+        rawGroups: [
+          {'tag': 'provider', 'selected': ''},
+        ],
+      ),
+    );
+    expect(controller.runtimeGroupSelections, isEmpty);
+    expect(cleared.requiresRootRebuild, isTrue);
+  });
+
   test('rejections keep successful pings and allow a later recovery', () {
     final controller = ProxyRuntimeController();
     addTearDown(controller.dispose);
@@ -893,6 +928,7 @@ void main() {
 
 ProxyRuntimeGroupUpdateInput _input({
   required List<dynamic> rawGroups,
+  List<SubscriptionGroup> groups = const [],
   String selectedProxyTag = 'vless-1',
   String? pendingRuntimeSelectTag,
   bool latencySessionRunning = false,
@@ -900,11 +936,12 @@ ProxyRuntimeGroupUpdateInput _input({
 }) {
   return ProxyRuntimeGroupUpdateInput(
     rawGroups: rawGroups,
-    activeSubscription: const Subscription(
+    activeSubscription: Subscription(
       id: 'sub-1',
       name: 'Subscription',
       url: 'https://example.test/sub',
-      outbounds: [
+      groups: groups,
+      outbounds: const [
         Outbound(
           tag: 'vless-1',
           name: 'VLESS 1',

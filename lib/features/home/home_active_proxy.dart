@@ -3,8 +3,10 @@ import 'package:flutter/services.dart';
 import 'package:gap/gap.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meow_client/core/formatting.dart';
+import 'package:meow_client/features/home/home_presentation.dart';
 import 'package:meow_client/l10n/generated/app_localizations.dart';
 import 'package:meow_client/models/app_view_models.dart';
+import 'package:meow_client/models/server_connection_info.dart';
 import 'package:meow_client/widgets/app_loading_indicator.dart';
 import 'package:meow_client/widgets/country_flag_badge.dart';
 import 'package:meow_client/widgets/ip_refresh_dots.dart';
@@ -57,14 +59,12 @@ class ActiveProxyDelayIndicator extends StatelessWidget {
         ? '$latency'
         : '—';
     final icon = networkUnavailable
-        ? Icon(Icons.wifi_off_rounded, color: color)
-        : showCheckingIndicator
-        ? AppLoadingIndicator.compact(color: theme.colorScheme.primary)
+        ? Icons.wifi_off_rounded
         : latencyUnavailable
-        ? Icon(FluentIcons.wifi_warning_24_regular, color: color)
+        ? FluentIcons.wifi_warning_24_regular
         : !latencyFresh || latencyUnknown
-        ? Icon(FluentIcons.history_24_regular, color: color)
-        : Icon(FluentIcons.wifi_1_24_regular, color: color);
+        ? FluentIcons.history_24_regular
+        : FluentIcons.wifi_1_24_regular;
     final unitText =
         networkUnavailable ||
             latencyChecking ||
@@ -76,6 +76,7 @@ class ActiveProxyDelayIndicator extends StatelessWidget {
         ? l10n.checkingLatency
         : l10n.refreshLatency;
 
+    final textStyle = theme.textTheme.titleMedium?.copyWith(color: color);
     final content = Tooltip(
       message: tooltip,
       child: Semantics(
@@ -87,85 +88,51 @@ class ActiveProxyDelayIndicator extends StatelessWidget {
           child: InkWell(
             borderRadius: BorderRadius.circular(20),
             onTap: hidden ? null : onRefresh,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 48),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  vertical: 8,
-                  horizontal: 16,
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    AppAnimatedSwitcher(
-                      child: KeyedSubtree(
-                        key: ValueKey(
-                          networkUnavailable
-                              ? 'offline'
-                              : showCheckingIndicator
-                              ? 'checking'
-                              : latencyUnavailable
-                              ? 'unavailable'
-                              : latencyFresh
-                              ? 'fresh'
-                              : 'stale',
+            child: SizedBox(
+              width: 220,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 48),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    vertical: 8,
+                    horizontal: 16,
+                  ),
+                  child: Row(
+                    children: [
+                      const Spacer(),
+                      SizedBox.square(
+                        dimension: 24,
+                        child: Center(
+                          child: showCheckingIndicator && !hidden
+                              ? AppLoadingIndicator.compact(color: color)
+                              : Icon(icon, size: 24, color: color),
                         ),
-                        child: icon,
                       ),
-                    ),
-                    const Gap(8),
-                    Flexible(
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(minWidth: 76),
-                        child: AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 180),
-                          switchInCurve: Curves.easeOutCubic,
-                          switchOutCurve: Curves.easeOutCubic,
-                          layoutBuilder: (currentChild, previousChildren) {
-                            return Stack(
-                              alignment: Alignment.centerLeft,
-                              children: [...previousChildren, ?currentChild],
-                            );
-                          },
-                          transitionBuilder: (child, animation) {
-                            return FadeTransition(
-                              opacity: animation,
-                              child: ScaleTransition(
-                                scale: Tween<double>(
-                                  begin: .96,
-                                  end: 1,
-                                ).animate(animation),
-                                child: child,
+                      const Gap(8),
+                      Expanded(
+                        flex: 4,
+                        child: Text.rich(
+                          TextSpan(
+                            children: [
+                              TextSpan(
+                                text: valueText,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                ),
                               ),
-                            );
-                          },
-                          child: Text.rich(
-                            key: ValueKey('$valueText$unitText'),
-                            TextSpan(
-                              children: [
-                                TextSpan(
-                                  text: valueText,
-                                  style: theme.textTheme.titleMedium?.copyWith(
-                                    color: color,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                                TextSpan(
-                                  text: unitText,
-                                  style: theme.textTheme.titleMedium?.copyWith(
-                                    color: color,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                              TextSpan(text: unitText),
+                            ],
                           ),
+                          style: textStyle,
+                          strutStyle: textStyle == null
+                              ? null
+                              : StrutStyle.fromTextStyle(textStyle),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -196,6 +163,7 @@ class ActiveProxyFooter extends StatelessWidget {
     required this.speedBytesPerSecond,
     required this.trafficBytes,
     required this.unknownText,
+    this.connectionInfo = const ServerConnectionInfo(),
     this.onRefreshIp,
   });
 
@@ -206,25 +174,14 @@ class ActiveProxyFooter extends StatelessWidget {
   final double speedBytesPerSecond;
   final double trafficBytes;
   final String unknownText;
+  final ServerConnectionInfo connectionInfo;
   final VoidCallback? onRefreshIp;
-
-  String _maskIp(String ip) {
-    final parts = ip.split('.');
-    if (parts.length == 4) {
-      return '${parts[0]}.${parts[1]}.*.*';
-    }
-    if (ip.length > 8) {
-      return '${ip.substring(0, ip.length ~/ 2)}****';
-    }
-    return ip;
-  }
 
   String get _displayIp {
     if (!connected) return '—';
     final ip = proxy.ip;
     if (ip.isEmpty) return unknownText;
-    if (hideIp) return _maskIp(ip);
-    return ip;
+    return networkAddressText(ip, hidden: hideIp);
   }
 
   void _refreshIp() {
@@ -246,7 +203,6 @@ class ActiveProxyFooter extends StatelessWidget {
     }
     return Text(
       _displayIp,
-      key: ValueKey(_displayIp),
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: theme.textTheme.bodyMedium?.copyWith(color: color),
@@ -256,6 +212,11 @@ class ActiveProxyFooter extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final title = homeProxyTitle(
+      proxy,
+      AppLocalizations.of(context),
+      connectionInfo,
+    );
     final speedText = formatSpeed(connected ? speedBytesPerSecond : 0);
     final trafficText = formatBytes(connected ? trafficBytes : 0);
     return Padding(
@@ -312,8 +273,8 @@ class ActiveProxyFooter extends StatelessWidget {
                                 );
                               },
                               child: Text(
-                                proxy.displayName,
-                                key: ValueKey(proxy.displayName),
+                                title,
+                                key: ValueKey(title),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: theme.textTheme.titleSmall?.copyWith(
@@ -332,34 +293,7 @@ class ActiveProxyFooter extends StatelessWidget {
                             width: double.infinity,
                             child: Align(
                               alignment: Alignment.centerLeft,
-                              child: AnimatedSwitcher(
-                                duration: const Duration(milliseconds: 220),
-                                switchInCurve: Curves.easeOutCubic,
-                                switchOutCurve: Curves.easeOutCubic,
-                                layoutBuilder:
-                                    (currentChild, previousChildren) {
-                                      return Stack(
-                                        alignment: Alignment.centerLeft,
-                                        children: [
-                                          ...previousChildren,
-                                          ?currentChild,
-                                        ],
-                                      );
-                                    },
-                                transitionBuilder: (child, animation) {
-                                  return FadeTransition(
-                                    opacity: animation,
-                                    child: SlideTransition(
-                                      position: Tween<Offset>(
-                                        begin: const Offset(0, 0.08),
-                                        end: Offset.zero,
-                                      ).animate(animation),
-                                      child: child,
-                                    ),
-                                  );
-                                },
-                                child: _ipDisplay(context),
-                              ),
+                              child: _ipDisplay(context),
                             ),
                           ),
                         ),

@@ -10,6 +10,16 @@ class OfflineUrlTestRequests {
 
   void cancelPending() => _generation++;
 
+  bool get checkingAll =>
+      _active != null &&
+      _activeGeneration == _generation &&
+      _activeTags == null;
+
+  bool isChecking(String tag) =>
+      _active != null &&
+      _activeGeneration == _generation &&
+      (_activeTags?.contains(tag) ?? true);
+
   Future<void> run({
     required Set<String>? tags,
     required bool Function() isCurrent,
@@ -24,7 +34,7 @@ class OfflineUrlTestRequests {
           tags != null &&
           (_activeTags == null ||
               _activeTags!.containsAll(tags) ||
-              (tags.length == 1 && _extendActive?.call(tags) == true))) {
+              _extendActive?.call(tags) == true)) {
         _activeTags?.addAll(tags);
         await active;
         return;

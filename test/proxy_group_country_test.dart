@@ -193,6 +193,26 @@ void main() {
         expect(result.displayProxy!.countryCode, 'DE');
       });
 
+      test('a confirmed provider fallback is shown as the active leaf', () {
+        final result = _build(
+          homeOnly,
+          [_node('a', 'SE'), _node('reserve', 'DE')],
+          groups: const [
+            SubscriptionGroup(
+              tag: 'auto',
+              name: 'Auto',
+              outboundTags: ['a'],
+              fallbackOutboundTags: ['reserve'],
+            ),
+          ],
+          selections: {'auto': 'reserve'},
+        );
+        final display = result.displayProxy!;
+        expect(display.tag, 'auto');
+        expect(display.selectedChildTag, 'reserve');
+        expect(display.countryCode, 'DE');
+      });
+
       test('uses observed exit country only for undeclared members', () {
         final result = _build(homeOnly, [
           _node('a', null, exitCountry: 'SE'),

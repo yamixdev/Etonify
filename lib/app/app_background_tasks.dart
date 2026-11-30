@@ -633,10 +633,9 @@ AppProxySummary _buildHomeDisplayProxy(
       group.tag,
       input.runtimeGroupSelections,
     );
-    if (runtimeSelected != null &&
-        groupLeafTags(group.tag).contains(runtimeSelected)) {
+    if (runtimeSelected != null) {
       final selected = outboundByTag[runtimeSelected];
-      if (selected != null && !selected.info.deleted) {
+      if (selected != null && isConcreteSubscriptionServer(selected)) {
         return summaryForOutbound(selected);
       }
     }
@@ -886,6 +885,7 @@ ProxyCacheBuildResult buildProxyCache(ProxyCacheBuildInput input) {
       group,
       immediateTags,
       proxySummariesByTag,
+      groupsByTag: groupsByTag,
       leafTags: leaves,
       fallbackCountryCode: groupCountryCodes[tag] ?? '',
     );
@@ -1505,25 +1505,20 @@ AppProxySummary _buildGroupProxySummary(
   SubscriptionGroup group,
   List<String> visibleChildTags,
   Map<String, AppProxySummary> childSummariesByTag, {
+  required Map<String, SubscriptionGroup> groupsByTag,
   required List<String> leafTags,
   required String fallbackCountryCode,
 }) {
   final runtimeSelectedTag = resolveRuntimeGroupLeaf(
-    {
-      for (final entry
-          in input.subscription?.groups ?? const <SubscriptionGroup>[])
-        entry.tag: entry,
-    },
+    groupsByTag,
     group.tag,
     input.runtimeGroupSelections,
   );
-  final selectedChildTag =
-      runtimeSelectedTag != null && leafTags.contains(runtimeSelectedTag)
-      ? runtimeSelectedTag
-      : null;
-  final selectedChild = selectedChildTag == null
+  final runtimeChild = runtimeSelectedTag == null
       ? null
-      : childSummariesByTag[selectedChildTag];
+      : childSummariesByTag[runtimeSelectedTag];
+  final selectedChild = runtimeChild?.isGroup == false ? runtimeChild : null;
+  final selectedChildTag = selectedChild?.tag;
   final selectedCountry = selectedChild?.countryCode.trim() ?? '';
   final selectedChildName = selectedChild?.protocolLabel;
   final hasSelectedChild =

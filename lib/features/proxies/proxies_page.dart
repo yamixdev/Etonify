@@ -622,7 +622,7 @@ class _ProxiesPageState extends State<ProxiesPage> {
   bool _presentationLoading = false;
   Object? _presentationProfileId;
   final _browserSearch = TextEditingController();
-  final _browserScroll = ScrollController();
+  var _browserScroll = ScrollController();
   final _browserPath = <String>[];
   final _browserLocations = <String, ({double offset, String query})>{};
   Timer? _browserSearchTimer;
@@ -631,6 +631,16 @@ class _ProxiesPageState extends State<ProxiesPage> {
   ({int serial, String? groupTag})? _appliedBrowserRequest;
   AppProxySummary? _browserBaseGroup;
   final _browserAncestors = <String, AppProxySummary>{};
+  ProxiesPage? _browserBeforePause;
+  int? _browserPausedRevision;
+  bool _browserPresentationStale = false;
+  ProxyRuntimeVisualStore? _runtimeRevisionSource;
+
+  bool get _presentationUsesRuntime =>
+      _hideUnavailable ||
+      _sort == ProxySort.latency ||
+      _sort == ProxySort.working ||
+      _sort == ProxySort.country;
 
   List<AppProxySummary> get _presentationProxies {
     final proxies = widget.browserMode && _browserPath.isNotEmpty
@@ -679,24 +689,38 @@ class _ProxiesPageState extends State<ProxiesPage> {
     super.initState();
     _sort = widget.initialSort;
     _hideUnavailable = widget.hideUnavailable || _sort == ProxySort.working;
-    widget.runtimeStates?.revision.addListener(_onRuntimeStatesChanged);
+    _bindRuntimeRevision();
     _bindSheetMetricsListenable(widget.sheetMetricsListenable);
-    if (widget.browserMode) _applyBrowserRequest();
+    if (widget.browserMode && widget.browserActive) _applyBrowserRequest();
     _rebuildVisibleItems();
   }
 
   @override
   void didUpdateWidget(covariant ProxiesPage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _bindRuntimeRevision();
+    if (widget.browserMode && !widget.browserActive) {
+      if (oldWidget.browserActive) _pauseBrowser(oldWidget);
+      return;
+    }
+    final previous = _browserBeforePause ?? oldWidget;
+    final resumed = widget.browserMode && !oldWidget.browserActive;
+    final previousBrowserQuery = _browserQuery;
+    final pausedRevision = _browserPausedRevision;
+    _browserBeforePause = null;
+    _browserPausedRevision = null;
+
+    var rebuild = _browserPresentationStale;
+    _browserPresentationStale = false;
     if (widget.browserMode) {
-      if (oldWidget.catalogReady &&
+      if (previous.catalogReady &&
           !widget.catalogReady &&
-          oldWidget.profileId == widget.profileId) {
-        _rememberBrowserLocation();
+          previous.profileId == widget.profileId) {
+        if (!resumed) _rememberBrowserLocation();
         _browserPendingOffset =
             _browserLocations[_browserLocation]?.offset ?? 0;
       }
-      if (oldWidget.profileId != widget.profileId) {
+      if (previous.profileId != widget.profileId) {
         _browserPath.clear();
         _browserBaseGroup = null;
         _browserAncestors.clear();
@@ -704,51 +728,60 @@ class _ProxiesPageState extends State<ProxiesPage> {
         _appliedBrowserRequest = widget.browserRequest;
         _restoreBrowserLocation();
       } else if (_appliedBrowserRequest != widget.browserRequest) {
-        _rememberBrowserLocation();
+        if (!resumed) _rememberBrowserLocation();
         _applyBrowserRequest();
+        rebuild = true;
+      } else if (resumed) {
+        _restoreBrowserLocation();
       }
-      _validateBrowserPath();
-      if (oldWidget.groupChildrenByTag != widget.groupChildrenByTag ||
-          oldWidget.showGroupMembers != widget.showGroupMembers ||
-          oldWidget.catalogReady != widget.catalogReady ||
-          oldWidget.browserRequest != widget.browserRequest ||
-          (!oldWidget.browserActive && widget.browserActive)) {
-        _rebuildVisibleItems();
+      final browserDataChanged =
+          previous.groupChildrenByTag != widget.groupChildrenByTag ||
+          previous.proxies != widget.proxies ||
+          previous.showGroupMembers != widget.showGroupMembers ||
+          previous.catalogReady != widget.catalogReady ||
+          previous.loading != widget.loading;
+      if (browserDataChanged && _browserPath.isNotEmpty) {
+        rebuild = _validateBrowserPath() || rebuild;
       }
+      rebuild =
+          rebuild ||
+          (browserDataChanged &&
+              (previous.catalogReady != widget.catalogReady ||
+                  _browserPath.isNotEmpty)) ||
+          previousBrowserQuery != _browserQuery ||
+          (resumed &&
+              pausedRevision != widget.runtimeStates?.revision.value &&
+              (_presentationUsesRuntime || _browserPath.isNotEmpty));
     }
     if (_groupSheetOpen &&
-        (oldWidget.proxies != widget.proxies ||
-            oldWidget.groupChildrenByTag != widget.groupChildrenByTag ||
-            !setEquals(oldWidget.pinnedProxyTags, widget.pinnedProxyTags) ||
-            oldWidget.selectedTag != widget.selectedTag)) {
+        (previous.proxies != widget.proxies ||
+            previous.groupChildrenByTag != widget.groupChildrenByTag ||
+            !setEquals(previous.pinnedProxyTags, widget.pinnedProxyTags) ||
+            previous.selectedTag != widget.selectedTag)) {
       _scheduleGroupPanelRefresh();
-    }
-    if (oldWidget.runtimeStates != widget.runtimeStates) {
-      oldWidget.runtimeStates?.revision.removeListener(_onRuntimeStatesChanged);
-      widget.runtimeStates?.revision.addListener(_onRuntimeStatesChanged);
     }
     if (oldWidget.sheetMetricsListenable != widget.sheetMetricsListenable) {
       _bindSheetMetricsListenable(widget.sheetMetricsListenable);
-    } else {
+    } else if (widget.embedded && !widget.browserMode) {
       _activateEmbeddedListIfNeeded();
     }
     final chainVisibilityChanged =
-        oldWidget.hideProxyChains != widget.hideProxyChains;
+        previous.hideProxyChains != widget.hideProxyChains;
     if (chainVisibilityChanged) {
       _visibleItems = const [];
       _invalidateVisibleEntries();
     }
     if (chainVisibilityChanged ||
-        oldWidget.profileId != widget.profileId ||
-        !setEquals(oldWidget.pinnedProxyTags, widget.pinnedProxyTags) ||
-        oldWidget.selectedTag != widget.selectedTag ||
-        oldWidget.activeProxy?.tag != widget.activeProxy?.tag ||
-        oldWidget.isProxyChainTag != widget.isProxyChainTag ||
-        oldWidget.runtimeStates != widget.runtimeStates) {
+        previous.profileId != widget.profileId ||
+        !setEquals(previous.pinnedProxyTags, widget.pinnedProxyTags) ||
+        previous.selectedTag != widget.selectedTag ||
+        previous.activeProxy?.tag != widget.activeProxy?.tag ||
+        previous.isProxyChainTag != widget.isProxyChainTag ||
+        previous.runtimeStates != widget.runtimeStates) {
       _proxyDataRefreshPending = false;
       _runtimeResortPending = false;
-      _rebuildVisibleItems();
-    } else if (oldWidget.proxies != widget.proxies) {
+      rebuild = true;
+    } else if (previous.proxies != widget.proxies) {
       // Runtime labels update through per-tag listenables. Keep the collection
       // stable through both drag and ballistic scrolling, including parent
       // refreshes (for example, newly resolved flags).
@@ -757,19 +790,30 @@ class _ProxiesPageState extends State<ProxiesPage> {
         _runtimeResortPending = true;
       } else {
         _proxyDataRefreshPending = false;
-        _rebuildVisibleItems();
+        rebuild = true;
       }
     }
-    if (oldWidget.initialSort != widget.initialSort &&
+    if (previous.initialSort != widget.initialSort &&
         widget.initialSort != _sort) {
       _sort = widget.initialSort;
       _runtimeResortPending = false;
       _proxyDataRefreshPending = false;
-      _rebuildVisibleItems();
+      rebuild = true;
     }
-    if (oldWidget.hideUnavailable != widget.hideUnavailable) {
+    if (previous.hideUnavailable != widget.hideUnavailable) {
       _hideUnavailable = widget.hideUnavailable;
-      _rebuildVisibleItems();
+      rebuild = true;
+    }
+    if (rebuild) _rebuildVisibleItems();
+    if (resumed) {
+      // The scrollable was detached while hidden. Give its first layout the
+      // saved offset so reopening does not visibly paint the top of the list.
+      final offset = _browserPendingOffset;
+      if (!_browserScroll.hasClients && offset != null) {
+        _browserScroll.dispose();
+        _browserScroll = ScrollController(initialScrollOffset: offset);
+      }
+      _restoreBrowserScrollAfterLayout();
     }
     if (!_effectiveSheetAtMaxExtent &&
         _proxySheetHeaderScrollCollapse.value != 0) {
@@ -777,11 +821,40 @@ class _ProxiesPageState extends State<ProxiesPage> {
     }
   }
 
+  void _bindRuntimeRevision() {
+    final source = !widget.browserMode || widget.browserActive
+        ? widget.runtimeStates
+        : null;
+    if (identical(_runtimeRevisionSource, source)) return;
+    _runtimeRevisionSource?.revision.removeListener(_onRuntimeStatesChanged);
+    _runtimeRevisionSource = source;
+    source?.revision.addListener(_onRuntimeStatesChanged);
+  }
+
+  void _pauseBrowser(ProxiesPage previous) {
+    _rememberBrowserLocation();
+    _browserBeforePause = previous;
+    _browserPausedRevision = previous.runtimeStates?.revision.value;
+    _browserPresentationStale =
+        _presentationInFlight ||
+        _presentationLoading ||
+        _runtimeResortPending ||
+        _proxyDataRefreshPending ||
+        (_runtimeResortTimer?.isActive ?? false);
+    ++_presentationGeneration;
+    _presentationPending = false;
+    _presentationLoading = false;
+    _listScrollActive = false;
+    _runtimeResortTimer?.cancel();
+    _runtimeResortTimer = null;
+    _browserSearchTimer?.cancel();
+  }
+
   @override
   void dispose() {
     ++_presentationGeneration;
     _runtimeResortTimer?.cancel();
-    widget.runtimeStates?.revision.removeListener(_onRuntimeStatesChanged);
+    _runtimeRevisionSource?.revision.removeListener(_onRuntimeStatesChanged);
     _observedSheetMetrics?.removeListener(_onSheetMetricsChanged);
     _proxySheetHeaderScrollCollapse.dispose();
     _groupPanelSnapshot.dispose();
@@ -892,6 +965,7 @@ class _ProxiesPageState extends State<ProxiesPage> {
   }
 
   void _onRuntimeStatesChanged() {
+    if (widget.browserMode && !widget.browserActive) return;
     if (widget.browserMode &&
         _browserPath.isNotEmpty &&
         _visibleEntriesSelectedTagCache != _presentationSelectedTag) {
@@ -899,11 +973,7 @@ class _ProxiesPageState extends State<ProxiesPage> {
     }
     if (!mounted ||
         (widget.embedded && !_embeddedListActivated) ||
-        (!_proxyDataRefreshPending &&
-            !_hideUnavailable &&
-            _sort != ProxySort.latency &&
-            _sort != ProxySort.working &&
-            _sort != ProxySort.country)) {
+        (!_proxyDataRefreshPending && !_presentationUsesRuntime)) {
       return;
     }
     if (_listScrollActive) {
@@ -920,11 +990,7 @@ class _ProxiesPageState extends State<ProxiesPage> {
       _runtimeResortTimer = null;
       if (!mounted ||
           (widget.embedded && !_embeddedListActivated) ||
-          (!_proxyDataRefreshPending &&
-              !_hideUnavailable &&
-              _sort != ProxySort.latency &&
-              _sort != ProxySort.working &&
-              _sort != ProxySort.country)) {
+          (!_proxyDataRefreshPending && !_presentationUsesRuntime)) {
         return;
       }
       if (_listScrollActive) {
@@ -962,6 +1028,10 @@ class _ProxiesPageState extends State<ProxiesPage> {
   }
 
   bool _rebuildVisibleItems() {
+    if (widget.browserMode && !widget.browserActive) {
+      _browserPresentationStale = true;
+      return false;
+    }
     if (widget.browserMode && !widget.catalogReady) {
       ++_presentationGeneration;
       _presentationPending = false;
@@ -986,7 +1056,9 @@ class _ProxiesPageState extends State<ProxiesPage> {
     }
     _presentationProfileId = scope;
     final proxies = _presentationProxies;
-    if (proxies.length >= 500) {
+    if (proxies.length >= 500 ||
+        (proxies.length >= 256 &&
+            (_presentationUsesRuntime || _browserQuery.isNotEmpty))) {
       _presentationLoading = _visibleItems.isEmpty;
       _presentationPending = true;
       unawaited(_prepareLargePresentation());
@@ -1012,8 +1084,9 @@ class _ProxiesPageState extends State<ProxiesPage> {
                 if (_isProxyChain(proxy)) proxy.tag,
           },
           runtimeStates: {
-            for (final proxy in proxies)
-              proxy.tag: ?widget.runtimeStates?.valueFor(proxy.tag),
+            if (_presentationUsesRuntime)
+              for (final proxy in proxies)
+                proxy.tag: ?widget.runtimeStates?.valueFor(proxy.tag),
           },
         ),
       ),
@@ -1040,6 +1113,7 @@ class _ProxiesPageState extends State<ProxiesPage> {
             ? null
             : widget.isProxyChainTag;
         final runtimeStates = widget.runtimeStates;
+        final usesRuntime = _presentationUsesRuntime;
         final states = <String, ProxyRuntimeVisualState>{};
         final chains = <String>{};
         // Resolver callbacks belong to the UI isolate. Snapshot them in small
@@ -1050,7 +1124,7 @@ class _ProxiesPageState extends State<ProxiesPage> {
           for (var i = start; i < min(start + 128, proxies.length); i++) {
             final proxy = proxies[i];
             if (chainPredicate?.call(proxy.tag) ?? false) chains.add(proxy.tag);
-            if (sort != ProxySort.source || hideUnavailable) {
+            if (usesRuntime) {
               final state = runtimeStates?.valueFor(proxy.tag);
               if (state != null) states[proxy.tag] = state;
             }
@@ -1411,6 +1485,9 @@ class _ProxiesPageState extends State<ProxiesPage> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.browserMode && !widget.browserActive) {
+      return const SizedBox.expand();
+    }
     final l10n = AppLocalizations.of(context);
 
     final theme = Theme.of(context);
