@@ -121,7 +121,7 @@ jobs:
 
       - name: Build Android debug sources
         working-directory: android
-        run: bash ./gradlew --no-daemon :app:assembleDebug
+        run: bash ./gradlew --init-script gradle/flutter-plugins.init.gradle --no-daemon :app:assembleDebug
 
       - name: Analyze
         uses: github/codeql-action/analyze@a35ac6e6798d72df5475948b28efb89edc2e19ca # v4.37.9

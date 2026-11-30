@@ -97,4 +97,4 @@ jobs:
 
       - name: Android unit tests, lint and debug assemble
         working-directory: android
-        run: bash ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+        run: bash ./gradlew --init-script gradle/flutter-plugins.init.gradle :app:testDebugUnitTest :app:lintDebug :app:assembleDebug

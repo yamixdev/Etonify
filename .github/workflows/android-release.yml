@@ -222,6 +222,8 @@ jobs:
         shell: bash
         run: |
           mkdir -p build/release-apks
+          install -D android/gradle/flutter-plugins.init.gradle \
+            "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/etonify-flutter-plugins.init.gradle"
 
           common_args=(
             --release

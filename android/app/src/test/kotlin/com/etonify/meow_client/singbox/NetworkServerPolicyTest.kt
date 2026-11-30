@@ -5,8 +5,13 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
 import org.json.JSONObject
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28], manifest = Config.NONE)
 class NetworkServerPolicyTest {
     private val wifi = ServerNetworkSnapshot(ServerNetwork.WIFI, 4)
     private val mobile = ServerNetworkSnapshot(ServerNetwork.MOBILE, 5)

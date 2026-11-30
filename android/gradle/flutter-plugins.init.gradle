@@ -1,0 +1,10 @@
+// Flutter's included Gradle build resolves plugins separately from the app.
+gradle.beforeSettings { settings ->
+    if (settings.settingsDir.name == 'gradle' &&
+        settings.settingsDir.parentFile.name == 'flutter_tools') {
+        settings.pluginManagement.repositories {
+            mavenCentral()
+            gradlePluginPortal()
+        }
+    }
+}
