@@ -128,13 +128,120 @@ void main() {
       expect(migrated.selectedProxyTag, profile.tag);
       expect(migrated.proxyPins, contains(profile.tag));
       expect(migrated.showGroupMembers, isFalse);
-      expect(migrated.providerProfilesMigrated, isTrue);
+      expect(migrated.providerProfileParserVersion, 2);
       expect(
         (await SubscriptionStore.get(old.id))!.payloadRevision,
         migrated.payloadRevision,
       );
     },
   );
+
+  for (final otherSource in ['none', 'current', 'unusable']) {
+    final withSources = otherSource != 'none';
+    test(
+      'reparses previously migrated Xray profiles offline ($otherSource)',
+      () async {
+        final fixture = _xraySelectionFixture(['wifi']);
+        final old =
+            Subscription.fromMap({
+              ...fixture.toMap(),
+              'provider_profiles_migrated': true,
+            }).copyWith(
+              showGroupMembers: true,
+              groups: [
+                for (final group in fixture.groups)
+                  if (group.config[xrayProfileKey] == true)
+                    group.copyWith(
+                      config: {
+                        ...group.config,
+                        xrayProfileUnsupportedKey:
+                            'unsupported balancer strategy options',
+                      },
+                    )
+                  else
+                    group,
+              ],
+            );
+        final stored = switch (otherSource) {
+          'current' => (await SubscriptionStore.addFromContent(
+            _xraySelectionFixture(['lte']).rawContent,
+            customName: 'Second source',
+          )).subscription,
+          'unusable' => _xraySelectionFixture(['lte']).copyWith(
+            providerProfileParserVersion: 1,
+            rawContent:
+                '{"outbounds":[{"protocol":"blackhole","tag":"block"}]}',
+          ),
+          _ => null,
+        };
+        final subscription = withSources
+            ? old.copyWith(
+                sources: [
+                  SubscriptionSource(id: 'primary', snapshot: old),
+                  SubscriptionSource(
+                    id: 'unchanged',
+                    snapshot: stored!,
+                    enabled: false,
+                  ),
+                ],
+              )
+            : old;
+        final profile = subscription.groups.singleWhere(
+          (group) => group.config[xrayProfileKey] == true,
+        );
+        await SubscriptionStore.saveImportedProfile(
+          subscription.copyWith(
+            selectedProxyTag: profile.tag,
+            proxyPins: {
+              profile.tag: SubscriptionStore.proxyPinIdentity(
+                subscription,
+                profile.tag,
+              )!,
+            },
+          ),
+        );
+        expect(
+          SubscriptionStore.getMetadata(old.id)!.providerProfileParserVersion,
+          1,
+        );
+
+        await Future.wait([
+          SubscriptionStore.ensureProviderProfileMigration(old.id),
+          SubscriptionStore.ensureProviderProfileMigration(old.id),
+        ]);
+        final migrated = (await SubscriptionStore.get(old.id))!;
+        final migratedProfile = migrated.groups.singleWhere(
+          (group) => group.config[xrayProfileKey] == true,
+        );
+        expect(migratedProfile.config[xrayProfileUnsupportedKey], isNull);
+        expect(
+          migrated.providerProfileParserVersion,
+          otherSource == 'unusable' ? 1 : 2,
+        );
+        expect(migrated.selectedProxyTag, profile.tag);
+        expect(migrated.proxyPins, contains(profile.tag));
+        expect(migrated.showGroupMembers, isTrue);
+        expect(migrated.rawContent, old.rawContent);
+        if (withSources) {
+          expect(
+            migrated.sources.first.snapshot.providerProfileParserVersion,
+            2,
+          );
+          expect(migrated.sources.last.enabled, isFalse);
+          expect(migrated.sources.last.snapshot.rawContent, stored!.rawContent);
+          expect(
+            migrated.sources.last.snapshot.outbounds.map((node) => node.server),
+            ['lte.example'],
+          );
+        }
+        await SubscriptionStore.ensureProviderProfileMigration(old.id);
+        expect(
+          SubscriptionStore.getMetadata(old.id)!.payloadRevision,
+          migrated.payloadRevision,
+        );
+      },
+    );
+  }
 
   test('same-name and unnamed Xray profile IDs survive reordering', () {
     for (final remarks in ['Автовыбор', null]) {

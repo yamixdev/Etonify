@@ -324,8 +324,13 @@ class XrayConfigParser {
         continue;
       }
       final strategy = _map(balancer['strategy']);
-      final strategyType = _s(strategy['type'], 'random').toLowerCase();
-      final settings = _map(strategy['settings']);
+      final rawStrategy = _s(strategy['type']).toLowerCase();
+      final strategyType = rawStrategy.isEmpty ? 'random' : rawStrategy;
+      // Xray decodes strategy settings only for leastLoad. The other three
+      // strategies use an empty config, even if a provider sends extra fields.
+      final settings = strategyType == 'leastload'
+          ? _map(strategy['settings'])
+          : const <String, dynamic>{};
       if (!const {
             'leastping',
             'leastload',
@@ -461,9 +466,6 @@ class XrayConfigParser {
         if (outboundTag.isEmpty && balancerTag.isEmpty) {
           throw const FormatException('missing routing target');
         }
-        if (outboundTag.isEmpty && invalidBalancers.contains(balancerTag)) {
-          throw const FormatException('unsupported balancer strategy options');
-        }
         final inbounds = _ruleStrings(rule['inboundTag']);
         if (inbounds.isNotEmpty) {
           if (!inbounds.every(knownInbounds.containsKey) ||
@@ -477,18 +479,22 @@ class XrayConfigParser {
             );
           }
         }
+        if (outboundTag.isEmpty && invalidBalancers.contains(balancerTag)) {
+          throw const FormatException('unsupported balancer strategy options');
+        }
         // The matching Xray site list is not bundled. The optional ad rule
         // can be skipped without changing which proxy or network is used.
         if (serviceOutbounds.containsKey(outboundTag)) {
           final domainKey = rule['domains'] != null ? 'domains' : 'domain';
           final domains = _ruleStrings(rule[domainKey]);
-          const adList = 'geosite:category-ads-all';
-          if (domains.contains(adList)) {
+          const adLists = {'geosite:category-ads-all', 'geosite:category-ads'};
+          final missing = domains.where(adLists.contains).toSet();
+          if (missing.isNotEmpty) {
             warnings.add(
-              'Xray profile "$remarks": skipped $adList ad filter; site data unavailable',
+              'Xray profile "$remarks": skipped ${missing.join(', ')} ad filter; site data unavailable',
             );
             final supported = domains
-                .where((domain) => domain != adList)
+                .where((domain) => !missing.contains(domain))
                 .toList();
             if (supported.isEmpty) continue;
             rule[domainKey] = supported;

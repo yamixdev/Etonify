@@ -36,6 +36,7 @@
   "subscriptionAllServers": "All servers",
   "subscriptionShowGroupMembers": "Show servers inside groups",
   "subscriptionProviderProfileUnsupported": "The VPN core cannot apply the routing rules of this profile.",
+  "subscriptionProviderManualNodeHint": "This profile has unsupported routing or balancing rules. Choose a server to connect manually using Etonify’s routing rules.",
   "subscriptionAdvancedSettings": "Advanced settings",
   "subscriptionSearchServers": "Search by name, protocol or address",
   "subscriptionClearSearch": "Clear search",

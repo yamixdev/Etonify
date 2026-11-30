@@ -1383,7 +1383,14 @@ void main() {
             {
               'tag': 'lb_tier3-udp',
               'selector': ['rfb-udp'],
-              'strategy': {'type': 'roundRobin'},
+              'strategy': {
+                'type': 'roundRobin',
+                'settings': {
+                  'costs': [
+                    {'match': 'rfb-udp', 'value': 23},
+                  ],
+                },
+              },
             },
           ],
         },
@@ -1527,7 +1534,7 @@ void main() {
               'outboundTag': 'deny',
             },
             {
-              'domain': ['geosite:category-ads-all', 'full:ads.example'],
+              'domain': ['geosite:category-ads', 'full:ads.example'],
               'outboundTag': 'deny',
             },
             {'outboundTag': 'proxy'},
@@ -1633,6 +1640,18 @@ void main() {
       );
       expect(selector['default'], xrayProfileRejectTag);
       expect(selector['outbounds'], isNot(contains(profile.tag)));
+
+      final member = subscription.outbounds.single.tag;
+      final manualConfig = _defaultBuilder(
+        subscription,
+        selectedProxyTag: member,
+        capabilities: capabilities,
+      ).build();
+      final manualSelector = (manualConfig['outbounds'] as List)
+          .cast<Map<String, dynamic>>()
+          .singleWhere((outbound) => outbound['tag'] == 'select');
+      expect(manualSelector['default'], member);
+      expect(manualSelector['outbounds'], isNot(contains(profile.tag)));
     },
   );
 

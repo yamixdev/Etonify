@@ -157,7 +157,7 @@ class SubscriptionCoordinator {
   }
 
   Future<Subscription> _migrateStoredProfile(Subscription metadata) async {
-    if (!_usesStoredPayloads || metadata.providerProfilesMigrated) {
+    if (!_usesStoredPayloads) {
       return metadata;
     }
     await SubscriptionStore.ensureProviderProfileMigration(metadata.id);

@@ -36,6 +36,7 @@
   "subscriptionAllServers": "Все серверы",
   "subscriptionShowGroupMembers": "Показывать серверы внутри групп",
   "subscriptionProviderProfileUnsupported": "Ядро VPN не поддерживает правила маршрутизации этого профиля.",
+  "subscriptionProviderManualNodeHint": "В профиле есть несовместимые правила маршрутизации или автовыбора. Выбери сервер для ручного подключения по правилам Etonify.",
   "subscriptionAdvancedSettings": "Дополнительные настройки",
   "subscriptionSearchServers": "Название, протокол или адрес",
   "subscriptionClearSearch": "Очистить поиск",

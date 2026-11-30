@@ -15,6 +15,76 @@ import 'package:meow_client/singbox/singbox_config_builder.dart';
 import 'package:meow_client/singbox/singbox_runtime.dart';
 
 void main() {
+  for (final running in <bool?>[true, false, null]) {
+    test(
+      'rejected config preserves the observed runtime phase ($running)',
+      () async {
+        final runtime = _BlockingRuntime();
+        final lifecycle = RuntimeLifecycleController(runtime: runtime);
+        addTearDown(lifecycle.dispose);
+        final phases = <SingboxConfigCoordinatorPhase>[];
+        var warnings = 0;
+        final coordinator = _coordinator(
+          runtimeLifecycle: lifecycle,
+          applyStartupValidationResult: (_, _) => false,
+          showNoValidOutboundsWarning: () => warnings++,
+          setPhase: phases.add,
+          readRuntimeStatus: () async => running == null
+              ? throw StateError('status is unavailable')
+              : {'running': running},
+        );
+        addTearDown(coordinator.dispose);
+
+        final result = await coordinator.emitCurrentConfigLogAsync(
+          'subscription refresh',
+          restartRuntime: true,
+        );
+        expect(result.error, 'no_valid_outbounds');
+        expect(phases, [
+          SingboxConfigCoordinatorPhase.reconfiguring,
+          if (running == false)
+            SingboxConfigCoordinatorPhase.failed
+          else
+            SingboxConfigCoordinatorPhase.connected,
+        ]);
+        expect(warnings, 1);
+        expect(runtime.appliedConfigs, isEmpty);
+        expect(runtime.stopCalls, 0);
+      },
+    );
+  }
+
+  test('a stop supersedes a rejected config while status is pending', () async {
+    final lifecycle = RuntimeLifecycleController(runtime: _BlockingRuntime());
+    addTearDown(lifecycle.dispose);
+    final phases = <SingboxConfigCoordinatorPhase>[];
+    final statusRequested = Completer<void>();
+    final nativeStatus = Completer<Map<String, dynamic>>();
+    var warnings = 0;
+    final coordinator = _coordinator(
+      runtimeLifecycle: lifecycle,
+      applyStartupValidationResult: (_, _) => false,
+      showNoValidOutboundsWarning: () => warnings++,
+      setPhase: phases.add,
+      readRuntimeStatus: () {
+        statusRequested.complete();
+        return nativeStatus.future;
+      },
+    );
+    addTearDown(coordinator.dispose);
+    final update = coordinator.emitCurrentConfigLogAsync(
+      'subscription refresh',
+      restartRuntime: false,
+    );
+    await statusRequested.future;
+    coordinator.cancelPendingWork(reason: 'user stop');
+    nativeStatus.complete({'running': true});
+    await update;
+    expect(phases, [SingboxConfigCoordinatorPhase.reconfiguring]);
+    expect(warnings, 0);
+    expect(coordinator.lastApplyResult.reason, 'not_applied_yet');
+  });
+
   test(
     'old exclusion policy cannot delete a newer profile snapshot after path lookup',
     () async {
@@ -916,15 +986,19 @@ SingboxConfigCoordinator _coordinator({
   Future<void> Function(Iterable<String>)? cleanupRouteData,
   SingboxRuntimeStatusReader? readRuntimeStatus,
   SingboxConfigCoordinatorSnapshot Function()? snapshot,
+  SingboxConfigStartupValidation? applyStartupValidationResult,
+  void Function()? showNoValidOutboundsWarning,
+  SingboxConfigPhaseSetter? setPhase,
 }) {
   return SingboxConfigCoordinator(
     readSnapshot: snapshot ?? () => _snapshot(connected: connected),
     isMounted: () => true,
     ensureActiveSubscriptionHydrated: () async => true,
     runtimeLifecycle: runtimeLifecycle,
-    applyStartupValidationResult: (_, _) => true,
-    showNoValidOutboundsWarning: () {},
-    setPhase: (_) {},
+    applyStartupValidationResult:
+        applyStartupValidationResult ?? (_, _) => true,
+    showNoValidOutboundsWarning: showNoValidOutboundsWarning ?? () {},
+    setPhase: setPhase ?? (_) {},
     showRuntimeFailure: ({required bool timedOut}) {},
     logCall: (_, _) {},
     trimRuntimeStartMemory: (_) {},

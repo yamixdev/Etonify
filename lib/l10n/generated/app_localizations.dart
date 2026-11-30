@@ -320,6 +320,12 @@ abstract class AppLocalizations {
   /// **'The VPN core cannot apply the routing rules of this profile.'**
   String get subscriptionProviderProfileUnsupported;
 
+  /// No description provided for @subscriptionProviderManualNodeHint.
+  ///
+  /// In en, this message translates to:
+  /// **'This profile has unsupported routing or balancing rules. Choose a server to connect manually using Etonify’s routing rules.'**
+  String get subscriptionProviderManualNodeHint;
+
   /// No description provided for @subscriptionAdvancedSettings.
   ///
   /// In en, this message translates to:

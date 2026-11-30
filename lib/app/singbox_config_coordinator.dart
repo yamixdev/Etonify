@@ -474,16 +474,10 @@ class SingboxConfigCoordinator {
         'Failed to build or validate config reason=$reason: $error\n'
             '$stackTrace',
       );
-      if (applyToRuntime && _isMounted() && _isCurrentApply(generation)) {
-        // The old native runtime is still alive because configuration is
-        // validated before it is promoted. Keep the UI attached to it.
-        final status = await _runtimeStatusSnapshot(
-          reason: 'config_emit_failed',
-        );
-        _setPhase(
-          status['running'] == true
-              ? SingboxConfigCoordinatorPhase.connected
-              : SingboxConfigCoordinatorPhase.failed,
+      if (applyToRuntime) {
+        await _restorePhaseAfterRejectedConfig(
+          generation,
+          wasConnected: snapshot.connected,
         );
       }
       return _recordApplyResult(
@@ -511,10 +505,12 @@ class SingboxConfigCoordinator {
     }
     if (applyToRuntime && !_applyStartupValidationResult(build, reason)) {
       discardPreparedConfigCandidate(build);
-      if (_isMounted() && _isCurrentApply(generation)) {
-        _setPhase(SingboxConfigCoordinatorPhase.failed);
+      if (await _restorePhaseAfterRejectedConfig(
+        generation,
+        wasConnected: snapshot.connected,
+      )) {
+        _showNoValidOutboundsWarning();
       }
-      _showNoValidOutboundsWarning();
       return _recordApplyResult(
         SingboxConfigApplyResult(
           status: SingboxConfigApplyStatus.failed,
@@ -544,6 +540,32 @@ class SingboxConfigCoordinator {
       generation: generation,
       expectedExternalStopRevision: expectedExternalStopRevision,
     );
+  }
+
+  Future<bool> _restorePhaseAfterRejectedConfig(
+    int generation, {
+    required bool wasConnected,
+  }) async {
+    if (!_isMounted() ||
+        !_isCurrentApply(generation) ||
+        !_allowRuntimeApply()) {
+      return false;
+    }
+    final status = await _runtimeStatusSnapshot(reason: 'config_emit_failed');
+    if (!_isMounted() ||
+        !_isCurrentApply(generation) ||
+        !_allowRuntimeApply()) {
+      return false;
+    }
+    final running =
+        status['running'] == true ||
+        (status['running'] == null && wasConnected);
+    _setPhase(
+      running
+          ? SingboxConfigCoordinatorPhase.connected
+          : SingboxConfigCoordinatorPhase.failed,
+    );
+    return true;
   }
 
   Future<SingboxConfigApplyResult> applyRuntimeConfig({
@@ -743,7 +765,8 @@ class SingboxConfigCoordinator {
   }
 
   SingboxConfigApplyResult _recordApplyResult(SingboxConfigApplyResult result) {
-    if (!result.superseded) {
+    if (!result.superseded &&
+        (result.generation == 0 || _isCurrentApply(result.generation))) {
       _lastApplyResult = result;
       _lastApplyAtMillis = DateTime.now().millisecondsSinceEpoch;
     }
@@ -1349,7 +1372,7 @@ class SingboxConfigCoordinator {
         'runtime',
         'status snapshot failed reason=$reason error=$error',
       );
-      return const <String, dynamic>{'running': false};
+      return const <String, dynamic>{};
     }
   }
 

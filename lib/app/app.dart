@@ -4887,7 +4887,9 @@ class _MeowClientState extends ConsumerState<MeowClient>
     _trimRuntimeStartMemory('before_runtime_start');
 
     if (!Platform.isWindows && !_vpnInboundEnabled && !_proxyInboundEnabled) {
-      _showAppSnackBar(AppLocalizations.of(context).inboundNoneEnabled);
+      _showAppSnackBar(
+        _currentLocalizations?.inboundNoneEnabled ?? _vpnStartFailedMessage,
+      );
       return;
     }
 
@@ -4895,7 +4897,10 @@ class _MeowClientState extends ConsumerState<MeowClient>
         _vpnInboundEnabled &&
         _splitRoutingMode != SplitRoutingMode.disabled &&
         normalizeSplitRoutingPackages(_splitRoutingPackages).isEmpty) {
-      _showAppSnackBar(AppLocalizations.of(context).splitRoutingEmptyWhitelist);
+      _showAppSnackBar(
+        _currentLocalizations?.splitRoutingEmptyWhitelist ??
+            _vpnStartFailedMessage,
+      );
       return;
     }
 
@@ -4906,6 +4911,41 @@ class _MeowClientState extends ConsumerState<MeowClient>
       setState(() {
         _setConnectionPhase(AppConnectionPhase.preparing);
       });
+
+      if (!await _ensureActiveSubscriptionHydratedForRuntime() ||
+          !_manualRuntimeStartCurrent(startGeneration)) {
+        if (_manualRuntimeStartCurrent(startGeneration)) {
+          _runtimeIntent.clearRuntimeDesired();
+          setState(() => _setConnectionPhase(AppConnectionPhase.idle));
+        }
+        return;
+      }
+      final selectedProfile = _activeSubscription;
+      final startupSelection = _selectedProxyTag.trim().isEmpty
+          ? selectedProfile?.selectedProxyTag ?? ''
+          : _selectedProxyTag;
+      var pickedProviderMember = false;
+      if (selectedProfile != null &&
+          _providerCompatibilityError(selectedProfile, startupSelection) !=
+              null) {
+        final member = await _chooseManualProviderMember(
+          selectedProfile,
+          startupSelection,
+        );
+        if (!_manualRuntimeStartCurrent(startGeneration)) return;
+        if (member == null) {
+          _runtimeIntent.clearRuntimeDesired();
+          setState(() => _setConnectionPhase(AppConnectionPhase.idle));
+          return;
+        }
+        _selectProxy(member, prepareConfigSnapshot: false);
+        if (_selectedProxyTag != member) {
+          _runtimeIntent.clearRuntimeDesired();
+          setState(() => _setConnectionPhase(AppConnectionPhase.idle));
+          return;
+        }
+        pickedProviderMember = true;
+      }
 
       final granted = await _singboxRuntime.prepareVpn(
         requiresVpn: Platform.isWindows
@@ -4923,44 +4963,60 @@ class _MeowClientState extends ConsumerState<MeowClient>
         return;
       }
 
-      await _synchronizeSelectedProxyBeforeStart();
-      if (!_manualRuntimeStartCurrent(startGeneration)) {
-        return;
-      }
-      setState(() {
-        _setConnectionPhase(AppConnectionPhase.configuring);
-      });
-
-      build = await _configCoordinator.buildCurrentSingboxConfigInBackground(
-        returnConfig: true,
-        // Native service startup parses and validates the same staged config
-        // before owning a runtime. Avoid parsing a large profile twice on a
-        // cold/manual start; reload paths still preflight before replacement.
-        validateConfig: false,
-      );
-      if (!_manualRuntimeStartCurrent(startGeneration)) {
-        if (build != null) {
-          _configCoordinator.discardPreparedConfigCandidate(build);
+      while (true) {
+        await _synchronizeSelectedProxyBeforeStart();
+        if (!_manualRuntimeStartCurrent(startGeneration)) {
+          return;
         }
-        return;
-      }
-      if (build == null) {
-        _runtimeIntent.clearRuntimeDesired();
-        setState(() {
-          _setConnectionPhase(AppConnectionPhase.idle);
-        });
-        return;
-      }
-      final activeProfile = _activeSubscription;
-      if (activeProfile != null &&
-          _showUnsupportedProviderProfile(
-            activeProfile,
-            _selectedProxyTag,
-            noUsableRoute: build.selectorDefaultTag == xrayProfileRejectTag,
-          )) {
+        setState(() => _setConnectionPhase(AppConnectionPhase.configuring));
+
+        build = await _configCoordinator.buildCurrentSingboxConfigInBackground(
+          returnConfig: true,
+          // Native service startup validates the staged config. Avoid parsing
+          // it twice on manual start; reloads still preflight replacements.
+          validateConfig: false,
+        );
+        if (!_manualRuntimeStartCurrent(startGeneration)) {
+          if (build != null) {
+            _configCoordinator.discardPreparedConfigCandidate(build);
+          }
+          return;
+        }
+        if (build == null) {
+          _runtimeIntent.clearRuntimeDesired();
+          setState(() => _setConnectionPhase(AppConnectionPhase.idle));
+          return;
+        }
+        final activeProfile = _activeSubscription;
+        if (build.selectorDefaultTag != xrayProfileRejectTag &&
+            (activeProfile == null ||
+                _providerCompatibilityError(activeProfile, _selectedProxyTag) ==
+                    null)) {
+          break;
+        }
         _configCoordinator.discardPreparedConfigCandidate(build);
+        build = null;
+
+        if (pickedProviderMember || activeProfile == null) {
+          _runtimeIntent.clearRuntimeDesired();
+          setState(() => _setConnectionPhase(AppConnectionPhase.failed));
+          _showAppSnackBar(_vpnStartFailedMessage);
+          return;
+        }
+        final member = await _chooseManualProviderMember(
+          activeProfile,
+          _selectedProxyTag,
+        );
+        if (!_manualRuntimeStartCurrent(startGeneration)) return;
+        if (member != null) {
+          _selectProxy(member, prepareConfigSnapshot: false);
+          if (_selectedProxyTag == member) {
+            pickedProviderMember = true;
+            continue;
+          }
+        }
         _runtimeIntent.clearRuntimeDesired();
-        setState(() => _setConnectionPhase(AppConnectionPhase.failed));
+        setState(() => _setConnectionPhase(AppConnectionPhase.idle));
         return;
       }
       if (!_applyStartupValidationResult(build, 'manual start')) {
@@ -5123,41 +5179,123 @@ class _MeowClientState extends ConsumerState<MeowClient>
     _configCoordinator.cancelPendingWork(reason: reason);
   }
 
-  bool _showUnsupportedProviderProfile(
+  String? _providerCompatibilityError(Subscription subscription, String tag) =>
+      SingboxConfigBuilder.xrayProfileCompatibilityError(
+        subscription,
+        tag,
+        _latencyCoordinator.capabilities,
+      );
+
+  bool _providerMemberPickerOpen = false;
+
+  Future<String?> _chooseManualProviderMember(
     Subscription subscription,
-    String tag, {
-    bool noUsableRoute = false,
-  }) {
-    final reason =
-        SingboxConfigBuilder.xrayProfileCompatibilityError(
-          subscription,
-          tag,
-          _latencyCoordinator.capabilities,
-        ) ??
-        (noUsableRoute ? 'Profile has no usable proxy route' : null);
-    if (reason == null) return false;
+    String tag,
+  ) async {
+    final context = _navigatorKey.currentContext;
+    final l10n = _currentLocalizations;
+    if (context == null || l10n == null || _providerMemberPickerOpen) {
+      return null;
+    }
+    final profile = providerProfileForSelection(subscription.groups, tag);
     AppLogStore.warning(
       'proxy',
-      'Provider profile selection unavailable: $reason',
+      'Provider profile selection unavailable: '
+          '${_providerCompatibilityError(subscription, tag) ?? 'no usable proxy route'}',
     );
-    _showAppSnackBar(
-      AppLocalizations.of(context).subscriptionProviderProfileUnsupported,
-    );
-    return true;
+    if (profile == null) {
+      _showAppSnackBar(l10n.subscriptionProviderProfileUnsupported);
+      return null;
+    }
+    final tags = profile.outboundTags.toSet();
+    final excluded = _userExcludedTags;
+    final members = subscription.outbounds
+        .where((outbound) {
+          return tags.contains(outbound.tag) &&
+              isConcreteSubscriptionServer(outbound) &&
+              !excluded.contains(outbound.tag);
+        })
+        .toList(growable: false);
+    if (members.isEmpty) {
+      _showAppSnackBar(l10n.subscriptionProviderProfileUnsupported);
+      return null;
+    }
+    final generation = _proxySelection.generation;
+    final revision = subscription.payloadRevision;
+    _providerMemberPickerOpen = true;
+    try {
+      final member = await showDialog<String>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(profile.name),
+          content: SizedBox(
+            width: 360,
+            height: 320,
+            child: ListView.builder(
+              itemCount: members.length + 1,
+              itemBuilder: (context, index) {
+                if (index == 0) {
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Text(l10n.subscriptionProviderManualNodeHint),
+                  );
+                }
+                final server = members[index - 1];
+                final summary = _displaySummaryForOutbound(server);
+                return ListTile(
+                  title: Text(summary.displayName),
+                  subtitle: Text(
+                    _hideServerIp ? summary.protocolLabel : summary.detailText,
+                  ),
+                  onTap: () => Navigator.pop(context, server.tag),
+                );
+              },
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(l10n.cancel),
+            ),
+          ],
+        ),
+      );
+      return member != null &&
+              mounted &&
+              subscription.id == _activeSubscription?.id &&
+              revision == _activeSubscription?.payloadRevision &&
+              _proxySelection.isCurrentGeneration(generation) &&
+              !_userExcludedTags.contains(member)
+          ? member
+          : null;
+    } finally {
+      _providerMemberPickerOpen = false;
+    }
   }
 
-  void _selectProxy(String tag) {
+  void _selectProxy(String tag, {bool prepareConfigSnapshot = true}) {
     if (_userExcludedTags.contains(tag)) return;
     final activeSubscription = _activeSubscription;
     if (activeSubscription == null ||
-        _proxySelection.pendingRuntimeSelectTag == tag ||
-        (!Platform.isAndroid &&
-            _selectedProxyTag == tag &&
-            !_proxySelection.hasPendingRuntimeSelection &&
-            !_proxySelection.runtimeSelectionUnconfirmed)) {
+        _proxySelection.pendingRuntimeSelectTag == tag) {
       return;
     }
-    if (_showUnsupportedProviderProfile(activeSubscription, tag)) return;
+    if (_providerCompatibilityError(activeSubscription, tag) != null) {
+      unawaited(() async {
+        final member = await _chooseManualProviderMember(
+          activeSubscription,
+          tag,
+        );
+        if (member != null) _selectProxy(member);
+      }());
+      return;
+    }
+    if (!Platform.isAndroid &&
+        _selectedProxyTag == tag &&
+        !_proxySelection.hasPendingRuntimeSelection &&
+        !_proxySelection.runtimeSelectionUnconfirmed) {
+      return;
+    }
 
     final previousTag = _selectedProxyTag;
     final previousPendingTag = _proxySelection.pendingRuntimeSelectTag;
@@ -5232,7 +5370,10 @@ class _MeowClientState extends ConsumerState<MeowClient>
             generation: selectionGeneration,
             // The probe owns the current config file until the VPN handoff.
             // Persist selection metadata now; the VPN build below includes it.
-            prepareConfigSnapshot: !selectInRuntime && !_offlineProbeRunning,
+            prepareConfigSnapshot:
+                prepareConfigSnapshot &&
+                !selectInRuntime &&
+                !_offlineProbeRunning,
           ),
         ),
       );
@@ -5891,12 +6032,9 @@ class _MeowClientState extends ConsumerState<MeowClient>
         'Proxy pin write failed: ${error.runtimeType}',
       );
     }
-    if (mounted && _activeProfileId == profile.id) {
-      AppNotice.show(
-        context,
-        AppLocalizations.of(context).proxyPinFailed,
-        tone: AppNoticeTone.error,
-      );
+    final l10n = _currentLocalizations;
+    if (mounted && _activeProfileId == profile.id && l10n != null) {
+      _showAppSnackBar(l10n.proxyPinFailed, tone: AppNoticeTone.error);
     }
     return false;
   }

@@ -127,6 +127,10 @@ class AppLocalizationsRu extends AppLocalizations {
       'Ядро VPN не поддерживает правила маршрутизации этого профиля.';
 
   @override
+  String get subscriptionProviderManualNodeHint =>
+      'В профиле есть несовместимые правила маршрутизации или автовыбора. Выбери сервер для ручного подключения по правилам Etonify.';
+
+  @override
   String get subscriptionAdvancedSettings => 'Дополнительные настройки';
 
   @override

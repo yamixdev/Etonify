@@ -19,6 +19,7 @@ import 'package:meow_client/features/home/traffic_dashboard_page.dart';
 import 'package:meow_client/features/proxies/proxies_page.dart';
 import 'package:meow_client/logging/app_log_store.dart';
 import 'package:meow_client/models/subscription.dart';
+import 'package:meow_client/models/xray_provider_profile.dart';
 import 'package:meow_client/singbox/libbox_capabilities.dart';
 import 'package:meow_client/singbox/singbox_runtime.dart';
 
@@ -265,6 +266,216 @@ void main() {
           .setMockMethodCallHandler(MethodChannel(name), null);
     }
   });
+
+  testWidgets('a stale pin request shows a notice instead of throwing', (
+    tester,
+  ) async {
+    runtime.running = false;
+    final state = AppSettingsController()
+        .toState(
+          onboardingCompleted: true,
+          acceptedLegalVersion: '0.2.1',
+          acceptedLegalAtMillis: 1,
+          activeProfileId: _subscription.id,
+          selectedProxyTag: _subscription.selectedProxyTag,
+        )
+        .copyWith(
+          localeCode: 'en',
+          autoConnectOnLaunch: false,
+          autoCheckNoticeAcknowledged: true,
+          hwidDefaultNoticeShown: true,
+          homeNavigationMode: HomeNavigationMode.tabs,
+        );
+    final container = ProviderContainer(
+      overrides: [singboxRuntimeProvider.overrideWithValue(runtime)],
+    );
+    addTearDown(container.dispose);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MeowClient(store: MemoryAppSettingsStore(state)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    container
+        .read(subscriptionCatalogProvider.notifier)
+        .replace(
+          subscriptions: [_subscription],
+          activeProfileId: _subscription.id,
+          selectedProxyTag: _subscription.selectedProxyTag,
+        );
+    await tester.pumpAndSettle();
+    final home = tester.widget<HomePage>(find.byType(HomePage));
+    home.actions.openProxies!();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    final proxies = tester.widget<ProxiesPage>(find.byType(ProxiesPage));
+
+    expect(
+      await proxies.onProxyPinChanged!('removed-by-refresh', true),
+      isFalse,
+    );
+    await tester.pump();
+    expect(
+      find.text('Could not save the pin. The server may have changed.'),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 16));
+  });
+
+  for (final rejectedDuringBuild in [false, true]) {
+    testWidgets(
+      'unusable provider offers manual selection '
+      '${rejectedDuringBuild ? 'after building the config' : 'before VPN setup'}',
+      (tester) async {
+        final group = SubscriptionGroup(
+          tag: 'provider',
+          name: 'Provider auto',
+          outboundTags: ['test'],
+          config: {
+            xrayProfileKey: true,
+            if (!rejectedDuringBuild)
+              xrayProfileUnsupportedKey: 'unsupported domain route data',
+            xrayProfileDefaultKey: rejectedDuringBuild
+                ? 'empty-balancer'
+                : 'test',
+          },
+        );
+        final subscription = _subscription.copyWith(
+          groups: [
+            group,
+            if (rejectedDuringBuild)
+              const SubscriptionGroup(
+                tag: 'empty-balancer',
+                name: 'Empty balancer',
+                type: 'leastping',
+                outboundTags: [],
+                config: {xrayProfileBalancerKey: true, '_group_only': true},
+              ),
+          ],
+          selectedProxyTag: group.tag,
+        );
+        runtime.running = false;
+        runtime.prepareGate = Completer<bool>()..complete(true);
+        final state = AppSettingsController()
+            .toState(
+              onboardingCompleted: true,
+              acceptedLegalVersion: '0.2.1',
+              acceptedLegalAtMillis: 1,
+              activeProfileId: subscription.id,
+              selectedProxyTag: group.tag,
+            )
+            .copyWith(
+              localeCode: 'en',
+              autoConnectOnLaunch: false,
+              autoCheckNoticeAcknowledged: true,
+              hwidDefaultNoticeShown: true,
+              homeNavigationMode: HomeNavigationMode.tabs,
+            );
+        final container = ProviderContainer(
+          overrides: [singboxRuntimeProvider.overrideWithValue(runtime)],
+        );
+        addTearDown(container.dispose);
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MeowClient(store: MemoryAppSettingsStore(state)),
+          ),
+        );
+        await tester.pumpAndSettle();
+        container
+            .read(subscriptionCatalogProvider.notifier)
+            .replace(
+              subscriptions: [subscription],
+              activeProfileId: subscription.id,
+              selectedProxyTag: group.tag,
+            );
+        await tester.pumpAndSettle();
+
+        Future<void> start() => container
+            .read(vpnLifecycleCommandsProvider)
+            .toggle(source: 'test.provider_start');
+        final picker = find.byType(AlertDialog);
+        Future<void> pumpUntil(bool Function() condition) async {
+          for (var i = 0; i < 150 && !condition(); i++) {
+            await tester.pump(const Duration(milliseconds: 250));
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 20)),
+            );
+          }
+          expect(
+            condition(),
+            isTrue,
+            reason: AppLogStore.entries.value.reversed
+                .take(20)
+                .map((entry) => '${entry.title}: ${entry.message}')
+                .join('\n'),
+          );
+          await tester.pump(const Duration(milliseconds: 250));
+        }
+
+        var cancelled = false;
+        unawaited(start().then((_) => cancelled = true));
+        await pumpUntil(() => picker.evaluate().isNotEmpty);
+        expect(
+          find.descendant(of: picker, matching: find.text('Provider auto')),
+          findsOneWidget,
+        );
+        final preflightCalls = rejectedDuringBuild ? 1 : 0;
+        expect(runtime.prepareCalls, preflightCalls);
+        await tester.tap(
+          find.descendant(of: picker, matching: find.text('Cancel')),
+        );
+        await pumpUntil(() => cancelled && picker.evaluate().isEmpty);
+        expect(
+          container.read(subscriptionCatalogProvider).selectedProxyTag,
+          group.tag,
+        );
+
+        if (!rejectedDuringBuild) {
+          tester.widget<HomePage>(find.byType(HomePage)).actions.openProxies!();
+          final profileRow = find
+              .descendant(
+                of: find.byType(ProxiesPage),
+                matching: find.text('Provider auto'),
+              )
+              .hitTestable();
+          await pumpUntil(() => profileRow.evaluate().isNotEmpty);
+          await tester.tap(profileRow.last);
+          await pumpUntil(() => picker.evaluate().isNotEmpty);
+          expect(runtime.prepareCalls, 0);
+          await tester.tap(
+            find.descendant(of: picker, matching: find.text('Cancel')),
+          );
+          await pumpUntil(() => picker.evaluate().isEmpty);
+        }
+
+        var confirmed = false;
+        unawaited(start().then((_) => confirmed = true));
+        final node = find.descendant(
+          of: picker,
+          matching: find.text('Test server'),
+        );
+        await pumpUntil(() => node.evaluate().isNotEmpty);
+        await tester.tap(node);
+        await pumpUntil(() => confirmed);
+        expect(runtime.prepareCalls, preflightCalls + 1);
+        expect(runtime.startCalls, 1);
+        expect(
+          container.read(subscriptionCatalogProvider).selectedProxyTag,
+          'test',
+        );
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(seconds: 16));
+        var storageClosed = false;
+        unawaited(SubscriptionStore.close().then((_) => storageClosed = true));
+        await pumpUntil(() => storageClosed);
+      },
+    );
+  }
 
   for (final (scenario, legacy, changeSelection) in [
     ('checks exactly the selected proxy', false, false),

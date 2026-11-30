@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:crypto/crypto.dart';
@@ -65,6 +66,8 @@ class SubscriptionStore {
   static const _legacySummaryBoxName = 'subscription_summaries';
   static const _storageSchemaVersionKey = '__etonify_storage_schema_version__';
   static const _storageSchemaVersion = 2;
+  // Increment when stored Xray profiles need to be parsed with new rules.
+  static const _providerProfileParserVersion = 2;
   static const _localFileImportScheme = 'meow-file';
   static Box<dynamic>? _metaBox;
   static LazyBox<dynamic>? _payloadBox;
@@ -1316,6 +1319,7 @@ class SubscriptionStore {
         rawContent: result.rawContent,
         outbounds: outbounds,
         groups: payload.groups,
+        providerProfileParserVersion: _providerProfileParserVersion,
         urlTestConfig: const UrlTestConfig(),
         info: result.headerInfo.copyWith(
           happCryptoLink:
@@ -1499,6 +1503,7 @@ class SubscriptionStore {
       rawContent: emptyList ? '' : content,
       outbounds: outbounds,
       groups: groups,
+      providerProfileParserVersion: _providerProfileParserVersion,
       urlTestConfig: const UrlTestConfig(),
     );
 
@@ -1784,6 +1789,11 @@ class SubscriptionStore {
       rawContent: primary.rawContent,
       outbounds: preserved,
       groups: composed.groups,
+      providerProfileParserVersion: refreshedSources.fold<int>(
+        _providerProfileParserVersion,
+        (version, source) =>
+            min(version, source.snapshot.providerProfileParserVersion),
+      ),
       lastUpdated: refreshedSources.fold<int>(
         0,
         (v, s) => s.lastUpdated > v ? s.lastUpdated : v,
@@ -2032,6 +2042,7 @@ class SubscriptionStore {
         rawContent: download.rawContent,
         outbounds: _preserveUserState(old.outbounds, download.outbounds),
         groups: download.groups,
+        providerProfileParserVersion: _providerProfileParserVersion,
         lastUpdated: attemptedAt,
         info: header.copyWith(
           customUserAgent: old.info?.customUserAgent,
@@ -2423,7 +2434,7 @@ class SubscriptionStore {
         rawContent: result.rawContent,
         outbounds: preservedOutbounds,
         groups: payload.groups,
-        providerProfilesMigrated: true,
+        providerProfileParserVersion: _providerProfileParserVersion,
         autoRefreshMinutes:
             !existing.autoRefreshOverridden &&
                 result.headerInfo.updateIntervalHours != null
@@ -2485,22 +2496,27 @@ class SubscriptionStore {
         sample.contains('"protocol"');
   }
 
-  static bool _hasImportedXrayProfiles(Iterable<SubscriptionGroup> groups) =>
-      groups.any((group) => group.config[xrayProfileKey] == true);
+  static bool _shouldReparseStoredProviderProfile(Subscription subscription) =>
+      subscription.providerProfileParserVersion <
+          _providerProfileParserVersion &&
+      subscription.rawContent.trim().isNotEmpty &&
+      (_couldContainLegacyXray(subscription.rawContent) ||
+          subscription.groups.any(
+            (group) => group.config[xrayProfileKey] == true,
+          ));
 
   static bool _needsProviderProfileMigration(Subscription subscription) {
-    if (subscription.providerProfilesMigrated || subscription.isLocalList) {
+    if (subscription.providerProfileParserVersion >=
+            _providerProfileParserVersion ||
+        subscription.isLocalList) {
       return false;
     }
     if (subscription.sources.isNotEmpty) {
       return subscription.sources.any(
-        (source) =>
-            _couldContainLegacyXray(source.snapshot.rawContent) &&
-            !_hasImportedXrayProfiles(source.snapshot.groups),
+        (source) => _shouldReparseStoredProviderProfile(source.snapshot),
       );
     }
-    return _couldContainLegacyXray(subscription.rawContent) &&
-        !_hasImportedXrayProfiles(subscription.groups);
+    return _shouldReparseStoredProviderProfile(subscription);
   }
 
   /// Upgrades the subscription payload before capturing a runtime snapshot.
@@ -2508,9 +2524,11 @@ class SubscriptionStore {
     final metadata = getMetadata(id);
     if (metadata == null ||
         metadata.isLocalList ||
-        metadata.providerProfilesMigrated ||
+        metadata.providerProfileParserVersion >=
+            _providerProfileParserVersion ||
         _checkedProviderProfileRevisions[id] == metadata.payloadRevision ||
-        !metadata.hasRawPayload) {
+        (!metadata.hasRawPayload &&
+            !metadata.sources.any((source) => source.snapshot.hasRawPayload))) {
       return;
     }
     final subscription = await _getInBackground(id);
@@ -2520,6 +2538,10 @@ class SubscriptionStore {
   static Future<Subscription> _migrateProviderProfiles(
     Subscription subscription,
   ) async {
+    if (_checkedProviderProfileRevisions[subscription.id] ==
+        subscription.payloadRevision) {
+      return subscription;
+    }
     if (!_needsProviderProfileMigration(subscription)) {
       _checkedProviderProfileRevisions[subscription.id] =
           subscription.payloadRevision;
@@ -2528,16 +2550,23 @@ class SubscriptionStore {
     final key = '${subscription.id}:${subscription.payloadRevision}';
     final migration = _providerProfileMigrations.putIfAbsent(key, () async {
       try {
-        return await _reparseSnapshot(
+        final migrated = await _reparseSnapshot(
           subscription,
           migrateProviderProfiles: true,
         );
+        _checkedProviderProfileRevisions[migrated.id] =
+            migrated.payloadRevision;
+        return migrated;
       } on StateError {
         // The user or a concurrent refresh may already have stored a new revision.
         return await _getInBackground(subscription.id) ?? subscription;
       } on SubscriptionContentException {
+        _checkedProviderProfileRevisions[subscription.id] =
+            subscription.payloadRevision;
         return subscription;
       } on XrayImportException {
+        _checkedProviderProfileRevisions[subscription.id] =
+            subscription.payloadRevision;
         return subscription;
       }
     });
@@ -2563,8 +2592,7 @@ class SubscriptionStore {
           >{};
       for (final source in existingBeforeParse.sources) {
         if (migrateProviderProfiles &&
-            (!_couldContainLegacyXray(source.snapshot.rawContent) ||
-                _hasImportedXrayProfiles(source.snapshot.groups))) {
+            !_shouldReparseStoredProviderProfile(source.snapshot)) {
           continue;
         }
         final result = await SubscriptionParser.parseInBackground(
@@ -2579,6 +2607,10 @@ class SubscriptionStore {
           providerName: source.name,
         );
         if (!_hasUsableOutbounds(payload.outbounds)) {
+          if (migrateProviderProfiles) {
+            // Keep the saved data for this source and migrate the other sources.
+            continue;
+          }
           throw payload.warning ??
               const SubscriptionContentException(
                 SubscriptionContentFailureKind.noUsableProxies,
@@ -2595,6 +2627,7 @@ class SubscriptionStore {
             current.payloadRevision != existingBeforeParse.payloadRevision) {
           throw StateError('Profile changed while reparsing');
         }
+        if (parsed.isEmpty) return current;
         final sources = current.sources
             .map(
               (s) => !parsed.containsKey(s.id)
@@ -2606,17 +2639,13 @@ class SubscriptionStore {
                           parsed[s.id]!.outbounds,
                         ),
                         groups: parsed[s.id]!.groups,
+                        providerProfileParserVersion:
+                            _providerProfileParserVersion,
                       ),
                     ),
             )
             .toList();
-        final merged = await _composeSources(current, sources);
-        return _saveUnlocked(
-          merged.copyWith(
-            providerProfilesMigrated:
-                migrateProviderProfiles || current.providerProfilesMigrated,
-          ),
-        );
+        return _saveUnlocked(await _composeSources(current, sources));
       });
     }
     final rawContent = existingBeforeParse.rawContent.trim();
@@ -2635,7 +2664,9 @@ class SubscriptionStore {
             existing.payloadRevision != existingBeforeParse.payloadRevision) {
           throw StateError('Profile changed while reparsing');
         }
-        final updated = existing.copyWith(providerProfilesMigrated: true);
+        final updated = existing.copyWith(
+          providerProfileParserVersion: _providerProfileParserVersion,
+        );
         await _saveMetadataUnlocked(updated);
         return updated;
       });
@@ -2679,8 +2710,7 @@ class SubscriptionStore {
       );
 
       final updated = existing.copyWith(
-        providerProfilesMigrated:
-            migrateProviderProfiles || existing.providerProfilesMigrated,
+        providerProfileParserVersion: _providerProfileParserVersion,
         selectedProxyTag: _selectedProxyTagForOutbounds(
           preservedOutbounds,
           preferredTag: existing.selectedProxyTag,

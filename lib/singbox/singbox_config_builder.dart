@@ -191,11 +191,15 @@ class SingboxConfigBuilder {
     final usableProxyTags = visibleOutboundTags.difference(blockedTags);
     final configuredGroups =
         activeSubscription?.groups ?? const <SubscriptionGroup>[];
+    final providerProfiles = configuredGroups.where(
+      (group) => group.config[xrayProfileKey] == true,
+    );
+    final reachable = providerProfiles.isEmpty
+        ? const <String>{}
+        : _proxyReachableTags(usableProxyTags, groupOutbounds);
     final unavailableProfiles = {
-      for (final group in configuredGroups)
-        if (group.config[xrayProfileKey] == true &&
-            !_hasProxyRoute(group.tag, usableProxyTags, groupOutbounds))
-          group.tag,
+      for (final group in providerProfiles)
+        if (!reachable.contains(group.tag)) group.tag,
     };
     final selectionCatalog = ProxySelectionCatalog(outbounds, visibleGroups);
     final selectableOutboundTags = selectionCatalog.standaloneOutbounds
@@ -289,9 +293,10 @@ class SingboxConfigBuilder {
     final adBlockAllowActive =
         adBlockActive && _validRuleSetPath(adBlockAllowRuleSetPath);
     final configuredSelection = blockedTags.contains(selectedProxyTag)
-        ? activeSubscription!.concreteServerTags.firstWhere(
-            (tag) => !blockedTags.contains(tag),
-          )
+        ? activeSubscription?.concreteServerTags
+                  .where(usableProxyTags.contains)
+                  .firstOrNull ??
+              ''
         : selectedProxyTag;
     final aliases = proxySelectionAliases(configuredGroups);
     final explicitProfileUnavailable =
@@ -1152,35 +1157,33 @@ class SingboxConfigBuilder {
     };
   }
 
-  static bool _hasProxyRoute(
-    String start,
+  static Set<String> _proxyReachableTags(
     Set<String> usableProxyTags,
     Map<String, Map<String, dynamic>> groupOutbounds,
   ) {
-    final pending = [start];
-    final visited = <String>{};
-    while (pending.isNotEmpty) {
-      final tag = pending.removeLast();
-      if (!visited.add(tag)) continue;
-      if (usableProxyTags.contains(tag)) return true;
-      final group = groupOutbounds[tag];
-      if (group == null) continue;
-      if (group['outbounds'] case final List<dynamic> members) {
-        pending.addAll(members.whereType<String>());
-      }
-      if (group['fallback'] case final String fallback) pending.add(fallback);
-      if (group['default'] case final String defaultTag) {
-        pending.add(defaultTag);
-      }
-      if (group['rules'] case final List<dynamic> rules) {
-        for (final rule in rules.whereType<Map<String, dynamic>>()) {
-          if (rule['outbound'] case final String outbound) {
-            pending.add(outbound);
-          }
-        }
+    final parents = <String, List<String>>{};
+    for (final MapEntry(key: tag, value: group) in groupOutbounds.entries) {
+      final targets = <String>{
+        if (group['outbounds'] case final List<dynamic> members)
+          ...members.whereType<String>(),
+        if (group['fallback'] case final String fallback) fallback,
+        if (group['default'] case final String defaultTag) defaultTag,
+        if (group['rules'] case final List<dynamic> rules)
+          for (final rule in rules.whereType<Map<String, dynamic>>())
+            if (rule['outbound'] case final String outbound) outbound,
+      };
+      for (final target in targets) {
+        parents.putIfAbsent(target, () => []).add(tag);
       }
     }
-    return false;
+    final reachable = {...usableProxyTags};
+    final pending = usableProxyTags.toList();
+    while (pending.isNotEmpty) {
+      for (final parent in parents[pending.removeLast()] ?? const <String>[]) {
+        if (reachable.add(parent)) pending.add(parent);
+      }
+    }
+    return reachable;
   }
 
   Map<String, dynamic> _buildXrayBalancerOutbound(
@@ -1237,11 +1240,7 @@ class SingboxConfigBuilder {
     String tag,
     LibboxCapabilities capabilities,
   ) {
-    final group = subscription.groups.where((candidate) {
-      if (candidate.config[xrayProfileKey] != true) return false;
-      final aliases = candidate.config[xrayProfileSelectionAliasesKey];
-      return candidate.tag == tag || (aliases is List && aliases.contains(tag));
-    }).firstOrNull;
+    final group = providerProfileForSelection(subscription.groups, tag);
     if (group == null) return null;
     if (group.config[xrayProfileUnsupportedKey] case final String error) {
       return error;

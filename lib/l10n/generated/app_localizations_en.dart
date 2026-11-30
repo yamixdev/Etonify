@@ -128,6 +128,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'The VPN core cannot apply the routing rules of this profile.';
 
   @override
+  String get subscriptionProviderManualNodeHint =>
+      'This profile has unsupported routing or balancing rules. Choose a server to connect manually using Etonify’s routing rules.';
+
+  @override
   String get subscriptionAdvancedSettings => 'Advanced settings';
 
   @override

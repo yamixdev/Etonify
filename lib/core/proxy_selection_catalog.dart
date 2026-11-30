@@ -140,6 +140,27 @@ Map<String, String> proxySelectionAliases(Iterable<SubscriptionGroup> groups) {
   return aliases;
 }
 
+SubscriptionGroup? providerProfileForSelection(
+  Iterable<SubscriptionGroup> groups,
+  String tag,
+) {
+  final profiles = groups.where(
+    (group) => group.config[xrayProfileKey] == true,
+  );
+  final exact = profiles.where((group) => group.tag == tag).firstOrNull;
+  if (exact != null) return exact;
+  SubscriptionGroup? matchingProfile;
+  for (final group in profiles) {
+    final aliases = group.config[xrayProfileSelectionAliasesKey];
+    if (aliases is! List || !aliases.contains(tag)) continue;
+    if (matchingProfile != null && matchingProfile.tag != group.tag) {
+      return null;
+    }
+    matchingProfile = group;
+  }
+  return matchingProfile;
+}
+
 /// Non-proxy dependencies of native selectors; never server-list candidates.
 Map<String, Map<String, dynamic>> providerDirectOutbounds(
   Iterable<SubscriptionGroup> groups,
