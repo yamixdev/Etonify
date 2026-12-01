@@ -108,7 +108,12 @@ ProxyListPresentation buildProxyListPresentation(
     runtimeStateFor: (tag) => input.runtimeStates[tag],
   );
   if (input.groupMembers) {
-    final entries = [for (final item in items) ProxyListEntry.tile(item)];
+    final entries = [
+      for (final item in items)
+        if (input.userPinnedTags.contains(item.tag)) ProxyListEntry.tile(item),
+      for (final item in items)
+        if (!input.userPinnedTags.contains(item.tag)) ProxyListEntry.tile(item),
+    ];
     return ProxyListPresentation(items, entries, {
       for (var i = 0; i < entries.length; i++) entries[i].key: i,
     }, timer.elapsed);

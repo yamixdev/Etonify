@@ -133,6 +133,9 @@ void main() {
       expect(find.text('Автовыбор · 3 прокси'), findsOneWidget);
       await tester.longPress(find.text(group.displayName));
       await tester.pumpAndSettle();
+      expect(find.text('Закрепить сервер'), findsOneWidget);
+      await tester.tap(find.text('Показать серверы'));
+      await tester.pumpAndSettle();
       expect(
         find.byKey(const ValueKey('proxy-group-sheet-surface')),
         findsOneWidget,

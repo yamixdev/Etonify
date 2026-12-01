@@ -782,10 +782,10 @@ class AppLocalizationsRu extends AppLocalizations {
   String get proxyInTitle => 'Прокси-вход';
 
   @override
-  String get dnsDirectTitle => 'Напрямую';
+  String get dnsDirectTitle => 'DNS для прямого трафика';
 
   @override
-  String get dnsProxyTitle => 'Через прокси';
+  String get dnsProxyTitle => 'DNS для трафика через прокси';
 
   @override
   String get aboutSectionTitle => 'О приложении';
@@ -2152,18 +2152,19 @@ class AppLocalizationsRu extends AppLocalizations {
   String get dnsProtectionTitle => 'Защита';
 
   @override
-  String get dnsSecureOnlyTitle => 'Только защищённый DNS';
+  String get dnsSecureOnlyTitle => 'Только шифрованный DNS';
 
   @override
   String get dnsSecureOnlySubtitle =>
-      'Разрешить только DoH и DoT. DNS устройства, UDP и TCP не используются.';
+      'Запросы трафика идут по DoH или DoT. Обычные серверы заменятся шифрованными. Для поиска адресов серверов может использоваться системный DNS.';
 
   @override
-  String get dnsDirectThroughProxyTitle => 'Прямой DNS через прокси';
+  String get dnsDirectThroughProxyTitle =>
+      'Отправлять прямые DNS-запросы через прокси';
 
   @override
   String get dnsDirectThroughProxySubtitle =>
-      'DNS прямых маршрутов идёт через прокси, а сайты подключаются напрямую.';
+      'Если выбран прокси, через него пойдёт DNS для прямых маршрутов. Сайты открываются напрямую. Региональные правила могут выбрать отдельный DNS-сервер.';
 
   @override
   String get dnsSystemProxyUnavailable =>
@@ -3282,7 +3283,7 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get experimentalFakeIpSubtitle =>
-      'Ускоряет обработку доменов внутри VPN TUN. Некоторые приложения могут быть несовместимы.';
+      'Подставляет временные IP-адреса, чтобы VPN мог направлять соединения по доменам. Некоторые приложения могут быть несовместимы.';
 
   @override
   String get experimentalFakeIpUnavailableSubtitle =>
@@ -3765,13 +3766,14 @@ class AppLocalizationsRu extends AppLocalizations {
   String get routingRuleFilesSourceTitle => 'Источник';
 
   @override
-  String get routingRuleFilesVersionTitle => 'Установленная версия';
+  String get routingRuleFilesVersionTitle => 'Установленный релиз RunetFreedom';
 
   @override
-  String get routingRuleFilesLatestVersionTitle => 'Последний релиз';
+  String get routingRuleFilesLatestVersionTitle =>
+      'Последний релиз RunetFreedom';
 
   @override
-  String get routingRuleFilesCheckAction => 'Проверить версию';
+  String get routingRuleFilesCheckAction => 'Проверить релиз RunetFreedom';
 
   @override
   String get routingRuleFilesPartialUpdate =>
@@ -4124,4 +4126,21 @@ class AppLocalizationsRu extends AppLocalizations {
   @override
   String get localListContentRequired =>
       'Вставьте ссылки на прокси или конфигурацию';
+
+  @override
+  String get dnsQuickResolvers => 'Быстрый выбор';
+
+  @override
+  String get dnsResolverInvalid =>
+      'Введи адрес DNS или URL с udp://, tcp://, tls:// или https://.';
+
+  @override
+  String get dnsResolverEncryptedRequired =>
+      'Введи адрес DoH (https://) или DoT (tls://).';
+
+  @override
+  String get routingRuleFilesLastFullCheck => 'Последнее полное обновление';
+
+  @override
+  String get routingRuleFilesPartialTitle => 'Часть ресурсов не обновилась';
 }

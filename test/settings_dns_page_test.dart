@@ -45,12 +45,11 @@ Widget _dnsSettingsApp({
   );
 }
 
-Finder _directResolverField() {
-  return find.byWidgetPredicate(
-    (widget) => widget is TextField && widget.decoration?.hintText == '1.1.1.1',
-    description: 'direct DNS resolver field',
-  );
-}
+Finder _directResolverField() =>
+    find.byKey(const ValueKey('dns-resolver-input'));
+
+final _directTile = find.byKey(const ValueKey('dns-edit-direct'));
+final _proxyTile = find.byKey(const ValueKey('dns-edit-proxy'));
 
 void main() {
   testWidgets('Fake IP is available in DNS with compatibility guard', (
@@ -123,7 +122,7 @@ void main() {
     await tester.tap(find.byIcon(Icons.shield_rounded));
     await tester.pumpAndSettle();
     expect(find.text('Cloudflare DoT'), findsOneWidget);
-    expect(find.text('Device network'), findsNothing);
+    expect(find.widgetWithText(ChoiceChip, 'Device network'), findsNothing);
   });
 
   testWidgets('system DNS disables proxy detour with an explanation', (
@@ -149,14 +148,23 @@ void main() {
     final switches = tester.widgetList<SwitchListTile>(
       find.byType(SwitchListTile),
     );
-    expect(switches.last.onChanged, isNull);
+    expect(
+      switches
+          .firstWhere(
+            (tile) =>
+                (tile.title as Text).data ==
+                'Send direct DNS queries through the proxy',
+          )
+          .onChanged,
+      isNull,
+    );
     expect(
       find.textContaining('System DNS cannot be sent through a proxy'),
       findsOneWidget,
     );
     await tester.tap(find.byIcon(Icons.shield_rounded));
     await tester.pumpAndSettle();
-    expect(find.text('Device network'), findsNothing);
+    expect(find.widgetWithText(ChoiceChip, 'Device network'), findsNothing);
   });
 
   testWidgets('DNS selectors use shared settings title styling', (
@@ -179,10 +187,12 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final resolver = find.text('Resolver').first;
-    final resolverText = tester.widget<Text>(resolver);
-    expect(resolverText.style?.fontSize, 16);
-    expect(resolverText.style?.fontWeight, FontWeight.w700);
+    final resolver = find.text('DNS for direct traffic').first;
+    final title = tester.widget<RichText>(
+      find.descendant(of: resolver, matching: find.byType(RichText)),
+    );
+    expect(title.text.style?.fontSize, 16);
+    expect(title.text.style?.fontWeight, FontWeight.w700);
     expect(tester.takeException(), isNull);
   });
 
@@ -204,7 +214,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final secureOnly = find.text('Encrypted DNS only');
+    final secureOnly = find.text('Use only encrypted DNS');
     await tester.ensureVisible(secureOnly);
     await tester.pumpAndSettle();
     final renderedTitle = tester.widget<RichText>(
@@ -216,7 +226,7 @@ void main() {
   });
 
   testWidgets(
-    'DNS draft survives parent rebuild and commits only when editing finishes',
+    'DNS draft survives parent rebuild, validates, saves or dismisses without writing',
     (tester) async {
       final harnessKey = GlobalKey<_DnsSettingsHarnessState>();
       final controller = AppSettingsController()
@@ -272,6 +282,9 @@ void main() {
         _dnsSettingsApp(harnessKey: harnessKey, container: container),
       );
 
+      expect(tester.widget<ListTile>(_proxyTile).onTap, isNotNull);
+      await tester.tap(_directTile);
+      await tester.pumpAndSettle();
       final field = _directResolverField();
       expect(field, findsOneWidget);
 
@@ -282,26 +295,35 @@ void main() {
 
       expect(tester.widget<TextField>(field).controller!.text, '8.8.8.8');
       expect(directResolverChanges, 0);
-
       await tester.testTextInput.receiveAction(TextInputAction.done);
       await tester.pump();
+      expect(directResolverChanges, 0);
 
-      expect(
-        container.read(appSettingsProvider).controller.dnsDirectResolver,
-        'udp://8.8.8.8',
-      );
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(controller.dnsDirectResolver, 'udp://8.8.8.8');
       expect(directResolverChanges, 1);
 
-      await tester.tap(field);
-      await tester.enterText(field, '9.9.9.9');
-      FocusManager.instance.primaryFocus?.unfocus();
-      await tester.pump();
+      await tester.tap(_directTile);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cloudflare DoT'));
+      expect(directResolverChanges, 1);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(controller.dnsDirectResolver, 'udp://8.8.8.8');
 
-      expect(
-        container.read(appSettingsProvider).controller.dnsDirectResolver,
-        'udp://9.9.9.9',
-      );
-      expect(directResolverChanges, 2);
+      await tester.tap(_directTile);
+      await tester.pumpAndSettle();
+      await tester.enterText(field, 'https://');
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Enter a DNS address'), findsOneWidget);
+      expect(directResolverChanges, 1);
+      await tester.tap(find.text('Cloudflare DoT'));
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(controller.dnsDirectPreset, 'cloudflare_dot');
+      expect(controller.dnsDirectResolver, defaultSecureDnsDirectResolver);
     },
   );
 
@@ -358,7 +380,7 @@ void main() {
       _dnsSettingsApp(harnessKey: harnessKey, container: container),
     );
 
-    final secureOnly = find.text('Encrypted DNS only');
+    final secureOnly = find.text('Use only encrypted DNS');
     await tester.ensureVisible(secureOnly);
     await tester.tap(secureOnly);
     await tester.pumpAndSettle();
@@ -374,6 +396,11 @@ void main() {
 
     expect(find.text('Cloudflare DoT'), findsOneWidget);
     expect(find.text('Cloudflare 1.1.1.1'), findsNothing);
-    expect(find.text('Device network'), findsNothing);
+    expect(find.widgetWithText(ChoiceChip, 'Device network'), findsNothing);
+    await tester.enterText(_directResolverField(), '8.8.8.8');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Enter a DoH'), findsOneWidget);
+    expect(controller.dnsDirectResolver, defaultSecureDnsDirectResolver);
   });
 }

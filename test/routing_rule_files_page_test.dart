@@ -102,23 +102,14 @@ void main() {
     expect(find.text('Источник'), findsOneWidget);
     expect(find.text('runetfreedom'), findsOneWidget);
     expect(find.byIcon(Icons.open_in_new_rounded), findsOneWidget);
-    expect(find.text('Установленная версия'), findsOneWidget);
+    expect(find.text('Установленный релиз RunetFreedom'), findsOneWidget);
     expect(find.text('Установлено наборов: 1 из 4'), findsOneWidget);
     expect(find.text('26.08.2026 16:35'), findsOneWidget);
     expect(find.text('Общий размер'), findsOneWidget);
     expect(find.text('0 B'), findsOneWidget);
-    final bundles = find.text('RunetFreedom');
-    await tester.scrollUntilVisible(bundles, 120);
-    expect(bundles, findsOneWidget);
-    for (final title in [
-      'Список прямых сервисов',
-      'Нейросети',
-      'Социальные сети',
-    ]) {
-      final bundle = find.text(title);
-      await tester.scrollUntilVisible(bundle, 120);
-      expect(bundle, findsOneWidget);
-    }
+    expect(find.text('Последнее полное обновление'), findsOneWidget);
+    expect(find.text('RunetFreedom'), findsNothing);
+    expect(find.text('Список прямых сервисов'), findsNothing);
     expect(find.byIcon(Icons.verified_rounded), findsNothing);
 
     await tester.pumpWidget(const SizedBox.shrink());
@@ -174,7 +165,7 @@ void main() {
         ),
       ),
     );
-    final check = find.text('Проверить версию');
+    final check = find.text('Проверить релиз RunetFreedom');
     await tester.ensureVisible(check);
     await tester.pump();
     await tester.tap(check);

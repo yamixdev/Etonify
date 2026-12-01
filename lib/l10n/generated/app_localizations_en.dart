@@ -782,10 +782,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get proxyInTitle => 'Proxy In';
 
   @override
-  String get dnsDirectTitle => 'Direct';
+  String get dnsDirectTitle => 'DNS for direct traffic';
 
   @override
-  String get dnsProxyTitle => 'Via proxy';
+  String get dnsProxyTitle => 'DNS for proxied traffic';
 
   @override
   String get aboutSectionTitle => 'About';
@@ -2155,18 +2155,19 @@ class AppLocalizationsEn extends AppLocalizations {
   String get dnsProtectionTitle => 'Protection';
 
   @override
-  String get dnsSecureOnlyTitle => 'Encrypted DNS only';
+  String get dnsSecureOnlyTitle => 'Use only encrypted DNS';
 
   @override
   String get dnsSecureOnlySubtitle =>
-      'Allow only DoH and DoT. Plain UDP, TCP and device DNS are not used.';
+      'Use DoH or DoT for traffic. Plain resolvers are replaced with encrypted presets. System DNS may still resolve server addresses.';
 
   @override
-  String get dnsDirectThroughProxyTitle => 'Direct DNS via proxy';
+  String get dnsDirectThroughProxyTitle =>
+      'Send direct DNS queries through the proxy';
 
   @override
   String get dnsDirectThroughProxySubtitle =>
-      'Protect DNS for direct routes while website traffic stays direct.';
+      'With a proxy selected, DNS for direct routes goes through it. Website connections stay direct. Regional rules can select a separate DNS server.';
 
   @override
   String get dnsSystemProxyUnavailable =>
@@ -3280,7 +3281,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get experimentalFakeIpSubtitle =>
-      'Speeds up domain handling inside VPN TUN. Some applications may be incompatible.';
+      'Returns temporary IP addresses so the VPN can route connections by domain. Some apps may be incompatible.';
 
   @override
   String get experimentalFakeIpUnavailableSubtitle =>
@@ -3761,13 +3762,14 @@ class AppLocalizationsEn extends AppLocalizations {
   String get routingRuleFilesSourceTitle => 'Source';
 
   @override
-  String get routingRuleFilesVersionTitle => 'Installed version';
+  String get routingRuleFilesVersionTitle => 'Installed RunetFreedom release';
 
   @override
-  String get routingRuleFilesLatestVersionTitle => 'Latest release';
+  String get routingRuleFilesLatestVersionTitle =>
+      'Latest RunetFreedom release';
 
   @override
-  String get routingRuleFilesCheckAction => 'Check version';
+  String get routingRuleFilesCheckAction => 'Check RunetFreedom release';
 
   @override
   String get routingRuleFilesPartialUpdate =>
@@ -4118,4 +4120,22 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get localListContentRequired => 'Enter proxy links or config';
+
+  @override
+  String get dnsQuickResolvers => 'Quick picks';
+
+  @override
+  String get dnsResolverInvalid =>
+      'Enter a DNS address or a UDP, TCP, TLS or HTTPS endpoint.';
+
+  @override
+  String get dnsResolverEncryptedRequired =>
+      'Enter a DoH (https://) or DoT (tls://) address.';
+
+  @override
+  String get routingRuleFilesLastFullCheck => 'Last complete update';
+
+  @override
+  String get routingRuleFilesPartialTitle =>
+      'Some resources could not be updated';
 }

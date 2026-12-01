@@ -1084,22 +1084,5 @@ String _defaultRouteLabel(
     ? l10n.trafficRulesDirect
     : l10n.trafficRulesVpn;
 
-PageRoute<T> _trafficRuleRoute<T>(Widget page) => PageRouteBuilder<T>(
-  pageBuilder: (_, _, _) => page,
-  transitionDuration: const Duration(milliseconds: 260),
-  reverseTransitionDuration: const Duration(milliseconds: 200),
-  transitionsBuilder: (_, animation, secondaryAnimation, child) {
-    final curve = CurvedAnimation(
-      parent: animation,
-      curve: Curves.easeOutCubic,
-      reverseCurve: Curves.easeInCubic,
-    );
-    return FadeTransition(
-      opacity: curve,
-      child: ScaleTransition(
-        scale: Tween<double>(begin: .985, end: 1).animate(curve),
-        child: child,
-      ),
-    );
-  },
-);
+PageRoute<T> _trafficRuleRoute<T>(Widget page) =>
+    MaterialPageRoute<T>(builder: (_) => page);

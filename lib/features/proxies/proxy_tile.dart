@@ -143,8 +143,7 @@ class ProxyTile extends StatelessWidget {
           key: ValueKey('proxy-select-${proxy.tag}'),
           borderRadius: BorderRadius.circular(14),
           onTap: onTap,
-          onLongPress:
-              onLongPress ?? openGroup ?? (proxy.isGroup ? () {} : null),
+          onLongPress: onLongPress ?? openGroup,
           child: rowChild,
         ),
       ),

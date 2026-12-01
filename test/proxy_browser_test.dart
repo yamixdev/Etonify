@@ -83,6 +83,9 @@ ProxiesPage _page({
   ProxySort initialSort = ProxySort.source,
   bool hideUnavailable = false,
   bool showGroupMembers = true,
+  bool browserMode = true,
+  Set<String> pinnedTags = const {},
+  Future<bool> Function(String, bool)? changePin,
 }) => ProxiesPage(
   profileId: profileId,
   proxies:
@@ -107,7 +110,7 @@ ProxiesPage _page({
   hideUnavailable: hideUnavailable,
   connected: connected,
   progressiveBlurEnabled: false,
-  browserMode: true,
+  browserMode: browserMode,
   browserRequest: request,
   browserActive: active,
   loading: loading,
@@ -119,9 +122,90 @@ ProxiesPage _page({
   onSelected: select ?? (_) {},
   onUrlTest: () async {},
   onProxyUrlTest: ping,
+  pinnedProxyTags: pinnedTags,
+  onProxyPinChanged: changePin,
 );
 
 void main() {
+  testWidgets('long press exposes pin for groups, servers and group members', (
+    tester,
+  ) async {
+    final pins = <String>{};
+    final selected = <String>[];
+    await tester.pumpWidget(
+      _app(
+        StatefulBuilder(
+          builder: (context, setState) => _page(
+            pinnedTags: {...pins},
+            select: selected.add,
+            changePin: (tag, pinned) async {
+              setState(() => pinned ? pins.add(tag) : pins.remove(tag));
+              return true;
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    Future<void> choosePin(String tag, String action) async {
+      final row = tester.getRect(find.byKey(ValueKey('proxy-select-$tag')));
+      await tester.longPressAt(Offset(row.left + 38, row.center.dy));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(action));
+      await tester.pumpAndSettle();
+    }
+
+    await choosePin('Auto', 'Pin server');
+    expect(pins, {'Auto'});
+    await choosePin('Other', 'Pin server');
+    await choosePin('Other', 'Unpin server');
+    await tester.tap(find.byKey(const ValueKey('proxy-open-group-Auto')));
+    await tester.pumpAndSettle();
+    await choosePin('Leaf', 'Pin server');
+    expect(pins, {'Auto', 'Leaf'});
+    expect(selected, isEmpty);
+    expect(
+      tester.getTopLeft(find.byKey(const ValueKey('proxy-select-Leaf'))).dy,
+      lessThan(
+        tester.getTopLeft(find.byKey(const ValueKey('proxy-select-Nested'))).dy,
+      ),
+    );
+  });
+
+  testWidgets('pins work in the group sheet of the panel layout', (
+    tester,
+  ) async {
+    final pins = <String>{};
+    await tester.pumpWidget(
+      _app(
+        StatefulBuilder(
+          builder: (context, setState) => _page(
+            browserMode: false,
+            pinnedTags: {...pins},
+            changePin: (tag, pinned) async {
+              setState(() => pinned ? pins.add(tag) : pins.remove(tag));
+              return true;
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('proxy-open-group-Auto')));
+    await tester.pumpAndSettle();
+    final leaf = find.byKey(const ValueKey('proxy-select-Leaf'));
+    final row = tester.getRect(leaf);
+    await tester.longPressAt(Offset(row.left + 38, row.center.dy));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Pin server'));
+    await tester.pumpAndSettle();
+    expect(pins, {'Leaf'});
+    expect(
+      find.descendant(of: leaf, matching: find.byIcon(Icons.push_pin_rounded)),
+      findsOneWidget,
+    );
+  });
   testWidgets('group selection works while its members are hidden', (
     tester,
   ) async {
@@ -1105,7 +1189,7 @@ void main() {
       final delayText = find.text('42 ms', findRichText: true);
       expect(
         (tester.getRect(delayIcon).left + tester.getRect(delayText).right) / 2,
-        closeTo(tester.getCenter(delayIndicator).dx, 0.5),
+        closeTo(tester.getCenter(delayIndicator).dx - 2, 0.5),
       );
       await tester.tap(find.text('Auto'));
       expect(opens, 1);

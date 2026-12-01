@@ -268,6 +268,8 @@ class _RoutingRuleFilesPageState extends State<RoutingRuleFilesPage> {
         .where((bundle) => _status.bundleStatus(bundle).available)
         .length;
     final stage = _progress?.stage;
+    final partial = _status.bundles.values.any((bundle) => bundle.updateFailed);
+    final lastCompleteUpdate = _status.lastCompleteUpdateAt;
 
     return ProgressiveBlurScaffold(
       appBar: AppBar(
@@ -305,6 +307,8 @@ class _RoutingRuleFilesPageState extends State<RoutingRuleFilesPage> {
                                 ? RussiaRouteUpdateStage.activating
                                 : stage,
                           )
+                        : partial
+                        ? l10n.routingRuleFilesPartialTitle
                         : availableBundles == bundleCount
                         ? l10n.routingRuleFilesReadyTitle
                         : l10n.routingRuleFilesBundleCount(
@@ -320,6 +324,8 @@ class _RoutingRuleFilesPageState extends State<RoutingRuleFilesPage> {
                         Text(
                           _busy
                               ? _progressText(l10n)
+                              : partial
+                              ? l10n.routingRuleFilesPartialUpdate
                               : availableBundles == bundleCount
                               ? l10n.routingRuleFilesReadySubtitle
                               : l10n.routingRuleFilesMissingBundlesHint,
@@ -395,6 +401,15 @@ class _RoutingRuleFilesPageState extends State<RoutingRuleFilesPage> {
                   },
                 ),
                 _RouteMetadataTile(
+                  icon: Icons.update_rounded,
+                  label: l10n.routingRuleFilesLastFullCheck,
+                  value: lastCompleteUpdate == null
+                      ? '—'
+                      : MaterialLocalizations.of(
+                          context,
+                        ).formatMediumDate(lastCompleteUpdate),
+                ),
+                _RouteMetadataTile(
                   icon: Icons.inventory_2_outlined,
                   label: l10n.routingRuleFilesCountTitle,
                   value: '${_files.length}',
@@ -404,13 +419,6 @@ class _RoutingRuleFilesPageState extends State<RoutingRuleFilesPage> {
                   label: l10n.routingRuleFilesTotalSizeTitle,
                   value: formatRuleSetBytes(totalSizeBytes),
                 ),
-              ],
-            ),
-            const Gap(settingsIslandGap),
-            SettingsTileGroup(
-              children: [
-                for (final bundle in RussiaRouteBundle.values)
-                  _bundleTile(context, bundle),
               ],
             ),
             const Gap(settingsSectionGap),
@@ -438,27 +446,6 @@ class _RoutingRuleFilesPageState extends State<RoutingRuleFilesPage> {
         ),
       ),
     );
-  }
-
-  Widget _bundleTile(BuildContext context, RussiaRouteBundle bundle) {
-    final l10n = AppLocalizations.of(context);
-    final status = _status.bundleStatus(bundle);
-    final title = switch (bundle) {
-      RussiaRouteBundle.runetFreedom => 'RunetFreedom',
-      RussiaRouteBundle.curatedDirect => l10n.trafficRuleBundleCurated,
-      RussiaRouteBundle.ai => l10n.trafficRuleBundleAi,
-      RussiaRouteBundle.social => l10n.trafficRuleBundleSocial,
-    };
-    final detail = switch (status) {
-      RussiaRouteBundleStatus(available: true, updateFailed: true) =>
-        l10n.trafficRuleDataSavedCopy,
-      RussiaRouteBundleStatus(available: false) =>
-        l10n.trafficRuleDataUnavailable,
-      RussiaRouteBundleStatus(updatedAt: final date?) =>
-        MaterialLocalizations.of(context).formatMediumDate(date),
-      _ => l10n.trafficRuleDataReady,
-    };
-    return ListTile(title: Text(title), subtitle: Text(detail));
   }
 }
 

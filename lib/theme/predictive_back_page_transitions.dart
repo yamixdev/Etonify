@@ -9,6 +9,7 @@ import 'dart:ui' show clampDouble;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:meow_client/theme/fade_scale_page_transitions.dart';
 
 /// Used by [PageTransitionsTheme] to define a [MaterialPageRoute] page
 /// transition animation that looks like the default page transition used on
@@ -45,10 +46,13 @@ class EtonifyPredictiveBackPageTransitionsBuilder
   /// predictive back transition.
   const EtonifyPredictiveBackPageTransitionsBuilder();
 
+  static const _standard = EtonifyFadeScalePageTransitionsBuilder();
+
   @override
-  Duration get transitionDuration => const Duration(
-    milliseconds: FadeForwardsPageTransitionsBuilder.kTransitionMilliseconds,
-  );
+  Duration get transitionDuration => _standard.transitionDuration;
+
+  @override
+  Duration get reverseTransitionDuration => _standard.reverseTransitionDuration;
 
   @override
   Widget buildTransitions<T>(
@@ -67,10 +71,6 @@ class EtonifyPredictiveBackPageTransitionsBuilder
             PredictiveBackEvent? startBackEvent,
             PredictiveBackEvent? currentBackEvent,
           ) {
-            // Only do a predictive back transition when the user is performing a
-            // pop gesture. Otherwise, for things like button presses or other
-            // programmatic navigation, fall back to
-            // FadeForwardsPageTransitionsBuilder.
             if (route.popGestureInProgress) {
               return _PredictiveBackSharedElementPageTransition(
                 isDelegatedTransition: true,
@@ -83,35 +83,12 @@ class EtonifyPredictiveBackPageTransitionsBuilder
               );
             }
 
-            final primary = CurvedAnimation(
-              parent: animation,
-              curve: Curves.easeOutCubic,
-              reverseCurve: Curves.easeInCubic,
-            );
-            final secondary = CurvedAnimation(
-              parent: secondaryAnimation,
-              curve: Curves.easeOutCubic,
-              reverseCurve: Curves.easeInCubic,
-            );
-            return FadeTransition(
-              opacity: Tween<double>(begin: 0, end: 1).animate(primary),
-              child: SlideTransition(
-                position: Tween<Offset>(
-                  begin: const Offset(0.028, 0),
-                  end: Offset.zero,
-                ).animate(primary),
-                child: AnimatedBuilder(
-                  animation: secondary,
-                  child: child,
-                  builder: (context, child) {
-                    return Transform.scale(
-                      alignment: Alignment.center,
-                      scale: 1 - (secondary.value * 0.012),
-                      child: child,
-                    );
-                  },
-                ),
-              ),
+            return _standard.buildTransitions(
+              route,
+              context,
+              animation,
+              secondaryAnimation,
+              child,
             );
           },
     );

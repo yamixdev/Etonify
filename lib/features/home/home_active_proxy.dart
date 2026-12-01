@@ -194,7 +194,10 @@ class ActiveProxyDelayIndicator extends StatelessWidget {
               : const Duration(milliseconds: 150),
           curve: Curves.easeOutCubic,
           opacity: hidden ? 0 : 1,
-          child: content,
+          child: Transform.translate(
+            offset: const Offset(-2, 0),
+            child: content,
+          ),
         ),
       ),
     );

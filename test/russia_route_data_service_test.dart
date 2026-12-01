@@ -25,6 +25,7 @@ void main() {
           () async {
             final check = await service.checkForUpdate();
             expect(check.updateAvailable, isTrue);
+            expect(check.status.lastCompleteUpdateAt, isNull);
             expect(check.status.versionTag, bundled.versionTag);
             expect(check.status.latestReleaseTag, '202611211010');
             expect(
@@ -35,6 +36,7 @@ void main() {
 
             final status = await service.ensureUpdated(force: true);
             expect(status.releaseTag, check.latestTag);
+            expect(status.lastCompleteUpdateAt, isNotNull);
             for (final bundle in RussiaRouteBundle.values) {
               expect(
                 status.bundleStatus(bundle).available,
@@ -66,6 +68,7 @@ void main() {
           ),
         );
         expect(second.curatedDirectServicesPath, isNotNull);
+        expect(second.lastCompleteUpdateAt, isNotNull);
         expect(
           second.bundles.values.every((bundle) => !bundle.updateFailed),
           isTrue,
@@ -77,6 +80,28 @@ void main() {
         expect(
           (await service.loadStatus()).latestReleaseTag,
           second.releaseTag,
+        );
+
+        final updatedDirect = await HttpOverrides.runZoned(
+          () => service.ensureUpdated(force: true),
+          createHttpClient: (_) => _RouteFixtureHttpClient(
+            {'vk': 'new-direct.fixture'},
+            requests: requests,
+            runetArchiveBytes: _routeZipFixture,
+          ),
+        );
+        expect(updatedDirect.releaseTag, second.releaseTag);
+        expect(
+          updatedDirect.curatedDirectServicesPath,
+          isNot(second.curatedDirectServicesPath),
+        );
+        expect(
+          await _srsDomains(File(updatedDirect.curatedDirectServicesPath!)),
+          contains('suffix:new-direct.fixture'),
+        );
+        expect(
+          requests.where((uri) => uri.host == 'fixture.invalid'),
+          hasLength(1),
         );
       });
     },
@@ -242,6 +267,7 @@ void main() {
           ['category-ai-!cn'],
         );
         expect(updated.curatedDirectServicesPath, isNull);
+        expect(updated.lastCompleteUpdateAt, isNull);
         expect(updated.socialServicesPath, isNull);
       });
     },

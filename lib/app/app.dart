@@ -6038,8 +6038,20 @@ class _MeowClientState extends ConsumerState<MeowClient>
     String tag,
     bool pinned,
   ) async {
-    final identity = SubscriptionStore.proxyPinIdentity(profile, tag);
     try {
+      var identity = SubscriptionStore.proxyPinIdentity(profile, tag);
+      if (identity == null &&
+          profile.outbounds.isEmpty &&
+          profile.groups.isEmpty &&
+          SubscriptionStore.getMetadata(profile.id)?.payloadRevision ==
+              profile.payloadRevision) {
+        final hydrated = await SubscriptionStore.withPayloadInBackground(
+          profile,
+        );
+        if (hydrated.payloadRevision == profile.payloadRevision) {
+          identity = SubscriptionStore.proxyPinIdentity(hydrated, tag);
+        }
+      }
       if (identity != null &&
           await SubscriptionStore.setProxyPinned(
             profile.id,

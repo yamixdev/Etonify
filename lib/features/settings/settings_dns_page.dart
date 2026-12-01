@@ -30,285 +30,85 @@ String dnsResolverProtocolLabel(String value) {
   return 'UDP';
 }
 
-class SettingsDnsPage extends ConsumerStatefulWidget {
+class SettingsDnsPage extends ConsumerWidget {
   const SettingsDnsPage({super.key});
 
-  @override
-  ConsumerState<SettingsDnsPage> createState() => _SettingsDnsPageState();
-}
-
-class _DnsPreset {
-  const _DnsPreset({
-    required this.id,
-    required this.label,
-    required this.value,
-  });
-
-  final String id;
-  final String label;
-  final String value;
-}
-
-String _dnsPresetLabel(AppLocalizations l10n, _DnsPreset preset) {
-  return switch (preset.id) {
-    'device' => l10n.dnsPresetDevice,
-    'custom' => l10n.dnsPresetCustom,
-    _ => preset.label,
-  };
-}
-
-String _dnsPresetSubtitle(AppLocalizations l10n, _DnsPreset preset) {
-  if (preset.id == 'device') {
-    return l10n.dnsPresetDeviceSubtitle;
-  }
-  if (preset.id == 'custom') {
-    return l10n.dnsPresetCustomSubtitle;
-  }
-  final value = preset.value;
-  if (value.startsWith('udp://')) {
-    return l10n.dnsPresetUdpSubtitle;
-  }
-  if (value.startsWith('tcp://')) {
-    return l10n.dnsPresetTcpSubtitle;
-  }
-  if (value.startsWith('tls://')) {
-    return l10n.dnsPresetTlsSubtitle;
-  }
-  if (value.startsWith('https://')) {
-    return l10n.dnsPresetHttpsSubtitle;
-  }
-  return value;
-}
-
-class _SettingsDnsPageState extends ConsumerState<SettingsDnsPage> {
-  late final TextEditingController _directController;
-  late final TextEditingController _proxyController;
-  late final FocusNode _directFocusNode;
-  late final FocusNode _proxyFocusNode;
-  late final AppSettingsCommands _commands;
-  String? _directError;
-  String? _proxyError;
-
-  static const _directPresets = <_DnsPreset>[
+  static const _presets = <_DnsPreset>[
+    _DnsPreset('device', '', 'device://network'),
+    _DnsPreset('cloudflare', 'Cloudflare 1.1.1.1', 'udp://1.1.1.1'),
     _DnsPreset(
-      id: 'device',
-      label: 'Device network',
-      value: 'device://network',
+      'cloudflare_dot',
+      'Cloudflare DoT',
+      defaultSecureDnsDirectResolver,
     ),
     _DnsPreset(
-      id: 'cloudflare',
-      label: 'Cloudflare 1.1.1.1',
-      value: 'udp://1.1.1.1',
+      'cloudflare_doh',
+      'Cloudflare DoH',
+      defaultSecureDnsProxyResolver,
     ),
-    _DnsPreset(
-      id: 'cloudflare_dot',
-      label: 'Cloudflare DoT',
-      value: defaultSecureDnsDirectResolver,
-    ),
-    _DnsPreset(
-      id: 'cloudflare_doh',
-      label: 'Cloudflare DoH',
-      value: 'https://dns.cloudflare.com/dns-query',
-    ),
-    _DnsPreset(id: 'custom', label: 'Custom', value: ''),
   ];
 
-  static const _proxyPresets = <_DnsPreset>[
-    _DnsPreset(
-      id: 'device',
-      label: 'Device network',
-      value: 'device://network',
-    ),
-    _DnsPreset(
-      id: 'cloudflare',
-      label: 'Cloudflare 1.1.1.1',
-      value: 'udp://1.1.1.1',
-    ),
-    _DnsPreset(
-      id: 'cloudflare_dot',
-      label: 'Cloudflare DoT',
-      value: defaultSecureDnsDirectResolver,
-    ),
-    _DnsPreset(
-      id: 'cloudflare_doh',
-      label: 'Cloudflare DoH',
-      value: 'https://dns.cloudflare.com/dns-query',
-    ),
-    _DnsPreset(id: 'custom', label: 'Custom', value: ''),
-  ];
-
-  @override
-  void initState() {
-    super.initState();
-    _commands = ref.read(appSettingsCommandsProvider);
-    final settings = ref.read(appSettingsProvider).controller;
-    _directController = TextEditingController(
-      text: dnsResolverFieldText(settings.dnsDirectResolver),
-    );
-    _proxyController = TextEditingController(
-      text: dnsResolverFieldText(settings.dnsProxyResolver),
-    );
-    _directFocusNode = FocusNode(debugLabel: 'dnsDirectResolver')
-      ..addListener(_handleDirectFocusChanged);
-    _proxyFocusNode = FocusNode(debugLabel: 'dnsProxyResolver')
-      ..addListener(_handleProxyFocusChanged);
-  }
-
-  void _syncResolverController(
-    TextEditingController controller,
-    FocusNode focusNode,
-    String resolver,
-  ) {
-    // Traffic updates and other parent rebuilds must not overwrite a DNS draft
-    // while the user is typing. The draft is committed when the field loses
-    // focus or the keyboard submits it.
-    if (focusNode.hasFocus) {
-      return;
-    }
-    if (normalizeDnsResolverInput(controller.text) ==
-        normalizeDnsResolverInput(resolver)) {
-      return;
-    }
-    controller.text = dnsResolverFieldText(resolver);
-  }
-
-  @override
-  void dispose() {
-    _directFocusNode
-      ..removeListener(_handleDirectFocusChanged)
-      ..dispose();
-    _proxyFocusNode
-      ..removeListener(_handleProxyFocusChanged)
-      ..dispose();
-    _directController.dispose();
-    _proxyController.dispose();
-    super.dispose();
-  }
-
-  _DnsPreset _presetById(List<_DnsPreset> presets, String id) {
-    for (final preset in presets) {
-      if (preset.id == id) {
-        return preset;
-      }
-    }
-    return presets.last;
-  }
-
-  Future<void> _showPresetPicker({
-    required BuildContext context,
-    required String title,
-    required List<_DnsPreset> presets,
-    required String current,
-    required ValueChanged<_DnsPreset> onSelected,
+  Future<void> _editResolver(
+    BuildContext context,
+    WidgetRef ref, {
+    required bool direct,
   }) async {
-    final result = await showModalBottomSheet<_DnsPreset>(
+    final settings = ref.read(appSettingsProvider).controller;
+    final l10n = AppLocalizations.of(context);
+    final secureOnly = settings.dnsSecureOnly;
+    final allowSystem = direct && !settings.dnsDirectThroughProxy;
+    final current = direct
+        ? settings.dnsDirectResolver
+        : settings.dnsProxyResolver;
+    final result = await showModalBottomSheet<String>(
       context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
       showDragHandle: true,
-      builder: (ctx) =>
-          _DnsPresetSheet(title: title, current: current, items: presets),
+      builder: (context) => _DnsResolverSheet(
+        title: direct ? l10n.dnsDirectTitle : l10n.dnsProxyTitle,
+        resolver: current,
+        secureOnly: secureOnly,
+        allowSystem: allowSystem,
+        presets: _presets.where(
+          (preset) =>
+              (allowSystem || preset.id != 'device') &&
+              (!secureOnly || isEncryptedDnsResolver(preset.value)),
+        ),
+      ),
     );
-    if (result != null) {
-      onSelected(result);
-    }
-  }
-
-  void _handleDirectFocusChanged() {
-    if (!_directFocusNode.hasFocus) {
-      _commitDirectResolver();
-    }
-  }
-
-  void _handleProxyFocusChanged() {
-    if (!_proxyFocusNode.hasFocus) {
-      _commitProxyResolver();
-    }
-  }
-
-  void _commitDirectResolver() {
-    final value = _directController.text.trim();
-    if (normalizeDnsResolverInput(value) == 'device://network' &&
-        ref.read(appSettingsProvider).controller.dnsDirectThroughProxy) {
-      setState(
-        () => _directError = AppLocalizations.of(
-          context,
-        ).dnsSystemProxyUnavailable,
-      );
+    if (result == null || !context.mounted) return;
+    final latest = ref.read(appSettingsProvider).controller;
+    if ((latest.dnsSecureOnly && !isEncryptedDnsResolver(result)) ||
+        (result == 'device://network' &&
+            (!direct || latest.dnsDirectThroughProxy))) {
       return;
     }
-    if (_directError != null) setState(() => _directError = null);
-    final current = ref.read(appSettingsProvider).controller.dnsDirectResolver;
-    if (value.isEmpty) {
-      _directController.text = dnsResolverFieldText(current);
-      return;
-    }
-    if (value != current) {
-      _commands.setDnsDirectResolver(value);
-    }
-  }
-
-  void _commitProxyResolver() {
-    final value = _proxyController.text.trim();
-    if (normalizeDnsResolverInput(value) == 'device://network') {
-      setState(
-        () => _proxyError = AppLocalizations.of(
-          context,
-        ).dnsSystemProxyUnavailable,
-      );
-      return;
-    }
-    if (_proxyError != null) setState(() => _proxyError = null);
-    final current = ref.read(appSettingsProvider).controller.dnsProxyResolver;
-    if (value.isEmpty) {
-      _proxyController.text = dnsResolverFieldText(current);
-      return;
-    }
-    if (value != current) {
-      _commands.setDnsProxyResolver(value);
+    final preset = _presets.where((item) => item.value == result).firstOrNull;
+    final commands = ref.read(appSettingsCommandsProvider);
+    // Selecting a preset already applies its matching resolver. The address
+    // setter repairs previously saved preset/address mismatches as well.
+    if (direct) {
+      commands.setDnsDirectPreset(preset?.id ?? 'custom');
+      commands.setDnsDirectResolver(result);
+    } else {
+      commands.setDnsProxyPreset(preset?.id ?? 'custom');
+      commands.setDnsProxyResolver(result);
     }
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context);
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
+    final cs = Theme.of(context).colorScheme;
     final settings = ref.watch(appSettingsProvider).controller;
-    final currentDirectPreset = settings.dnsDirectPreset;
-    final currentDirectResolver = settings.dnsDirectResolver;
-    final currentProxyPreset = settings.dnsProxyPreset;
-    final currentProxyResolver = settings.dnsProxyResolver;
-    final currentSecureOnly = settings.dnsSecureOnly;
-    final currentDirectThroughProxy = settings.dnsDirectThroughProxy;
+    final commands = ref.read(appSettingsCommandsProvider);
     final directIsSystem =
-        normalizeDnsResolverInput(currentDirectResolver) == 'device://network';
-
-    ref.listen(
-      appSettingsProvider.select((s) => s.controller.dnsDirectResolver),
-      (_, next) {
-        _syncResolverController(_directController, _directFocusNode, next);
-      },
-    );
-    ref.listen(
-      appSettingsProvider.select((s) => s.controller.dnsProxyResolver),
-      (_, next) {
-        _syncResolverController(_proxyController, _proxyFocusNode, next);
-      },
-    );
-
-    final directPreset = _presetById(_directPresets, currentDirectPreset);
-    final proxyPreset = _presetById(_proxyPresets, currentProxyPreset);
-    final directIsCustom = directPreset.id == 'custom';
-    final proxyIsCustom = proxyPreset.id == 'custom';
-    final directPresets = _availablePresets(
-      _directPresets,
-      secureOnly: currentSecureOnly,
-      allowSystem: !currentDirectThroughProxy,
-    );
-    final proxyPresets = _availablePresets(
-      _proxyPresets,
-      secureOnly: currentSecureOnly,
-      allowSystem: false,
-    );
+        normalizeDnsResolverInput(settings.dnsDirectResolver) ==
+        'device://network';
+    final fakeIpAvailable =
+        settings.vpnInboundEnabled &&
+        settings.splitRoutingMode == SplitRoutingMode.disabled;
 
     return ProgressiveBlurScaffold(
       appBar: AppBar(title: Text(l10n.dnsTitle)),
@@ -322,181 +122,76 @@ class _SettingsDnsPageState extends ConsumerState<SettingsDnsPage> {
             appBottomSafePadding(context, settingsScreenPadding.bottom),
           ),
           children: [
-            _SectionLabel(label: l10n.dnsDirectTitle),
-            const Gap(settingsSectionLabelGap),
-            Card(
-              margin: EdgeInsets.zero,
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _DnsSelectorTile(
-                      icon: Icons.bolt_rounded,
-                      iconColor: cs.primary,
-                      title: l10n.dnsResolverTitle,
-                      subtitle:
-                          '${_dnsPresetLabel(l10n, directPreset)} • '
-                          '${dnsResolverProtocolLabel(currentDirectResolver)}',
-                      onTap: () => _showPresetPicker(
-                        context: context,
-                        title: l10n.dnsDirectTitle,
-                        presets: directPresets,
-                        current: currentDirectPreset,
-                        onSelected: (preset) {
-                          _commands.setDnsDirectPreset(preset.id);
-                          if (preset.id != 'custom') {
-                            _commands.setDnsDirectResolver(preset.value);
-                            _directController.text = dnsResolverFieldText(
-                              preset.value,
-                            );
-                          }
-                        },
-                      ),
-                    ),
-                    if (directIsCustom) const Gap(12),
-                    if (directIsCustom)
-                      TextField(
-                        controller: _directController,
-                        focusNode: _directFocusNode,
-                        textInputAction: TextInputAction.done,
-                        onTapOutside: (_) => _directFocusNode.unfocus(),
-                        onSubmitted: (_) => _directFocusNode.unfocus(),
-                        inputFormatters: [noNewlineInputFormatter],
-                        decoration: InputDecoration(
-                          labelText: l10n.dnsResolverTitle,
-                          errorText: _directError,
-                          helperText: l10n.dnsDirectResolverSubtitle,
-                          hintText: '1.1.1.1',
-                        ),
-                      ),
-                  ],
+            SettingsTileGroup(
+              dividerIndent: 72,
+              children: [
+                _resolverTile(
+                  context,
+                  ref,
+                  direct: true,
+                  resolver: settings.dnsDirectResolver,
                 ),
-              ),
+                _resolverTile(
+                  context,
+                  ref,
+                  direct: false,
+                  resolver: settings.dnsProxyResolver,
+                ),
+              ],
             ),
             const Gap(settingsSectionGap),
-            _SectionLabel(label: l10n.dnsProxyTitle),
-            const Gap(settingsSectionLabelGap),
-            Card(
-              margin: EdgeInsets.zero,
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _DnsSelectorTile(
-                      icon: Icons.shield_rounded,
-                      iconColor: cs.primary,
-                      title: l10n.dnsResolverTitle,
-                      subtitle:
-                          '${_dnsPresetLabel(l10n, proxyPreset)} • '
-                          '${dnsResolverProtocolLabel(currentProxyResolver)}',
-                      onTap: () => _showPresetPicker(
-                        context: context,
-                        title: l10n.dnsProxyTitle,
-                        presets: proxyPresets,
-                        current: currentProxyPreset,
-                        onSelected: (preset) {
-                          _commands.setDnsProxyPreset(preset.id);
-                          if (preset.id != 'custom') {
-                            _commands.setDnsProxyResolver(preset.value);
-                            _proxyController.text = dnsResolverFieldText(
-                              preset.value,
-                            );
-                          }
-                        },
-                      ),
-                    ),
-                    if (proxyIsCustom) const Gap(12),
-                    if (normalizeDnsResolverInput(currentProxyResolver) ==
-                        'device://network')
-                      Text(l10n.dnsSystemProxyUnavailable),
-                    if (proxyIsCustom)
-                      TextField(
-                        controller: _proxyController,
-                        focusNode: _proxyFocusNode,
-                        textInputAction: TextInputAction.done,
-                        onTapOutside: (_) => _proxyFocusNode.unfocus(),
-                        onSubmitted: (_) => _proxyFocusNode.unfocus(),
-                        inputFormatters: [noNewlineInputFormatter],
-                        decoration: InputDecoration(
-                          labelText: l10n.dnsResolverTitle,
-                          errorText: _proxyError,
-                          helperText: l10n.dnsProxyResolverSubtitle,
-                          hintText: 'https://dns.cloudflare.com/dns-query',
-                        ),
-                      ),
-                  ],
+            SettingsTileGroup(
+              dividerIndent: 72,
+              children: [
+                SwitchListTile(
+                  secondary: SettingsLeadingIcon(
+                    icon: Icons.enhanced_encryption_rounded,
+                    color: cs.primary,
+                  ),
+                  title: Text(l10n.dnsSecureOnlyTitle),
+                  subtitle: Text(l10n.dnsSecureOnlySubtitle),
+                  value: settings.dnsSecureOnly,
+                  onChanged: commands.setDnsSecureOnly,
                 ),
-              ),
+                SwitchListTile(
+                  secondary: SettingsLeadingIcon(
+                    icon: Icons.route_rounded,
+                    color: cs.primary,
+                  ),
+                  title: Text(l10n.dnsDirectThroughProxyTitle),
+                  subtitle: Text(
+                    directIsSystem
+                        ? l10n.dnsSystemProxyUnavailable
+                        : l10n.dnsDirectThroughProxySubtitle,
+                  ),
+                  value: settings.dnsDirectThroughProxy,
+                  onChanged: directIsSystem && !settings.dnsDirectThroughProxy
+                      ? null
+                      : commands.setDnsDirectThroughProxy,
+                ),
+              ],
             ),
             const Gap(settingsSectionGap),
-            _SectionLabel(label: l10n.dnsProtectionTitle),
-            const Gap(settingsSectionLabelGap),
-            Card(
-              margin: EdgeInsets.zero,
-              child: Column(
-                children: [
-                  SwitchListTile(
-                    key: const ValueKey('dns-fake-ip'),
-                    secondary: SettingsLeadingIcon(
-                      icon: Icons.dns_rounded,
-                      color: cs.primary,
-                    ),
-                    title: Text(l10n.experimentalFakeIpTitle),
-                    subtitle: Text(
-                      settings.vpnInboundEnabled &&
-                              settings.splitRoutingMode ==
-                                  SplitRoutingMode.disabled
-                          ? l10n.experimentalFakeIpSubtitle
-                          : l10n.experimentalFakeIpUnavailableSubtitle,
-                    ),
-                    value: settings.experimentalFakeIpEnabled,
-                    onChanged:
-                        settings.vpnInboundEnabled &&
-                            settings.splitRoutingMode ==
-                                SplitRoutingMode.disabled
-                        ? _commands.setExperimentalFakeIpEnabled
-                        : null,
+            SettingsTileGroup(
+              children: [
+                SwitchListTile(
+                  key: const ValueKey('dns-fake-ip'),
+                  secondary: SettingsLeadingIcon(
+                    icon: Icons.dns_rounded,
+                    color: cs.primary,
                   ),
-                  const Divider(height: 1, indent: 72),
-                  SwitchListTile(
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 4,
-                    ),
-                    secondary: SettingsLeadingIcon(
-                      icon: Icons.enhanced_encryption_rounded,
-                      color: cs.primary,
-                    ),
-                    title: Text(l10n.dnsSecureOnlyTitle),
-                    subtitle: Text(l10n.dnsSecureOnlySubtitle),
-                    value: currentSecureOnly,
-                    onChanged: _commands.setDnsSecureOnly,
+                  title: Text(l10n.experimentalFakeIpTitle),
+                  subtitle: Text(
+                    fakeIpAvailable
+                        ? l10n.experimentalFakeIpSubtitle
+                        : l10n.experimentalFakeIpUnavailableSubtitle,
                   ),
-                  const Divider(height: 1, indent: 72),
-                  SwitchListTile(
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 4,
-                    ),
-                    secondary: SettingsLeadingIcon(
-                      icon: Icons.route_rounded,
-                      color: cs.primary,
-                    ),
-                    title: Text(l10n.dnsDirectThroughProxyTitle),
-                    subtitle: Text(
-                      directIsSystem
-                          ? l10n.dnsSystemProxyUnavailable
-                          : l10n.dnsDirectThroughProxySubtitle,
-                    ),
-                    value: currentDirectThroughProxy,
-                    onChanged: directIsSystem && !currentDirectThroughProxy
-                        ? null
-                        : _commands.setDnsDirectThroughProxy,
-                  ),
-                ],
-              ),
+                  value: settings.experimentalFakeIpEnabled,
+                  onChanged: fakeIpAvailable
+                      ? commands.setExperimentalFakeIpEnabled
+                      : null,
+                ),
+              ],
             ),
           ],
         ),
@@ -504,199 +199,164 @@ class _SettingsDnsPageState extends ConsumerState<SettingsDnsPage> {
     );
   }
 
-  List<_DnsPreset> _availablePresets(
-    List<_DnsPreset> presets, {
-    required bool secureOnly,
-    required bool allowSystem,
+  Widget _resolverTile(
+    BuildContext context,
+    WidgetRef ref, {
+    required bool direct,
+    required String resolver,
   }) {
-    return presets
-        .where(
-          (preset) =>
-              (allowSystem || preset.id != 'device') &&
-              (!secureOnly ||
-                  preset.id == 'custom' ||
-                  isEncryptedDnsResolver(preset.value)),
-        )
-        .toList(growable: false);
-  }
-}
-
-class _SectionLabel extends StatelessWidget {
-  const _SectionLabel({required this.label});
-
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 4),
-      child: Text(
-        label,
-        style: theme.textTheme.titleSmall?.copyWith(
-          color: theme.colorScheme.onSurfaceVariant,
-        ),
-      ),
-    );
-  }
-}
-
-class _DnsSelectorTile extends StatefulWidget {
-  const _DnsSelectorTile({
-    required this.icon,
-    required this.iconColor,
-    required this.title,
-    required this.subtitle,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final Color iconColor;
-  final String title;
-  final String subtitle;
-  final VoidCallback onTap;
-
-  @override
-  State<_DnsSelectorTile> createState() => _DnsSelectorTileState();
-}
-
-class _DnsSelectorTileState extends State<_DnsSelectorTile> {
-  bool _pressed = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(18),
-        splashFactory: NoSplash.splashFactory,
-        overlayColor: WidgetStateProperty.all(Colors.transparent),
-        onHighlightChanged: (value) {
-          if (_pressed == value) {
-            return;
-          }
-          setState(() => _pressed = value);
-        },
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 120),
-          curve: Curves.easeOut,
-          padding: const EdgeInsets.all(2),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(18),
-            color: _pressed
-                ? cs.onSurface.withValues(alpha: .06)
-                : Colors.transparent,
-          ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Container(
-                width: 42,
-                height: 42,
-                decoration: BoxDecoration(
-                  color: widget.iconColor.withValues(alpha: .12),
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Icon(widget.icon, color: widget.iconColor, size: 20),
-              ),
-              const Gap(14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      widget.title,
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                        color: cs.onSurface,
-                      ),
-                    ),
-                    const Gap(1),
-                    Text(
-                      widget.subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: cs.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const Gap(12),
-              Icon(Icons.chevron_right_rounded, color: cs.onSurfaceVariant),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _DnsPresetSheet extends StatelessWidget {
-  const _DnsPresetSheet({
-    required this.title,
-    required this.current,
-    required this.items,
-  });
-
-  final String title;
-  final String current;
-  final List<_DnsPreset> items;
-
-  @override
-  Widget build(BuildContext context) {
-    final mediaQuery = MediaQuery.of(context);
     final l10n = AppLocalizations.of(context);
+    final cs = Theme.of(context).colorScheme;
+    final system = normalizeDnsResolverInput(resolver) == 'device://network';
+    final address = system
+        ? direct
+              ? l10n.dnsPresetDevice
+              : l10n.dnsSystemProxyUnavailable
+        : '${dnsResolverProtocolLabel(resolver)} · ${dnsResolverFieldText(resolver)}';
+    return ListTile(
+      key: ValueKey(direct ? 'dns-edit-direct' : 'dns-edit-proxy'),
+      leading: SettingsLeadingIcon(
+        icon: direct ? Icons.bolt_rounded : Icons.shield_rounded,
+        color: cs.primary,
+      ),
+      title: Text(direct ? l10n.dnsDirectTitle : l10n.dnsProxyTitle),
+      subtitle: Text(address, maxLines: 2, overflow: TextOverflow.ellipsis),
+      trailing: const Icon(Icons.chevron_right_rounded),
+      onTap: () => _editResolver(context, ref, direct: direct),
+    );
+  }
+}
+
+class _DnsPreset {
+  const _DnsPreset(this.id, this.label, this.value);
+  final String id;
+  final String label;
+  final String value;
+}
+
+class _DnsResolverSheet extends StatefulWidget {
+  const _DnsResolverSheet({
+    required this.title,
+    required this.resolver,
+    required this.secureOnly,
+    required this.allowSystem,
+    required this.presets,
+  });
+
+  final String title;
+  final String resolver;
+  final bool secureOnly;
+  final bool allowSystem;
+  final Iterable<_DnsPreset> presets;
+
+  @override
+  State<_DnsResolverSheet> createState() => _DnsResolverSheetState();
+}
+
+class _DnsResolverSheetState extends State<_DnsResolverSheet> {
+  late final _controller = TextEditingController(
+    text: dnsResolverFieldText(widget.resolver),
+  );
+  String? _error;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final l10n = AppLocalizations.of(context);
+    final value = normalizeDnsResolverInput(_controller.text);
+    final uri = Uri.tryParse(value);
+    String? error;
+    if (value == 'device://network') {
+      if (!widget.allowSystem) error = l10n.dnsSystemProxyUnavailable;
+    } else if (uri == null ||
+        !{'udp', 'tcp', 'tls', 'https'}.contains(uri.scheme) ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty ||
+        uri.hasFragment ||
+        RegExp(r'\s').hasMatch(_controller.text.trim()) ||
+        (uri.hasPort && (uri.port < 1 || uri.port > 65535)) ||
+        (uri.scheme != 'https' && uri.path.isNotEmpty) ||
+        (uri.hasQuery &&
+            (uri.scheme != 'tls' ||
+                uri.queryParameters.keys.any((key) => key != 'server_name')))) {
+      error = l10n.dnsResolverInvalid;
+    }
+    if (error == null && widget.secureOnly && !isEncryptedDnsResolver(value)) {
+      error = l10n.dnsResolverEncryptedRequired;
+    }
+    if (error != null) {
+      setState(() => _error = error);
+      return;
+    }
+    Navigator.pop(context, value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final theme = Theme.of(context);
+    final selected = normalizeDnsResolverInput(_controller.text);
     return SafeArea(
       top: false,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: mediaQuery.size.height * 0.75),
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
           child: Column(
             mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(title, style: Theme.of(context).textTheme.titleLarge),
-              const Gap(12),
-              Flexible(
-                child: RadioGroup<String>(
-                  groupValue: current,
-                  onChanged: (value) {
-                    if (value == null) {
-                      return;
-                    }
-                    for (final item in items) {
-                      if (item.id == value) {
-                        Navigator.of(context).pop(item);
-                        break;
-                      }
-                    }
-                  },
-                  child: ListView(
-                    shrinkWrap: true,
-                    children: [
-                      for (final item in items)
-                        RadioListTile<String>(
-                          value: item.id,
-                          title: Text(_dnsPresetLabel(l10n, item)),
-                          subtitle: Text(
-                            item.value.isEmpty
-                                ? _dnsPresetSubtitle(l10n, item)
-                                : '${_dnsPresetSubtitle(l10n, item)}\n${item.value}',
-                          ),
-                          contentPadding: EdgeInsets.zero,
-                        ),
-                    ],
-                  ),
+              Text(widget.title, style: theme.textTheme.titleLarge),
+              const Gap(16),
+              TextField(
+                key: const ValueKey('dns-resolver-input'),
+                controller: _controller,
+                keyboardType: TextInputType.url,
+                textInputAction: TextInputAction.done,
+                autocorrect: false,
+                enableSuggestions: false,
+                inputFormatters: [noNewlineInputFormatter],
+                onChanged: (_) => setState(() => _error = null),
+                onSubmitted: (_) => FocusScope.of(context).unfocus(),
+                decoration: InputDecoration(
+                  labelText: l10n.dnsResolverTitle,
+                  hintText: widget.secureOnly
+                      ? defaultSecureDnsProxyResolver
+                      : '1.1.1.1',
+                  errorText: _error,
+                  errorMaxLines: 3,
                 ),
               ),
+              const Gap(16),
+              Text(l10n.dnsQuickResolvers, style: theme.textTheme.titleSmall),
+              const Gap(4),
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  for (final preset in widget.presets)
+                    ChoiceChip(
+                      label: Text(
+                        preset.id == 'device'
+                            ? l10n.dnsPresetDevice
+                            : preset.label,
+                      ),
+                      selected: selected == preset.value,
+                      onSelected: (_) => setState(() {
+                        _controller.text = dnsResolverFieldText(preset.value);
+                        _error = null;
+                      }),
+                    ),
+                ],
+              ),
+              const Gap(16),
+              FilledButton(onPressed: _save, child: Text(l10n.saveAction)),
             ],
           ),
         ),

@@ -2,6 +2,7 @@ import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:meow_client/theme/fade_scale_page_transitions.dart';
 import 'package:meow_client/theme/predictive_back_page_transitions.dart';
 
 // ---------------------------------------------------------------------------
@@ -195,10 +196,11 @@ ThemeData buildAppTheme(
     pageTransitionsTheme: const PageTransitionsTheme(
       builders: {
         TargetPlatform.android: EtonifyPredictiveBackPageTransitionsBuilder(),
-        TargetPlatform.iOS: _EtonifySlidePageTransitionsBuilder(),
-        TargetPlatform.macOS: _EtonifySlidePageTransitionsBuilder(),
-        TargetPlatform.linux: _EtonifySlidePageTransitionsBuilder(),
-        TargetPlatform.windows: _EtonifySlidePageTransitionsBuilder(),
+        TargetPlatform.iOS: EtonifyFadeScalePageTransitionsBuilder(),
+        TargetPlatform.macOS: EtonifyFadeScalePageTransitionsBuilder(),
+        TargetPlatform.linux: EtonifyFadeScalePageTransitionsBuilder(),
+        TargetPlatform.windows: EtonifyFadeScalePageTransitionsBuilder(),
+        TargetPlatform.fuchsia: EtonifyFadeScalePageTransitionsBuilder(),
       },
     ),
     splashFactory: InkRipple.splashFactory,
@@ -355,47 +357,4 @@ ThemeData buildAmoledTheme({
     ),
     cardTheme: base.cardTheme.copyWith(color: const Color(0xFF0D0D0D)),
   );
-}
-
-class _EtonifySlidePageTransitionsBuilder extends PageTransitionsBuilder {
-  const _EtonifySlidePageTransitionsBuilder();
-
-  @override
-  Widget buildTransitions<T>(
-    PageRoute<T> route,
-    BuildContext context,
-    Animation<double> animation,
-    Animation<double> secondaryAnimation,
-    Widget child,
-  ) {
-    final primary = CurvedAnimation(
-      parent: animation,
-      curve: Curves.easeOutCubic,
-      reverseCurve: Curves.easeInCubic,
-    );
-    final secondary = CurvedAnimation(
-      parent: secondaryAnimation,
-      curve: Curves.easeOutCubic,
-      reverseCurve: Curves.easeInCubic,
-    );
-    return FadeTransition(
-      opacity: Tween<double>(begin: 0, end: 1).animate(primary),
-      child: SlideTransition(
-        position: Tween<Offset>(
-          begin: const Offset(0.028, 0),
-          end: Offset.zero,
-        ).animate(primary),
-        child: AnimatedBuilder(
-          animation: secondary,
-          child: child,
-          builder: (context, child) {
-            return Transform.scale(
-              scale: 1 - (secondary.value * 0.012),
-              child: child,
-            );
-          },
-        ),
-      ),
-    );
-  }
 }

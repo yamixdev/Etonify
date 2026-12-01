@@ -1493,13 +1493,13 @@ abstract class AppLocalizations {
   /// No description provided for @dnsDirectTitle.
   ///
   /// In en, this message translates to:
-  /// **'Direct'**
+  /// **'DNS for direct traffic'**
   String get dnsDirectTitle;
 
   /// No description provided for @dnsProxyTitle.
   ///
   /// In en, this message translates to:
-  /// **'Via proxy'**
+  /// **'DNS for proxied traffic'**
   String get dnsProxyTitle;
 
   /// No description provided for @aboutSectionTitle.
@@ -3902,25 +3902,25 @@ abstract class AppLocalizations {
   /// No description provided for @dnsSecureOnlyTitle.
   ///
   /// In en, this message translates to:
-  /// **'Encrypted DNS only'**
+  /// **'Use only encrypted DNS'**
   String get dnsSecureOnlyTitle;
 
   /// No description provided for @dnsSecureOnlySubtitle.
   ///
   /// In en, this message translates to:
-  /// **'Allow only DoH and DoT. Plain UDP, TCP and device DNS are not used.'**
+  /// **'Use DoH or DoT for traffic. Plain resolvers are replaced with encrypted presets. System DNS may still resolve server addresses.'**
   String get dnsSecureOnlySubtitle;
 
   /// No description provided for @dnsDirectThroughProxyTitle.
   ///
   /// In en, this message translates to:
-  /// **'Direct DNS via proxy'**
+  /// **'Send direct DNS queries through the proxy'**
   String get dnsDirectThroughProxyTitle;
 
   /// No description provided for @dnsDirectThroughProxySubtitle.
   ///
   /// In en, this message translates to:
-  /// **'Protect DNS for direct routes while website traffic stays direct.'**
+  /// **'With a proxy selected, DNS for direct routes goes through it. Website connections stay direct. Regional rules can select a separate DNS server.'**
   String get dnsDirectThroughProxySubtitle;
 
   /// No description provided for @dnsSystemProxyUnavailable.
@@ -5805,7 +5805,7 @@ abstract class AppLocalizations {
   /// No description provided for @experimentalFakeIpSubtitle.
   ///
   /// In en, this message translates to:
-  /// **'Speeds up domain handling inside VPN TUN. Some applications may be incompatible.'**
+  /// **'Returns temporary IP addresses so the VPN can route connections by domain. Some apps may be incompatible.'**
   String get experimentalFakeIpSubtitle;
 
   /// No description provided for @experimentalFakeIpUnavailableSubtitle.
@@ -6675,19 +6675,19 @@ abstract class AppLocalizations {
   /// No description provided for @routingRuleFilesVersionTitle.
   ///
   /// In en, this message translates to:
-  /// **'Installed version'**
+  /// **'Installed RunetFreedom release'**
   String get routingRuleFilesVersionTitle;
 
   /// No description provided for @routingRuleFilesLatestVersionTitle.
   ///
   /// In en, this message translates to:
-  /// **'Latest release'**
+  /// **'Latest RunetFreedom release'**
   String get routingRuleFilesLatestVersionTitle;
 
   /// No description provided for @routingRuleFilesCheckAction.
   ///
   /// In en, this message translates to:
-  /// **'Check version'**
+  /// **'Check RunetFreedom release'**
   String get routingRuleFilesCheckAction;
 
   /// No description provided for @routingRuleFilesPartialUpdate.
@@ -7319,6 +7319,36 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Enter proxy links or config'**
   String get localListContentRequired;
+
+  /// No description provided for @dnsQuickResolvers.
+  ///
+  /// In en, this message translates to:
+  /// **'Quick picks'**
+  String get dnsQuickResolvers;
+
+  /// No description provided for @dnsResolverInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a DNS address or a UDP, TCP, TLS or HTTPS endpoint.'**
+  String get dnsResolverInvalid;
+
+  /// No description provided for @dnsResolverEncryptedRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a DoH (https://) or DoT (tls://) address.'**
+  String get dnsResolverEncryptedRequired;
+
+  /// No description provided for @routingRuleFilesLastFullCheck.
+  ///
+  /// In en, this message translates to:
+  /// **'Last complete update'**
+  String get routingRuleFilesLastFullCheck;
+
+  /// No description provided for @routingRuleFilesPartialTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Some resources could not be updated'**
+  String get routingRuleFilesPartialTitle;
 }
 
 class _AppLocalizationsDelegate

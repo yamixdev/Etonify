@@ -120,6 +120,7 @@ class RussiaRouteDataStatus {
     this.socialServicesPath,
     this.installedAtMillis,
     this.lastUpdateCheckAtMillis,
+    this.lastCompleteUpdateAtMillis,
     this.domainListCommunityUpdatedAtMillis,
     this.domainListCommunityCategoryCount = 0,
     this.domainListCommunityDomainCount = 0,
@@ -153,6 +154,7 @@ class RussiaRouteDataStatus {
       socialServicesPath = null,
       installedAtMillis = null,
       lastUpdateCheckAtMillis = null,
+      lastCompleteUpdateAtMillis = null,
       domainListCommunityUpdatedAtMillis = null,
       domainListCommunityCategoryCount = 0,
       domainListCommunityDomainCount = 0,
@@ -184,6 +186,7 @@ class RussiaRouteDataStatus {
   final String? socialServicesPath;
   final int? installedAtMillis;
   final int? lastUpdateCheckAtMillis;
+  final int? lastCompleteUpdateAtMillis;
   final int? domainListCommunityUpdatedAtMillis;
   final int domainListCommunityCategoryCount;
   final int domainListCommunityDomainCount;
@@ -219,6 +222,8 @@ class RussiaRouteDataStatus {
   DateTime? get installedAt => installedAtMillis == null
       ? null
       : DateTime.fromMillisecondsSinceEpoch(installedAtMillis!);
+
+  DateTime? get lastCompleteUpdateAt => _timestamp(lastCompleteUpdateAtMillis);
 
   DateTime? get verifiedAt => verifiedAtMillis == null
       ? null
@@ -652,6 +657,10 @@ class RussiaRouteDataService implements RussiaRouteUpdateActivity {
       socialServicesPath: compiled[RussiaRouteBundle.social],
       installedAtMillis: installedAt,
       lastUpdateCheckAtMillis: checkedAt,
+      lastCompleteUpdateAtMillis: _metadataTimestamp(
+        metadata,
+        'lastCompleteUpdateAtMillis',
+      ),
       domainListCommunityUpdatedAtMillis: domainListsUpdatedAt,
       domainListCommunityCategoryCount:
           _metadataTimestamp(metadata, 'domainListCommunityCategoryCount') ?? 0,
@@ -1120,6 +1129,7 @@ class RussiaRouteDataService implements RussiaRouteUpdateActivity {
     final compiledDirectory = _newCompiledDirectory();
     final downloadedCategories = <String, _DownloadedCategory>{};
     var changed = false;
+    final refreshedBundles = <RussiaRouteBundle>{};
 
     for (final bundle in RussiaRouteBundle.values) {
       if (!bundles.contains(bundle)) continue;
@@ -1144,9 +1154,11 @@ class RussiaRouteDataService implements RussiaRouteUpdateActivity {
             bundle,
             directory: compiledDirectory,
             downloadedCategories: downloadedCategories,
+            revalidate: force,
           );
         }
         metadata.addAll(next);
+        refreshedBundles.add(bundle);
       } catch (error) {
         debugPrint('Routing rules update failed for ${bundle.name}: $error');
         try {
@@ -1169,6 +1181,10 @@ class RussiaRouteDataService implements RussiaRouteUpdateActivity {
       }
     }
     if (changed) {
+      if (refreshedBundles.containsAll(allBundles)) {
+        metadata['lastCompleteUpdateAtMillis'] =
+            DateTime.now().millisecondsSinceEpoch;
+      }
       _emitProgress(RussiaRouteUpdateStage.activating);
       await _writeMetadata(paths, metadata);
     }
@@ -1319,6 +1335,7 @@ class RussiaRouteDataService implements RussiaRouteUpdateActivity {
     RussiaRouteBundle bundle, {
     required String directory,
     required Map<String, _DownloadedCategory> downloadedCategories,
+    required bool revalidate,
   }) async {
     final downloaded = await _downloadDomainListCommunityCategories(
       bundle: bundle,
@@ -1327,6 +1344,7 @@ class RussiaRouteDataService implements RussiaRouteUpdateActivity {
         metadata['domainListCommunityMetadata'],
       ),
       downloadedCategories: downloadedCategories,
+      revalidate: revalidate,
     );
     final previous = _bundleMetadata(metadata, bundle);
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -1341,10 +1359,7 @@ class RussiaRouteDataService implements RussiaRouteUpdateActivity {
         )
         .toString();
     final currentCompiler =
-        metadata['domainListCommunityCompilerVersion'] ==
-            _domainListCommunityCompilerVersion &&
-        (previous['compilerVersion'] ?? _domainListCommunityCompilerVersion) ==
-            _domainListCommunityCompilerVersion;
+        previous['compilerVersion'] == _domainListCommunityCompilerVersion;
     final shouldRebuild =
         !currentCompiler ||
         shouldRebuildRussiaRouteDomainLists(
@@ -1691,6 +1706,7 @@ class RussiaRouteDataService implements RussiaRouteUpdateActivity {
     required String sourceDirectoryPath,
     required Map<String, RussiaRouteCategoryMetadata> previousMetadata,
     required Map<String, _DownloadedCategory> downloadedCategories,
+    required bool revalidate,
   }) async {
     final categoryFiles = <String, String>{};
     final metadata = <String, RussiaRouteCategoryMetadata>{};
@@ -1710,6 +1726,7 @@ class RussiaRouteDataService implements RussiaRouteUpdateActivity {
                   category: category,
                   sourceDirectoryPath: sourceDirectoryPath,
                   previousMetadata: previousMetadata[category],
+                  revalidate: revalidate,
                 );
           }(),
       ]);
@@ -1750,10 +1767,14 @@ class RussiaRouteDataService implements RussiaRouteUpdateActivity {
     required String category,
     required String sourceDirectoryPath,
     required RussiaRouteCategoryMetadata? previousMetadata,
+    required bool revalidate,
   }) async {
     final uri = Uri.parse('$_domainListCommunityRawBaseUrl/$category');
     final cacheFile = _categoryCacheFile(sourceDirectoryPath, category);
-    final headers = <String, String>{'Accept': 'text/plain,*/*'};
+    final headers = <String, String>{
+      'Accept': 'text/plain,*/*',
+      if (revalidate) HttpHeaders.cacheControlHeader: 'no-cache',
+    };
     if (cacheFile.existsSync()) {
       final etag = previousMetadata?.etag;
       if (etag != null && etag.isNotEmpty) {

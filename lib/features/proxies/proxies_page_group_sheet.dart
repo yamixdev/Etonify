@@ -11,9 +11,8 @@ class _GroupOutboundsSheet extends StatelessWidget {
     this.runtimeStates,
     required this.routeAnimation,
     required this.onSelected,
-    this.outboundForTag,
-    required this.sourceProfileId,
-    this.onLocalListChanged,
+    required this.pinnedTags,
+    required this.onOpenProxyActions,
     required this.initialSort,
     this.onSortChanged,
     this.hideUnavailable = false,
@@ -31,9 +30,9 @@ class _GroupOutboundsSheet extends StatelessWidget {
   final ProxyRuntimeVisualStore? runtimeStates;
   final Animation<double> routeAnimation;
   final ValueChanged<String> onSelected;
-  final Outbound? Function(String tag)? outboundForTag;
-  final String sourceProfileId;
-  final ValueChanged<String>? onLocalListChanged;
+  final Set<String> pinnedTags;
+  final Future<void> Function(AppProxySummary proxy, VoidCallback? openMembers)
+  onOpenProxyActions;
   final ProxySort initialSort;
   final ValueChanged<ProxySort>? onSortChanged;
   final bool hideUnavailable;
@@ -54,9 +53,8 @@ class _GroupOutboundsSheet extends StatelessWidget {
       runtimeStates: runtimeStates,
       routeAnimation: routeAnimation,
       onSelected: onSelected,
-      outboundForTag: outboundForTag,
-      sourceProfileId: sourceProfileId,
-      onLocalListChanged: onLocalListChanged,
+      pinnedTags: pinnedTags,
+      onOpenProxyActions: onOpenProxyActions,
       initialSort: initialSort,
       onSortChanged: onSortChanged,
       hideUnavailable: hideUnavailable,
@@ -78,9 +76,8 @@ class _GroupOutboundsSheetBody extends StatefulWidget {
     this.runtimeStates,
     required this.routeAnimation,
     required this.onSelected,
-    this.outboundForTag,
-    required this.sourceProfileId,
-    this.onLocalListChanged,
+    required this.pinnedTags,
+    required this.onOpenProxyActions,
     required this.initialSort,
     this.onSortChanged,
     this.hideUnavailable = false,
@@ -98,9 +95,9 @@ class _GroupOutboundsSheetBody extends StatefulWidget {
   final ProxyRuntimeVisualStore? runtimeStates;
   final Animation<double> routeAnimation;
   final ValueChanged<String> onSelected;
-  final Outbound? Function(String tag)? outboundForTag;
-  final String sourceProfileId;
-  final ValueChanged<String>? onLocalListChanged;
+  final Set<String> pinnedTags;
+  final Future<void> Function(AppProxySummary proxy, VoidCallback? openMembers)
+  onOpenProxyActions;
   final ProxySort initialSort;
   final ValueChanged<ProxySort>? onSortChanged;
   final bool hideUnavailable;
@@ -178,7 +175,8 @@ class _GroupOutboundsSheetBodyState extends State<_GroupOutboundsSheetBody> {
     }
     if (oldWidget.children != widget.children ||
         oldWidget.groupChildrenByTag != widget.groupChildrenByTag ||
-        oldWidget.group.selectedChildTag != widget.group.selectedChildTag) {
+        oldWidget.group.selectedChildTag != widget.group.selectedChildTag ||
+        !setEquals(oldWidget.pinnedTags, widget.pinnedTags)) {
       _sortedChildrenCache = null;
       _sortedChildrenSort = null;
     }
@@ -337,7 +335,7 @@ class _GroupOutboundsSheetBodyState extends State<_GroupOutboundsSheetBody> {
     if (cached != null && _sortedChildrenSort == _sort) {
       return cached;
     }
-    final children = _children
+    final sorted = _children
         .where(
           (proxy) => shouldShowProxyForSort(
             proxy,
@@ -348,7 +346,7 @@ class _GroupOutboundsSheetBodyState extends State<_GroupOutboundsSheetBody> {
         )
         .toList(growable: false);
     sortProxySummaries(
-      children,
+      sorted,
       _sort,
       keepPinnedFirst: false,
       prioritizedTag: _selectedTag == _group.tag
@@ -356,6 +354,12 @@ class _GroupOutboundsSheetBodyState extends State<_GroupOutboundsSheetBody> {
           : _selectedTag,
       runtimeStateFor: widget.runtimeStates?.valueFor,
     );
+    final children = [
+      for (final proxy in sorted)
+        if (widget.pinnedTags.contains(proxy.tag)) proxy,
+      for (final proxy in sorted)
+        if (!widget.pinnedTags.contains(proxy.tag)) proxy,
+    ];
     _sortedChildrenCache = children;
     _sortedChildrenSort = _sort;
     _childIndexes = <Key, int>{
@@ -372,24 +376,6 @@ class _GroupOutboundsSheetBodyState extends State<_GroupOutboundsSheetBody> {
       _sortedChildrenSort = null;
     });
     widget.onSelected(tag);
-  }
-
-  Future<void> _openProxyShareSheet(AppProxySummary proxy) async {
-    if (proxy.isGroup) {
-      return;
-    }
-    final outbound = widget.outboundForTag?.call(proxy.tag);
-    if (outbound == null) {
-      return;
-    }
-    unawaited(HapticFeedback.selectionClick());
-    await showProxyShareSheet(
-      context,
-      proxy: proxy,
-      outbound: outbound,
-      sourceProfileId: widget.sourceProfileId,
-      onLocalListChanged: widget.onLocalListChanged,
-    );
   }
 
   Widget _runtimeTile({
@@ -414,6 +400,7 @@ class _GroupOutboundsSheetBodyState extends State<_GroupOutboundsSheetBody> {
         runtimeState: state,
         selected: selected,
         highlighted: highlighted,
+        pinned: widget.pinnedTags.contains(proxy.tag),
         titleOverride: titleOverride,
         subtitleOverride: subtitleOverride,
         forceBaseInset: true,
@@ -528,6 +515,8 @@ class _GroupOutboundsSheetBodyState extends State<_GroupOutboundsSheetBody> {
                           titleOverride: groupTitle,
                           subtitleOverride: groupSubtitle,
                           onTap: () => _select(group.tag),
+                          onLongPress: () =>
+                              widget.onOpenProxyActions(group, null),
                         ),
                       );
                     }
@@ -540,9 +529,10 @@ class _GroupOutboundsSheetBodyState extends State<_GroupOutboundsSheetBody> {
                         highlighted:
                             proxy.tag == activeChildTag || proxy.highlighted,
                         onTap: () => _select(proxy.tag),
-                        onLongPress: proxy.isGroup
-                            ? null
-                            : () => _openProxyShareSheet(proxy),
+                        onLongPress: () => widget.onOpenProxyActions(
+                          proxy,
+                          _canOpenGroup(proxy) ? () => _openGroup(proxy) : null,
+                        ),
                         onOpenGroup: _canOpenGroup(proxy)
                             ? (_) => _openGroup(proxy)
                             : null,
