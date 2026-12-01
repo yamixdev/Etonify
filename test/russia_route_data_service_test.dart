@@ -817,8 +817,9 @@ other.fixture @other
         await for (final entry in Directory(
           '${generation.path}/$section',
         ).list()) {
-          if (entry is File)
+          if (entry is File) {
             await entry.copy('${legacy.path}/${entry.uri.pathSegments.last}');
+          }
         }
       }
       (metadata['bundles']['runetFreedom'] as Map).remove('directory');
