@@ -10,7 +10,7 @@ internal data class NotificationTrafficRate(
 /**
  * Converts the core's cumulative byte counters into a rate over real elapsed
  * time. The command stream interval and the notification redraw interval are
- * deliberately independent: economy mode can report every two seconds while
+ * deliberately independent: the core can report less frequently while idle and
  * the user can choose a notification interval from one to ten seconds.
  */
 internal class NotificationTrafficRateWindow {

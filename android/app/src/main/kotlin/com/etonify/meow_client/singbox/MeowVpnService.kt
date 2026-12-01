@@ -110,6 +110,7 @@ class MeowVpnService : VpnService() {
 
     private lateinit var boxService: MeowBoxService
     private var wakeLock: PowerManager.WakeLock? = null
+    private var keepVpnAfterTaskRemoval = false
 
     override fun onCreate() {
         super.onCreate()
@@ -136,19 +137,19 @@ class MeowVpnService : VpnService() {
     override fun onDestroy() {
         Log.i(TAG, "onDestroy")
         MeowDiagnostics.log(TAG, "onDestroy")
+        val preserveVpnIntent = VpnServiceLifecyclePolicy.shouldPreserveVpnIntentOnDestroy(
+            taskRemoved = keepVpnAfterTaskRemoval,
+            vpnRequested = MeowApplication.isRuntimeIntentFresh(RuntimeServiceModeResolver.VPN),
+        )
         try {
             if (currentService === this) {
                 setUnderlyingNetwork(null, "service_onDestroy")
             }
             if (::boxService.isInitialized) {
-                boxService.onDestroy()
+                boxService.onDestroy(preserveRuntimeIntent = preserveVpnIntent)
             }
         } finally {
-            if (
-                VpnServiceLifecyclePolicy.shouldCancelScheduledRestartOnDestroy(
-                    runtimeRunning = SingboxController.running,
-                )
-            ) {
+            if (!preserveVpnIntent && !SingboxController.running && currentService === this) {
                 cancelScheduledRestart("service_destroyed_runtime_stopped")
             }
             releaseWakeLock()
@@ -214,30 +215,25 @@ class MeowVpnService : VpnService() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
-        val action = VpnServiceLifecyclePolicy.taskRemovalAction(
-            runtimeRunning = SingboxController.running,
-            activeRuntimeOwner = MeowBoxService.hasActiveRuntimeOwner("vpn"),
-            startRequested = boxService.hasPendingStart(),
-        )
-        if (action == VpnTaskRemovalAction.KEEP_STARTING_RUNTIME) {
-            MeowDiagnostics.log(TAG, "onTaskRemoved while VPN is starting")
-            return
-        }
+        val vpnRequested = MeowApplication.isRuntimeIntentFresh(RuntimeServiceModeResolver.VPN)
+        val action = boxService.vpnTaskRemovalAction(vpnRequested)
         if (action == VpnTaskRemovalAction.STOP_LINGERING_SERVICE) {
-            Log.i(TAG, "onTaskRemoved – runtime is stopped; stopping lingering VPN service")
-            MeowDiagnostics.log(TAG, "onTaskRemoved – runtime is stopped; stopping lingering VPN service")
-            cancelScheduledRestart("task_removed_without_vpn_runtime")
-            boxService.requestStop("task_removed_runtime_stopped")
+            MeowDiagnostics.log(TAG, "onTaskRemoved without an active or starting VPN")
             stopSelf()
             return
         }
-        Log.i(TAG, "onTaskRemoved – scheduling service restart")
-        MeowDiagnostics.log(TAG, "onTaskRemoved – scheduling service restart")
-        boxService.requestRuntimeRecovery("task_removed")
-        // Arm a foreground-service recovery so the VPN survives an OEM killing
-        // the process together with the task. If the service stayed alive,
-        // startInternal() wakes the existing runtime and re-applies its physical
-        // upstream without rebuilding TUN.
+        keepVpnAfterTaskRemoval = true
+        MeowDiagnostics.log(TAG, "onTaskRemoved keeping VPN action=$action")
+        if (!vpnRequested) return
+
+        // A launcher may remove the process along with the task. The one-shot
+        // fallback is ignored when the original service still owns the VPN.
+        runCatching { scheduleTaskRemovalRecovery() }.onFailure {
+            Log.w(TAG, "Could not schedule VPN recovery after task removal", it)
+        }
+    }
+
+    private fun scheduleTaskRemovalRecovery() {
         val restartIntent = Intent(this, MeowVpnService::class.java)
             .setAction(MeowBoxService.ACTION_START)
             .putExtra(MeowBoxService.EXTRA_SCHEDULED_RESTART, true)

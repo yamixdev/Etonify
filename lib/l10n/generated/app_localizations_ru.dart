@@ -817,152 +817,211 @@ class AppLocalizationsRu extends AppLocalizations {
   String get documentationPageTitle => 'Справка';
 
   @override
-  String get documentationPageSubtitle =>
-      'Краткие инструкции по настройке и работе с Etonify.';
+  String documentationReleaseTitle(String version) {
+    return 'Что изменилось в $version';
+  }
 
   @override
-  String get documentationGroupGettingStarted => 'Начало работы';
+  String documentationUpdatedInVersion(String version) {
+    return 'Обновлено в $version';
+  }
 
   @override
-  String get documentationGroupConnection => 'Подключение';
+  String documentationWifiSinceVersion(String version) {
+    return 'Исключения для Wi-Fi с $version';
+  }
 
   @override
-  String get documentationGroupRouting => 'Маршрутизация и DNS';
-
-  @override
-  String get documentationGroupMaintenance => 'Обслуживание';
-
-  @override
-  String get documentationGroupHelp => 'Диагностика';
+  String get documentationGroupConnection => 'Подключение и обслуживание';
 
   @override
   String get documentationGroupDocuments => 'Документы';
 
   @override
-  String get documentationQuickStartTitle => 'Быстрый старт';
+  String get documentationImportTitle => 'Импорт профиля';
 
   @override
-  String get documentationQuickStartBody =>
-      '1. Добавьте подписку или отдельный сервер.\n2. Запустите проверку серверов.\n3. Выберите сервер или режим Lowest.\n4. Нажмите кнопку подключения и разрешите создание VPN.\n5. Если соединения нет, проверьте другой сервер и откройте логи.';
+  String get documentationImportSummary =>
+      'Ссылка, QR-код, файл и данные провайдера';
 
   @override
-  String get documentationWhatTitle => 'О Etonify';
+  String get documentationFlowInput => 'Ссылка или файл';
 
   @override
-  String get documentationWhatBody =>
-      'Etonify работает на Android 8.0 и новее. Это клиент на базе sing-box, а не VPN-сервис. Добавьте подписку или сервер от своего провайдера. Настройки, подписки и логи хранятся на устройстве.';
+  String get documentationFlowProfile => 'Профиль';
 
   @override
-  String get documentationModesTitle => 'VPN и локальный прокси';
+  String get documentationFlowProxies => 'Серверы в «Прокси»';
 
   @override
-  String get documentationModesBody =>
-      'VPN TUN направляет трафик приложений через системный VPN Android.\n\nЛокальный HTTP/SOCKS-прокси работает только в приложениях, где его адрес указан вручную. VPN и локальный прокси можно использовать одновременно. Для других устройств в сети включите доступ из локальной сети.';
+  String get documentationImportLinkTitle => 'Ссылка или QR-код';
 
   @override
-  String get documentationProtocolsTitle => 'Форматы и протоколы';
+  String get documentationImportLinkBody =>
+      'Скопируйте ссылку и выберите «Буфер обмена». Если код открыт на другом экране, выберите «QR-код». Для проверки или правки ссылки перед импортом откройте «Вручную».';
 
   @override
-  String get documentationProtocolsBody =>
-      'Можно импортировать ссылки, QR-коды и конфигурации sing-box, Xray и Happ.\n\nПоддерживаются VLESS, VMess, Trojan, Shadowsocks, ShadowsocksR, Hysteria, Hysteria2, TUIC, AnyTLS, Naive, HTTP и SOCKS. Импорт подтверждает формат, но не доступность сервера.';
+  String get documentationImportFileTitle => 'Конфигурация или экспорт профиля';
 
   @override
-  String get documentationChainsTitle => 'Цепочки прокси';
+  String get documentationImportFileBody =>
+      'Для списка ключей или текста конфигурации Xray / sing-box откройте «Вручную». Если конфигурация или профиль Etonify у вас в файле, выберите «Из файла». После импорта откройте «Прокси» и выберите сервер или группу.';
 
   @override
-  String get documentationChainsBody =>
-      'Цепочка направляет трафик через первый и выходной прокси. Оба сервера должны работать. Задержка обычно выше. Автоматического резервирования нет.';
+  String get documentationImportAuthTitle =>
+      'Если провайдер запрашивает User-Agent или HWID';
 
   @override
-  String get documentationSubscriptionsTitle => 'Подписки и профили';
+  String get documentationImportAuthBody =>
+      'Откройте «Вручную» и разверните настройки User-Agent. Включите только то, что указано в инструкции провайдера, и введите выданное значение, если оно есть.';
 
   @override
-  String get documentationSubscriptionsBody =>
-      'Профиль хранит источники подписки, серверы и последний выбор. Добавить данные можно из буфера обмена, файла, QR-кода или вручную. Автообновление меняет подписку по расписанию. При ошибке предыдущие данные сохраняются.';
+  String get documentationXrayTitle => 'Группы серверов Xray';
 
   @override
-  String get documentationChecksTitle => 'Проверка серверов';
+  String get documentationXraySummary =>
+      'Как открыть серверы внутри профиля и выбрать узел вручную';
 
   @override
-  String get documentationChecksBody =>
-      'URLTest отправляет HTTP-запрос через сервер. Это не ICMP-пинг. Результат зависит от сервера, TLS, тестового сайта и сети.\n\nПрочерк означает, что результата нет или он сброшен после смены сети. Красный треугольник означает ошибку. Lowest выбирает доступный сервер с наименьшей задержкой.';
+  String get documentationXrayGroupsTitle => 'Как увидеть участников группы';
 
   @override
-  String get documentationBackgroundTitle => 'Работа в фоне и уведомление';
+  String get documentationXrayGroupsBody =>
+      'Балансировщик выбирает сервер по правилам подписки. Такой профиль отображается одной строкой. Чтобы посмотреть его серверы по отдельности, откройте настройки подписки и включите «Показывать серверы внутри групп». Автовыбор внутри группы работает и при скрытом списке серверов.';
 
   @override
-  String get documentationBackgroundBody =>
-      'При включённом VPN Android показывает уведомление с сервером, задержкой, трафиком и кнопкой остановки.\n\nЗакрытие интерфейса не останавливает VPN. Принудительная остановка приложения отключает сервис до следующего запуска Etonify. На некоторых устройствах нужно разрешить фоновую работу и автозапуск.';
+  String get documentationXrayFallbackTitle =>
+      'Если правила профиля несовместимы';
 
   @override
-  String get documentationRoutingTitle => 'Раздельная маршрутизация и стек TUN';
-
-  @override
-  String get documentationRoutingBody =>
-      'Раздельная маршрутизация работает в режиме VPN TUN. «Через VPN» направляет в туннель выбранные приложения. «Вне VPN» оставляет их на прямом подключении.\n\nsing-tun использует собственный сетевой стек ядра, обеспечивая стабильную скорость и низкое потребление ресурсов. System использует сетевой стек Android. Рекомендуется использовать sing-tun, а на System переключаться только при проблемах совместимости на устройстве.';
+  String get documentationXrayFallbackBody =>
+      'Если клиент предложил список серверов, выберите один вручную. Соединение будет использовать правила Etonify для выбранного узла.';
 
   @override
   String get documentationTrafficRulesTitle => 'Правила трафика';
 
   @override
-  String get documentationTrafficRulesBody =>
-      'Пресет выбирает прямой маршрут или прокси для доменов и IP-адресов. Одновременно работает один пресет.\n\nРаздельная маршрутизация сначала определяет приложения для VPN. Затем правила трафика выбирают маршрут их соединений.';
+  String get documentationTrafficRulesSummary =>
+      'Отправить адрес напрямую, через VPN или заблокировать';
 
   @override
-  String get documentationDnsTitle => 'DNS';
+  String get documentationTrafficRulesEditTitle => 'Задать маршрут для адреса';
 
   @override
-  String get documentationDnsBody =>
-      'Поддерживаются DNS устройства, UDP, TCP, DoT и DoH. «Напрямую» использует обычное подключение, «Через прокси» использует выбранный сервер.\n\nFakeIP находится в экспериментальных настройках и может не работать с отдельными приложениями.';
+  String get documentationTrafficRulesEditBody =>
+      'Откройте «Маршрутизация → Правила трафика → Свои правила». Выберите точный домен, домен с поддоменами либо IP-адрес или подсеть. Укажите действие и сохраните список. Если правила пересекаются, поставьте нужное выше.';
 
   @override
-  String get documentationRuleFilesTitle => 'Файлы георесурсов';
+  String get documentationTrafficRulesCheckTitle =>
+      'Узнать, какое правило сработает';
+
+  @override
+  String get documentationTrafficRulesCheckBody =>
+      'Нажмите «Проверить маршрут» и введите адрес. Если результат отличается от ожидаемого, посмотрите, какое правило его выбрало, и проверьте порядок списка.';
+
+  @override
+  String get documentationRuleFilesTitle => 'Георесурсы и блокировка рекламы';
+
+  @override
+  String get documentationRuleFilesSummary =>
+      'Как обновить наборы маршрутизации и фильтр доменов';
+
+  @override
+  String get documentationRuleFilesUpdateTitle => 'Обновить все георесурсы';
 
   @override
   String get documentationRuleFilesBody =>
-      'Пресеты используют локальные файлы .srs и работают без интернета. Новая версия заменяет старую только после успешной загрузки.\n\nБлокировка рекламы использует отдельный фильтр AdGuard. Файлы и фильтр обновляются в разделе маршрутизации.';
+      'В разделе «Файлы георесурсов» нажмите «Проверить версию», чтобы сравнить даты установленного набора и последнего релиза RunetFreedom. «Обновить все файлы» также обновит списки прямых сервисов, нейросетей и соцсетей.';
 
   @override
-  String get documentationSecurityTitle => 'Безопасность TLS';
+  String get documentationAdBlockTitle => 'Включить фильтр рекламы';
 
   @override
-  String get documentationSecurityBody =>
-      'По умолчанию Etonify проверяет TLS-сертификаты серверов и HTTPS-подписок. Проверку можно отключить отдельно для серверов и подписок. Делайте это только для доверенного источника. Иначе возможен перехват ключей и трафика.';
+  String get documentationAdBlockBody =>
+      'Откройте «Маршрутизация → Блокировка рекламы», скачайте фильтр и включите его. Он блокирует домены из списка. Реклама с того же домена, что и контент, может остаться.';
 
   @override
-  String get documentationUpdatesTitle => 'Загрузки и обновления';
+  String get documentationNetworkSummary =>
+      'Разный сервер для Wi-Fi и мобильной сети на Android';
 
   @override
-  String get documentationUpdatesBody =>
-      'Подписки, георесурсы, фильтр рекламы и обновления клиента сначала загружаются через активный VPN. При ошибке Etonify пробует Wi-Fi или мобильную сеть. Если включён другой VPN, действуют его правила.\n\nЗагрузки имеют ограничение времени и размера. APK проверяется перед установкой.';
+  String get documentationNetworkPickTitle => 'Выбрать сервер для каждой сети';
 
   @override
-  String get documentationBackupTitle => 'Импорт, экспорт и резервная копия';
+  String get documentationNetworkPickBody =>
+      'В настройках откройте «Серверы по типу сети», включите переключение и назначьте серверы для Wi-Fi и мобильной сети. Включите «Запоминать ручной выбор», чтобы смена сервера сохранялась только для текущего типа сети.';
 
   @override
-  String get documentationBackupBody =>
-      'Экспорт настроек не содержит подписки и ключи. Экспорт подписок содержит профили и серверы.\n\nЗащищайте резервную копию паролем. Незашифрованный файл хранит ключи открытым текстом. Восстановить забытый пароль нельзя.';
+  String get documentationNetworkWifiTitle =>
+      'Если Wi-Fi подключён без интернета';
 
   @override
-  String get documentationExperimentalTitle => 'Экспериментальные настройки';
+  String get documentationNetworkWifiBody =>
+      '«Исключения для Wi-Fi» позволяют использовать мобильную сеть, когда Wi-Fi автомобиля или точки доступа не даёт интернета. Переключение возможно, если мобильная сеть доступна.';
 
   @override
-  String get documentationExperimentalBody =>
-      'FakeIP, фрагментация TLS, TCP Fast Open, TCP MultiPath и мультиплексирование меняют работу сети. Для обычного подключения они не нужны.\n\nМеняйте по одной настройке. Если соединение стало хуже, верните значение по умолчанию.';
+  String get documentationChecksTitle => 'Проверка соединения';
 
   @override
-  String get documentationDiagnosticsTitle => 'Логи и ресурсы';
+  String get documentationChecksSummary =>
+      'Что показывает пинг и какие данные взять для диагностики';
+
+  @override
+  String get documentationChecksResultTitle =>
+      'Сервер подключён, но сайт не открывается';
+
+  @override
+  String get documentationChecksResultBody =>
+      'Нажмите значение задержки на главной, чтобы повторить проверку активного сервера. Замер обращается к одному тестовому адресу. Попробуйте нужный сайт на другом сервере и при необходимости проверьте маршрут адреса в настройках.';
+
+  @override
+  String get documentationDiagnosticsTitle => 'Что приложить к обращению';
 
   @override
   String get documentationDiagnosticsBody =>
-      '«Ресурсы и диагностика» показывает состояние VPN, версии и память процесса. PSS, RSS, Private Dirty, Swap, heap, code и graphics нельзя складывать между собой.\n\nПосле ошибки сразу экспортируйте логи. Перед отправкой проверьте, что в файле нет приватных данных.';
+      'В разделе «О приложении → Ресурсы и диагностика» можно проверить состояние VPN и экспортировать логи после сбоя. Укажите версию клиента, тип сети и действие, после которого возникла ошибка. Проверьте файл перед отправкой и уберите приватные данные.';
 
   @override
-  String get documentationLimitsTitle => 'Важные ограничения';
+  String get documentationDnsTitle => 'DNS и раздельная маршрутизация';
 
   @override
-  String get documentationLimitsBody =>
-      'Etonify работает только на Android и не содержит VPN-серверов. Доступность зависит от сервера, подписки, DNS, оператора и устройства.\n\nURLTest проверяет один адрес и не гарантирует доступ ко всем сайтам. Большие подписки и массовая проверка временно увеличивают расход памяти, процессора, батареи и трафика.';
+  String get documentationDnsSummary =>
+      'Какие приложения идут через VPN и когда доступен FakeIP';
+
+  @override
+  String get documentationRoutingTitle => 'Выбрать приложения для туннеля';
+
+  @override
+  String get documentationRoutingBody =>
+      'В «Раздельной маршрутизации» режим «Через VPN» включает в туннель только выбранные приложения. В режиме «Вне VPN» выбранные приложения идут напрямую. Правила трафика применяются внутри туннеля.';
+
+  @override
+  String get documentationFakeIpTitle => 'Когда отключить FakeIP';
+
+  @override
+  String get documentationFakeIpBody =>
+      'FakeIP выдаёт приложению временный IP-адрес, чтобы VPN мог связать соединение с доменом. Режим доступен в VPN TUN при выключенной раздельной маршрутизации. Если после включения перестало открываться отдельное приложение, выключите FakeIP в DNS и попробуйте снова.';
+
+  @override
+  String get documentationBackupTitle => 'Копии и обновления';
+
+  @override
+  String get documentationBackupSummary =>
+      'Что сохраняет экспорт и где проверить версию клиента';
+
+  @override
+  String get documentationBackupCopyTitle => 'Как сохранить профили';
+
+  @override
+  String get documentationBackupBody =>
+      'Экспорт настроек сохраняет параметры клиента. Для переноса серверов экспортируйте профили отдельно. Файл профиля содержит VPN-ключи, поэтому используйте пароль, если будете хранить файл в облаке или пересылать его.';
+
+  @override
+  String get documentationUpdatesTitle => 'Где проверить обновление клиента';
+
+  @override
+  String get documentationUpdatesBody =>
+      'Откройте «О приложении → Обновления», чтобы сравнить установленную версию с доступной в выбранном канале.';
 
   @override
   String get telegramChannelLabel => 'Телеграм-канал';
@@ -1519,6 +1578,12 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get updatesReleaseNotesTitle => 'Что нового';
+
+  @override
+  String get changelogCheckUpdates => 'Проверить обновления';
+
+  @override
+  String get changelogOpenUpdates => 'Открыть обновления';
 
   @override
   String get updatesNoReleaseNotes => 'В релизе нет описания изменений.';
@@ -2361,11 +2426,11 @@ class AppLocalizationsRu extends AppLocalizations {
       'Оставьте один URL. Остальные источники добавьте отдельными профилями.';
 
   @override
-  String get subscriptionUrlOrContent => 'URL или содержимое';
+  String get subscriptionUrlOrContent => 'Ссылка или конфигурация';
 
   @override
   String get subscriptionUrlOrContentHint =>
-      'Вставьте URL, ссылку vless://, список ссылок или конфигурацию';
+      'Например, https://…, vless://… или JSON';
 
   @override
   String get importFromFile => 'Из файла';
@@ -2432,11 +2497,7 @@ class AppLocalizationsRu extends AppLocalizations {
   String get subscriptionUrlCopied => 'URL подписки скопирован';
 
   @override
-  String get subscriptionImportHelpTitle => 'Как добавить подписку';
-
-  @override
-  String get subscriptionImportHelpBody =>
-      'Скопируйте ссылку подписки у провайдера и выберите «Буфер обмена» либо отсканируйте QR-код. Если ссылка не распознаётся, выберите «Вручную» и вставьте URL, ссылку vless://, список ключей или конфигурацию sing-box/Xray. Для Happ-подписок при необходимости укажите User-Agent или HWID.';
+  String get subscriptionImportHelpAction => 'Помощь';
 
   @override
   String subscriptionsRefreshAllComplete(int updated, int failed) {
@@ -3387,7 +3448,19 @@ class AppLocalizationsRu extends AppLocalizations {
   String get trafficRulesTitle => 'Правила трафика';
 
   @override
-  String get trafficRuleOverridesTitle => 'Пользовательские правила';
+  String get trafficRuleOverridesTitle => 'Свои правила';
+
+  @override
+  String get trafficRuleEnabled => 'Правило включено';
+
+  @override
+  String get trafficRuleBlock => 'Блокировать';
+
+  @override
+  String get trafficRuleDeleted => 'Правило удалено';
+
+  @override
+  String get trafficRuleUndo => 'Вернуть';
 
   @override
   String get trafficRuleOverridesHint =>
@@ -3692,7 +3765,26 @@ class AppLocalizationsRu extends AppLocalizations {
   String get routingRuleFilesSourceTitle => 'Источник';
 
   @override
-  String get routingRuleFilesVersionTitle => 'Версия';
+  String get routingRuleFilesVersionTitle => 'Установленная версия';
+
+  @override
+  String get routingRuleFilesLatestVersionTitle => 'Последний релиз';
+
+  @override
+  String get routingRuleFilesCheckAction => 'Проверить версию';
+
+  @override
+  String get routingRuleFilesPartialUpdate =>
+      'Часть наборов не обновилась. Сохранённые файлы доступны.';
+
+  @override
+  String routingRuleFilesBundleCount(int installed, int total) {
+    return 'Установлено наборов: $installed из $total';
+  }
+
+  @override
+  String get routingRuleFilesMissingBundlesHint =>
+      'Обновление загрузит недостающие наборы.';
 
   @override
   String get routingRuleFilesCountTitle => 'Файлы';
@@ -3717,7 +3809,7 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
-  String get routingRuleFilesUpdateAction => 'Обновить файлы';
+  String get routingRuleFilesUpdateAction => 'Обновить все файлы';
 
   @override
   String get routingRuleFilesUpdatingAction => 'Обновляем файлы…';

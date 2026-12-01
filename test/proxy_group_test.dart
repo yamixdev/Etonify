@@ -994,13 +994,62 @@ void main() {
         proxy.latency,
         200,
       ); // Actual selection, not the minimum measurement.
-      expect(proxy.membersSelectable, cache.includesFullProxyList);
+      expect(proxy.membersSelectable, isTrue);
       expect(proxy.protocolLabel, isNot(contains('cand-')));
       expect(proxy.selectedChildName, 'cand-01');
     }
     expect(buildProxyCache(input).activeProxies.map((proxy) => proxy.tag), [
       group.tag,
     ]);
+  });
+
+  test('hides only a singleton group that represents its own named server', () {
+    for (final (name, expandable) in [
+      ('Sweden', false),
+      ('Auto Sweden', true),
+    ]) {
+      final parsed = SubscriptionParser.parse(
+        jsonEncode({
+          'remarks': 'Sweden',
+          'outbounds': [_xrayVlessOutbound('proxy', 'proxy.example')],
+          'routing': {
+            'rules': [
+              {'outboundTag': 'proxy'},
+            ],
+          },
+        }),
+      );
+      final payload = SubscriptionStore.buildSubscriptionPayloadForTest(parsed);
+      final group = SubscriptionGroup.fromMap(
+        payload.groups.single,
+      ).copyWith(name: name);
+      final input = ProxyCacheBuildInput(
+        subscription: Subscription(
+          id: 'sub',
+          name: 'Sub',
+          url: 'file:///sub',
+          outbounds: payload.outbounds.map(Outbound.fromMap).toList(),
+          groups: [group],
+        ),
+        selectedProxyTag: group.tag,
+        lowestLatency: null,
+        runtimeLowestOutboundTag: null,
+        runtimeLowestSelections: const {},
+        urlTestInFlight: false,
+        runtimeLatencies: const {},
+        unavailableLatencyTags: const {},
+        latencyErrors: const {},
+        runtimeGroupSelections: const {},
+        markAllServersRussia: false,
+      );
+      for (final cache in [
+        buildProxyCache(input),
+        buildHomeProxyCache(input),
+      ]) {
+        expect(cache.displayProxy?.tag, group.tag);
+        expect(cache.displayProxy?.membersSelectable, expandable);
+      }
+    }
   });
 
   test(
@@ -1602,10 +1651,13 @@ void main() {
                 'domain': ['geosite:category-ads-all'],
                 'outboundTag': 'proxy',
               },
-              {'outboundTag': 'proxy'},
+              {'outboundTag': 'other'},
             ],
           },
-          'outbounds': [_xrayVlessOutbound('proxy', 'proxy.example')],
+          'outbounds': [
+            _xrayVlessOutbound('proxy', 'proxy.example'),
+            _xrayVlessOutbound('other', 'other.example'),
+          ],
         }),
       );
       final payload = SubscriptionStore.buildSubscriptionPayloadForTest(parsed);
@@ -1641,7 +1693,7 @@ void main() {
       expect(selector['default'], xrayProfileRejectTag);
       expect(selector['outbounds'], isNot(contains(profile.tag)));
 
-      final member = subscription.outbounds.single.tag;
+      final member = subscription.outbounds.first.tag;
       final manualConfig = _defaultBuilder(
         subscription,
         selectedProxyTag: member,
@@ -1662,7 +1714,7 @@ void main() {
         'routing': {
           'rules': [
             {
-              'ip': ['geoip:private'],
+              'domain': ['geosite:category-ru'],
               'outboundTag': 'provider-direct',
             },
             {'network': 'tcp', 'balancerTag': 'provider-proxy'},
@@ -1678,7 +1730,11 @@ void main() {
         },
         'outbounds': [
           _xrayVlessOutbound('primary', 'primary.example'),
-          {'tag': 'provider-direct', 'protocol': 'freedom'},
+          {
+            'tag': 'provider-direct',
+            'protocol': 'freedom',
+            'settings': {'domainStrategy': 'UseIPv4'},
+          },
         ],
       }),
     );
@@ -1713,6 +1769,137 @@ void main() {
     );
     expect(fallback['type'], 'block');
   });
+
+  test(
+    'Xray profile keeps weighted members, suffix rules and regular probes',
+    () {
+      final parsed = SubscriptionParser.parse(
+        jsonEncode({
+          'remarks': 'Provider',
+          'inbounds': [
+            {'tag': 'socks', 'protocol': 'socks'},
+            {'tag': 'http', 'protocol': 'http'},
+          ],
+          'observatory': {
+            'probeUrl': 'https://probe.example/generate_204',
+            'probeInterval': '2m',
+            'subjectSelector': ['cand'],
+          },
+          'routing': {
+            'rules': [
+              {
+                'domain': ['domain:target.example'],
+                'balancerTag': 'price',
+              },
+              {
+                'protocol': ['quic'],
+                'outboundTag': 'block',
+              },
+              {
+                'inboundTag': ['socks', 'http'],
+                'network': 'tcp,udp',
+                'balancerTag': 'price',
+              },
+            ],
+            'balancers': [
+              {
+                'tag': 'price',
+                'selector': ['cand'],
+                'fallbackTag': 'cand-01',
+                'strategy': {
+                  'type': 'leastLoad',
+                  'settings': {
+                    'expected': 1,
+                    'baselines': ['2s'],
+                    'maxRTT': '2s',
+                    'costs': [
+                      {'match': 'cand-01', 'value': 0},
+                      {'match': r'^cand-02$', 'regexp': true, 'value': 100000},
+                    ],
+                  },
+                },
+              },
+            ],
+          },
+          'outbounds': [
+            _xrayVlessOutbound('cand-01', 'first.example'),
+            _xrayVlessOutbound('cand-02', 'second.example'),
+            {'tag': 'block', 'protocol': 'blackhole'},
+          ],
+        }),
+      );
+      expect(parsed.warnings, isEmpty);
+      final payload = SubscriptionStore.buildSubscriptionPayloadForTest(parsed);
+      final subscription = Subscription(
+        id: 'weighted',
+        name: 'Provider',
+        url: 'file:///provider',
+        outbounds: payload.outbounds.map(Outbound.fromMap).toList(),
+        groups: payload.groups.map(SubscriptionGroup.fromMap).toList(),
+      );
+      final tag = subscription.groups
+          .singleWhere((group) => group.type == xrayProfileType)
+          .tag;
+      const oldContract = '{"api_version":1,"supports_provider_profiles":true}';
+      const weightedContract =
+          '{"api_version":1,"supports_provider_profiles":true,'
+          '"supports_provider_balancer_costs":true}';
+      for (final (contract, supported) in [
+        (oldContract, false),
+        (weightedContract, true),
+      ]) {
+        final capabilities = LibboxCapabilities.parseOrLegacy(contract);
+        expect(
+          SingboxConfigBuilder.xrayProfileCompatibilityError(
+            subscription,
+            tag,
+            capabilities,
+          ),
+          supported ? isNull : contains('costs require a newer VPN core'),
+        );
+        final config = _defaultBuilder(
+          subscription,
+          selectedProxyTag: tag,
+          capabilities: capabilities,
+        ).build();
+        final outbounds = (config['outbounds'] as List)
+            .cast<Map<String, dynamic>>();
+        final selector = outbounds.singleWhere(
+          (outbound) => outbound['tag'] == 'select',
+        );
+        expect(selector['default'], supported ? tag : xrayProfileRejectTag);
+        if (!supported) {
+          expect(
+            outbounds.any((outbound) => outbound.containsKey('costs')),
+            isFalse,
+          );
+          continue;
+        }
+        final balancer = outbounds.singleWhere(
+          (outbound) => outbound['type'] == xrayProfileBalancerType,
+        );
+        expect(balancer['source_tags'], {
+          for (final node in subscription.outbounds)
+            node.tag: node.config[xraySourceOutboundTagKey],
+        });
+        expect(balancer['url'], 'https://probe.example/generate_204');
+        expect(balancer['interval'], '2m');
+        expect(balancer['sampling'], 1);
+        expect(balancer['fallback'], subscription.outbounds.first.tag);
+        expect(balancer['costs'], [
+          {'match': 'cand-01', 'regexp': false, 'value': 0},
+          {'match': r'^cand-02$', 'regexp': true, 'value': 100000},
+        ]);
+        final profile = outbounds.singleWhere(
+          (outbound) => outbound['tag'] == tag,
+        );
+        final rules = (profile['rules'] as List).cast<Map<String, dynamic>>();
+        expect(rules.first['domain_suffix'], ['target.example']);
+        expect(rules.last['protocol'], ['quic']);
+        expect(profile['default'], balancer['tag']);
+      }
+    },
+  );
 
   test('keeps provider URLTest tuning without generating a global group', () {
     const group = SubscriptionGroup(
@@ -2296,6 +2483,9 @@ void main() {
       vpnInboundEnabled: true,
       experimentalFakeIpEnabled: true,
     ).build();
+    expect(fullTunConfig['experimental'], {
+      'cache_file': {'enabled': true, 'store_fakeip': true},
+    });
     final fullTunDns = (fullTunConfig['dns'] as Map).cast<String, dynamic>();
     final fullTunServers = (fullTunDns['servers'] as List)
         .cast<Map<dynamic, dynamic>>();
@@ -2333,6 +2523,7 @@ void main() {
       isFalse,
     );
     expect(splitTunDns.containsKey('rules'), isFalse);
+    expect(splitTunConfig['experimental'], isNull);
   });
 
   test('hides group-only chain hop from proxy list and lowest', () {
@@ -4036,7 +4227,8 @@ void main() {
       isTrue,
     );
     final dnsRules = (dns['rules'] as List).cast<Map<dynamic, dynamic>>();
-    expect(dnsRules.first['action'], 'reject');
+    expect(dnsRules.first['action'], 'predefined');
+    expect(dnsRules.first['rcode'], 'NXDOMAIN');
     expect(
       dnsRules[1],
       allOf([
@@ -4141,7 +4333,8 @@ void main() {
         'outbound': 'select',
       });
       expect(routeRules[9]['rule_set'], 'ai-services');
-      expect(dnsRules.first['action'], 'reject');
+      expect(dnsRules.first['action'], 'predefined');
+      expect(dnsRules.first['rcode'], 'NXDOMAIN');
       expect(plan.trafficRuleOverridesByDnsIndex, {1: rules[0], 2: rules[1]});
       expect(dnsRules[3]['rule_set'], 'ai-services');
       expect(
@@ -4175,6 +4368,38 @@ void main() {
         'reject',
       );
     });
+
+    test(
+      'disabled rules are skipped, enabled blocks reject traffic and DNS',
+      () {
+        final blocked = TrafficRuleOverride.tryFromJson({
+          'matchType': 'domain',
+          'value': 'blocked.example',
+          'action': 'block',
+        })!;
+        final disabled = TrafficRuleOverride.tryFromJson({
+          'matchType': 'domain',
+          'value': 'disabled.example',
+          'action': 'block',
+          'enabled': false,
+        })!;
+        expect(TrafficRuleOverride.tryFromJson(disabled.toJson()), disabled);
+        final plan = _defaultBuilder(
+          subscription,
+          trafficRuleOverrides: [disabled, blocked],
+        ).buildPlan();
+        expect(plan.trafficRuleOverridesByRouteIndex.values, [blocked]);
+        expect(plan.trafficRuleOverridesByDnsIndex.values, [blocked]);
+        expect(
+          _domainDecision(plan.config, 'route', 'blocked.example', {}),
+          'reject',
+        );
+        expect(
+          _domainDecision(plan.config, 'dns', 'blocked.example', {}),
+          'reject',
+        );
+      },
+    );
 
     test('custom VPN domain rules reject traffic and DNS with no proxy', () {
       final config = _defaultBuilder(
@@ -4229,7 +4454,7 @@ void main() {
       );
       expect(
         _domainDecision(config, 'dns', 'blocked.ru', memberships),
-        'reject',
+        'NXDOMAIN',
       );
     });
 
@@ -4287,7 +4512,7 @@ void main() {
         );
         expect(
           _domainDecision(config, 'dns', 'service.example', memberships),
-          'reject',
+          'NXDOMAIN',
         );
       });
     }
@@ -4304,7 +4529,7 @@ void main() {
       );
       expect(
         _domainDecision(config, 'dns', 'blocked.example', {'adblock-block'}),
-        'reject',
+        'NXDOMAIN',
       );
     });
   });
@@ -5411,7 +5636,11 @@ String _domainDecision(
   final policy = config[section] as Map<String, dynamic>;
   for (final rule in (policy['rules'] as List).cast<Map<dynamic, dynamic>>()) {
     if (matches(rule)) {
-      return (rule['outbound'] ?? rule['server'] ?? rule['action']) as String;
+      return (rule['outbound'] ??
+              rule['server'] ??
+              rule['rcode'] ??
+              rule['action'])
+          as String;
     }
   }
   return policy['final'] as String;

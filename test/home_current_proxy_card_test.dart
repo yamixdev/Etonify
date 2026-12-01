@@ -334,13 +334,14 @@ void main() {
   testWidgets(
     'central ping keeps its layout and disposes the completed loader',
     (tester) async {
+      var refreshes = 0;
       Widget indicator(AppProxySummary proxy) => _app(
         Scaffold(
           body: Center(
             child: ActiveProxyDelayIndicator(
               connected: true,
               proxy: proxy,
-              onRefresh: () {},
+              onRefresh: () => refreshes++,
             ),
           ),
         ),
@@ -351,10 +352,29 @@ void main() {
         indicator(_proxy.copyWith(latencyChecking: true)),
       );
       final checkingBounds = tester.getRect(ping);
+      final checkingLabel = find.descendant(
+        of: ping,
+        matching: find.byType(Text),
+      );
+      expect(
+        checkingBounds.width - tester.getSize(checkingLabel).width,
+        closeTo(52, 1),
+      );
       expect(find.byType(AppLoadingIndicator), findsOneWidget);
       await tester.pumpWidget(indicator(_proxy));
       expect(tester.getRect(ping), checkingBounds);
       expect(find.byType(AppLoadingIndicator), findsNothing);
+      final fade = find.descendant(of: ping, matching: find.byType(Opacity));
+      expect(tester.widget<Opacity>(fade).opacity, closeTo(.82, .01));
+      await tester.pump(const Duration(milliseconds: 75));
+      expect(tester.widget<Opacity>(fade).opacity, inExclusiveRange(.82, 1));
+      await tester.pump(const Duration(milliseconds: 75));
+      expect(tester.widget<Opacity>(fade).opacity, 1);
+      await tester.tapAt(checkingBounds.centerLeft - const Offset(4, 0));
+      await tester.tapAt(checkingBounds.centerRight + const Offset(4, 0));
+      expect(refreshes, 0);
+      await tester.tapAt(checkingBounds.center);
+      expect(refreshes, 1);
       expect(tester.takeException(), isNull);
     },
   );

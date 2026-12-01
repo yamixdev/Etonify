@@ -1429,7 +1429,9 @@ class _ProxiesPageState extends State<ProxiesPage> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 _ProxyShareSummary(proxy: effective),
-                if (widget.showGroupMembers && members.isNotEmpty)
+                if (widget.showGroupMembers &&
+                    proxy.membersSelectable &&
+                    members.isNotEmpty)
                   option(
                     _ProxyGroupAction.members,
                     Icons.list_rounded,
@@ -1949,12 +1951,15 @@ class _ProxiesPageState extends State<ProxiesPage> {
                                 style: Theme.of(context).textTheme.bodyMedium
                                     ?.copyWith(fontWeight: FontWeight.w600),
                               ),
-                              Text(
-                                _localizedProxySubtitle(l10n, current),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: Theme.of(context).textTheme.bodySmall,
-                              ),
+                              if (!current.isGroup ||
+                                  (widget.showGroupMembers &&
+                                      current.membersSelectable))
+                                Text(
+                                  _localizedProxySubtitle(l10n, current),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
                             ],
                           ),
                         ),

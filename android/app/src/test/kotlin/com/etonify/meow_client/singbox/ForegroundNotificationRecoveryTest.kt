@@ -1,5 +1,6 @@
 package com.etonify.meow_client.singbox
 
+import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
 import android.os.IBinder
@@ -23,6 +24,7 @@ class ForegroundNotificationRecoveryTest {
     }
 
     private lateinit var notification: MeowForegroundNotification
+    private lateinit var notificationManager: NotificationManager
     private val requests = mutableListOf<MeowForegroundNotification.UrlTestRequest>()
     private val dispatches = mutableListOf<(Result<Unit>) -> Unit>()
     private val completions = mutableListOf<NetworkHandoverProbeOutcome>()
@@ -36,6 +38,7 @@ class ForegroundNotificationRecoveryTest {
 
     private fun startNotification(config: String, selected: Map<String, String>) {
         val service = Robolectric.buildService(HostService::class.java).create().get()
+        notificationManager = service.getSystemService(NotificationManager::class.java)
         service.getSharedPreferences("meow_foreground_notification", 0).edit().clear().commit()
         MeowApplication.configFile.writeText(config)
         notification = MeowForegroundNotification(service, 42) { request, _, callback ->
@@ -45,6 +48,40 @@ class ForegroundNotificationRecoveryTest {
         notification.buildForForeground("Connected")
         notification.onRuntimeReady(7L, 3L, false)
         notification.updateSelectedOutbounds(selected, startProbe = false)
+    }
+
+    @Test fun `traffic refresh skips screen off and unchanged content without hiding ping updates`() {
+        val main = shadowOf(Looper.getMainLooper())
+        val manager = shadowOf(notificationManager)
+        notification.updatePresentation(mapOf("detailed" to true, "trafficRefreshSeconds" to 1))
+        notification.updateTraffic(0L, 0L, 0L, 0L, true)
+        main.idle()
+        val initial = manager.getNotification(42)
+        assertNotNull(initial)
+
+        main.idleFor(Duration.ofSeconds(1))
+        notification.updateTraffic(0L, 0L, 0L, 0L, true)
+        main.idle()
+        assertSame(initial, manager.getNotification(42))
+
+        notification.setScreenInteractive(false)
+        main.idleFor(Duration.ofSeconds(1))
+        notification.updateTraffic(1000L, 0L, 1000L, 0L, true)
+        main.idle()
+        assertSame(initial, manager.getNotification(42))
+
+        assertTrue(notification.requestRecoveryProbe(7L, 3L, 0L, { true }, completions::add))
+        main.idle()
+        val withPing = manager.getNotification(42)
+        assertNotSame(initial, withPing)
+
+        main.idleFor(Duration.ofSeconds(1))
+        notification.updateTraffic(3000L, 0L, 4000L, 0L, true)
+        main.idle()
+        assertSame(withPing, manager.getNotification(42))
+        notification.setScreenInteractive(true)
+        main.idle()
+        assertNotSame(withPing, manager.getNotification(42))
     }
 
     @Test fun `background recovery probes only the chosen outbound in manual mode`() {

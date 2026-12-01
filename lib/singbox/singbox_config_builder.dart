@@ -179,12 +179,24 @@ class SingboxConfigBuilder {
       ...serviceOutbounds.keys,
       ...visibleGroups.map((group) => group.tag),
     };
+    final unsupportedCostBalancers = _unsupportedCostBalancers(
+      visibleGroups,
+      capabilities,
+    );
+    final xraySourceTags = <String, String>{
+      for (final outbound in outbounds)
+        if (outbound.config[xraySourceOutboundTagKey]
+            case final String sourceTag)
+          outbound.tag: sourceTag,
+    };
     final groupOutbounds = {
       for (final group in visibleGroups)
         group.tag: _buildProxyGroupOutbound(
           group,
           visibleOutboundTags,
           availableGroupTargets,
+          unsupportedCostBalancers,
+          xraySourceTags,
         ),
     };
     final blockedTags = _userExclusionTags();
@@ -378,20 +390,22 @@ class SingboxConfigBuilder {
       if (adBlockActive)
         {
           ..._adBlockRejectionMatch(adBlockAllowActive),
-          'action': 'reject',
-          'method': 'default',
+          'action': 'predefined',
+          'rcode': 'NXDOMAIN',
         },
     ];
     final overridesByRouteIndex = <int, TrafficRuleOverride>{};
     final overridesByDnsIndex = <int, TrafficRuleOverride>{};
     for (final rule in trafficRuleOverrides) {
+      if (!rule.enabled) continue;
       final field = switch (rule.matchType) {
         TrafficRuleMatchType.domain => 'domain',
         TrafficRuleMatchType.domainSuffix => 'domain_suffix',
         TrafficRuleMatchType.ipCidr => 'ip_cidr',
       };
       final useProxy = rule.action == TrafficRuleAction.vpn;
-      final reject = useProxy && !hasProxies;
+      final reject =
+          rule.action == TrafficRuleAction.block || (useProxy && !hasProxies);
       overridesByRouteIndex[routeRulesBeforePreset.length] = rule;
       routeRulesBeforePreset.add({
         field: [rule.value],
@@ -415,9 +429,12 @@ class SingboxConfigBuilder {
     final plan = SingboxBuildPlan(
       config: {
         'log': {'level': logLevel},
-        if (blockedTags.isNotEmpty)
+        if (blockedTags.isNotEmpty || fakeIpActive)
           'experimental': {
-            'url_test_excluded_tags': blockedTags.toList()..sort(),
+            if (blockedTags.isNotEmpty)
+              'url_test_excluded_tags': blockedTags.toList()..sort(),
+            if (fakeIpActive)
+              'cache_file': {'enabled': true, 'store_fakeip': true},
           },
         if (_supportsLegacyUrlTestConfigExtensions)
           'global': {
@@ -1058,15 +1075,24 @@ class SingboxConfigBuilder {
     SubscriptionGroup group,
     Set<String> visibleOutboundTags,
     Set<String> availableGroupTargets,
+    Set<String> unsupportedCostBalancers,
+    Map<String, String> xraySourceTags,
   ) {
     if (group.config[xrayProfileKey] == true) {
+      if (_xrayProfileTargets(group).any(unsupportedCostBalancers.contains)) {
+        return _fixedProfileOutbound(group.tag, xrayProfileRejectTag);
+      }
       return _buildXrayProfileOutbound(group, availableGroupTargets);
     }
     if (group.config[xrayProfileBalancerKey] == true) {
+      if (unsupportedCostBalancers.contains(group.tag)) {
+        return _fixedProfileOutbound(group.tag, xrayProfileRejectTag);
+      }
       return _buildXrayBalancerOutbound(
         group,
         visibleOutboundTags,
         availableGroupTargets,
+        xraySourceTags,
       );
     }
     if (group.config['type'] == 'selector' ||
@@ -1190,6 +1216,7 @@ class SingboxConfigBuilder {
     SubscriptionGroup group,
     Set<String> visibleOutboundTags,
     Set<String> availableGroupTargets,
+    Map<String, String> xraySourceTags,
   ) {
     if (group.config[xrayProfileUnsupportedKey] != null) {
       return _fixedProfileOutbound(group.tag, xrayProfileRejectTag);
@@ -1227,11 +1254,51 @@ class SingboxConfigBuilder {
       if (url?.isNotEmpty == true) 'url': url,
       if (interval != null) 'interval': _urltestInterval(interval),
       if (settings is Map) ...Map<String, dynamic>.from(settings),
+      if (_hasBalancerCosts(group))
+        'source_tags': {
+          for (final member in members)
+            if (xraySourceTags[member] case final String sourceTag)
+              member: sourceTag,
+        },
     };
   }
 
   static bool _hasCompatibleLegacyXrayBalancer(SubscriptionGroup group) =>
       group.fallbackOutboundTags.isEmpty && group.type == 'leastping';
+
+  static bool _hasBalancerCosts(SubscriptionGroup group) {
+    final options = group.config[xrayProfileBalancerOptionsKey];
+    return options is Map &&
+        options['costs'] is List &&
+        (options['costs'] as List).isNotEmpty;
+  }
+
+  static Set<String> _unsupportedCostBalancers(
+    Iterable<SubscriptionGroup> groups,
+    LibboxCapabilities capabilities,
+  ) {
+    if (capabilities.supportsProviderProfiles &&
+        capabilities.supportsProviderBalancerCosts) {
+      return const {};
+    }
+    return {
+      for (final group in groups)
+        if (group.config[xrayProfileBalancerKey] == true &&
+            group.config[xrayProfileFallbackOnlyKey] != true &&
+            _hasBalancerCosts(group))
+          group.tag,
+    };
+  }
+
+  static Iterable<Object?> _xrayProfileTargets(SubscriptionGroup group) sync* {
+    final rules = (group.config[xrayProfileRulesKey] as List? ?? const [])
+        .whereType<Map<dynamic, dynamic>>();
+    for (final rule in rules) {
+      yield rule['outbound'];
+      if (rule.length == 1) return;
+    }
+    yield group.config[xrayProfileDefaultKey];
+  }
 
   /// An explicit selection should surface an error rather than fall through
   /// to an unrelated profile on older cores or unsupported routing options.
@@ -1247,11 +1314,14 @@ class SingboxConfigBuilder {
     }
     final rules = (group.config[xrayProfileRulesKey] as List? ?? const [])
         .whereType<Map<dynamic, dynamic>>();
-    final possibleTargets = <Object?>{
-      ...rules.map((rule) => rule['outbound']),
-      if (!rules.any((rule) => rule.length == 1))
-        group.config[xrayProfileDefaultKey],
-    }..remove(xrayProfileRejectTag);
+    final possibleTargets = _xrayProfileTargets(group);
+    final unsupportedCosts = _unsupportedCostBalancers(
+      subscription.groups,
+      capabilities,
+    );
+    if (possibleTargets.any(unsupportedCosts.contains)) {
+      return 'Provider balancer costs require a newer VPN core';
+    }
     final liveProxyTargets = {
       for (final outbound in subscription.outbounds)
         if (!outbound.info.deleted) outbound.tag,

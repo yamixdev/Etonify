@@ -55,7 +55,7 @@ void main() {
     await tester.tap(find.text(l10n.add));
     await tester.pumpAndSettle();
     final value = find.byKey(const ValueKey('traffic-rule-override-value'));
-    final saveRule = find.widgetWithText(FilledButton, l10n.saveAction);
+    final saveRule = find.byKey(const ValueKey('traffic-rules-save-rule'));
     await tester.enterText(value, 'https://example.org/path');
     await tester.ensureVisible(saveRule);
     await tester.tap(saveRule);
@@ -67,10 +67,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('example.org'), findsOneWidget);
     expect(saved, isNull);
-    await tester.tap(find.widgetWithText(TextButton, l10n.saveAction));
+    await tester.tap(find.byType(Checkbox));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isFalse);
+    await tester.tap(find.byKey(const ValueKey('traffic-rules-save-list')));
     await tester.pumpAndSettle();
     expect(saved!.single.value, 'example.org');
     expect(saved!.single.action, TrafficRuleAction.vpn);
+    expect(saved!.single.enabled, isFalse);
   });
 
   testWidgets('rule sheet accepts an IP and edits it with the keyboard open', (
@@ -139,14 +143,14 @@ void main() {
     await tester.ensureVisible(direct);
     await tester.tap(direct);
     await tester.pumpAndSettle();
-    final saveRule = find.widgetWithText(FilledButton, l10n.saveAction);
+    final saveRule = find.byKey(const ValueKey('traffic-rules-save-rule'));
     await tester.ensureVisible(saveRule);
     await tester.tap(saveRule);
     tester.view.resetViewInsets();
     await tester.pumpAndSettle();
 
     expect(find.text('192.0.2.0/24'), findsOneWidget);
-    final edit = find.byTooltip(l10n.trafficRuleEdit);
+    final edit = find.text('192.0.2.0/24');
     await tester.ensureVisible(edit);
     await tester.tap(edit);
     await tester.pumpAndSettle();
@@ -155,7 +159,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('203.0.113.10/32'), findsOneWidget);
     expect(saved, isNull);
-    await tester.tap(find.widgetWithText(TextButton, l10n.saveAction));
+    await tester.tap(find.byKey(const ValueKey('traffic-rules-save-list')));
     await tester.pumpAndSettle();
     expect(saved!.single.value, '203.0.113.10/32');
     expect(saved!.single.action, TrafficRuleAction.direct);

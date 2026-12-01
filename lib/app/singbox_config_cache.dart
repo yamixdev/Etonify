@@ -172,6 +172,8 @@ Map<String, Object?> _configIdentity(
       'urlTestCompletionModel': input.capabilities.urlTestCompletionModel.name,
       'supportsConfigCheck': input.capabilities.supportsConfigCheck,
       'supportsProviderProfiles': input.capabilities.supportsProviderProfiles,
+      'supportsProviderBalancerCosts':
+          input.capabilities.supportsProviderBalancerCosts,
       'supportsCloseConnections': input.capabilities.supportsCloseConnections,
       'supportsRealitySpiderX': input.capabilities.supportsRealitySpiderX,
       'supportsXHttp': input.capabilities.supportsXHttp,

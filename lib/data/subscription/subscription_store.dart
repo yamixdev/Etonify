@@ -67,7 +67,7 @@ class SubscriptionStore {
   static const _storageSchemaVersionKey = '__etonify_storage_schema_version__';
   static const _storageSchemaVersion = 2;
   // Increment when stored Xray profiles need to be parsed with new rules.
-  static const _providerProfileParserVersion = 2;
+  static const _providerProfileParserVersion = 3;
   static const _localFileImportScheme = 'meow-file';
   static Box<dynamic>? _metaBox;
   static LazyBox<dynamic>? _payloadBox;
@@ -2490,8 +2490,8 @@ class SubscriptionStore {
   }
 
   static bool _couldContainLegacyXray(String raw) {
-    final sample = raw.trimLeft();
-    return (sample.startsWith('{') || sample.startsWith('[')) &&
+    final sample = SubscriptionParser.jsonDocumentText(raw);
+    return sample != null &&
         sample.contains('"outbounds"') &&
         sample.contains('"protocol"');
   }
@@ -2645,7 +2645,12 @@ class SubscriptionStore {
                     ),
             )
             .toList();
-        return _saveUnlocked(await _composeSources(current, sources));
+        final updated = await _composeSources(current, sources);
+        return _saveUnlocked(
+          migrateProviderProfiles
+              ? _preserveMigratedServerSelection(current, updated)
+              : updated,
+        );
       });
     }
     final rawContent = existingBeforeParse.rawContent.trim();
@@ -2719,8 +2724,57 @@ class SubscriptionStore {
         outbounds: preservedOutbounds,
         groups: payload.groups,
       );
-      return _saveUnlocked(_preserveProviderProfileState(existing, updated));
+      final restored = _preserveProviderProfileState(existing, updated);
+      return _saveUnlocked(
+        migrateProviderProfiles
+            ? _preserveMigratedServerSelection(existing, restored)
+            : restored,
+      );
     });
+  }
+
+  static Subscription _preserveMigratedServerSelection(
+    Subscription previous,
+    Subscription updated,
+  ) {
+    final identities = <String, String>{
+      for (final node in previous.outbounds)
+        if (node.tag == previous.selectedProxyTag ||
+            previous.proxyPins.containsKey(node.tag))
+          node.tag: ?_outboundPinIdentity(node),
+    };
+    if (identities.isEmpty) return updated;
+    final wanted = identities.values.toSet();
+    final newTags = <String, List<String>>{};
+    for (final node in updated.outbounds) {
+      final identity = _outboundPinIdentity(node);
+      if (identity != null && wanted.contains(identity)) {
+        newTags.putIfAbsent(identity, () => []).add(node.tag);
+      }
+    }
+
+    String? replacement(String tag, String identity) {
+      final candidates = newTags[identity];
+      return candidates?.contains(tag) == true ? tag : candidates?.singleOrNull;
+    }
+
+    final selected = previous.selectedProxyTag;
+    final identity = identities[selected];
+    return updated.copyWith(
+      selectedProxyTag: identity == null
+          ? updated.selectedProxyTag
+          : _selectedProxyTagForOutbounds(
+              updated.outbounds,
+              preferredTag: replacement(selected, identity),
+              groups: updated.groups,
+            ),
+      proxyPins: {
+        ...updated.proxyPins,
+        for (final entry in previous.proxyPins.entries)
+          if (identities[entry.key] == entry.value)
+            ?replacement(entry.key, entry.value): entry.value,
+      },
+    );
   }
 
   static Future<void> moveUp(String id) async {

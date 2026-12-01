@@ -38,7 +38,7 @@ class VpnServiceLifecyclePolicyTest {
     @Test
     fun `active VPN runtime survives task removal`() {
         assertEquals(
-            VpnTaskRemovalAction.RECOVER_RUNTIME_AND_ARM_RESTART,
+            VpnTaskRemovalAction.KEEP_RUNTIME,
             VpnServiceLifecyclePolicy.taskRemovalAction(
                 runtimeRunning = true,
                 activeRuntimeOwner = true,
@@ -70,6 +70,18 @@ class VpnServiceLifecyclePolicyTest {
     }
 
     @Test
+    fun `task removal keeps a requested VPN during a native transition`() {
+        assertEquals(
+            VpnTaskRemovalAction.KEEP_RUNTIME,
+            VpnServiceLifecyclePolicy.taskRemovalAction(
+                runtimeRunning = false,
+                activeRuntimeOwner = true,
+                vpnRequested = true,
+            ),
+        )
+    }
+
+    @Test
     fun `service without VPN runtime ownership stops on task removal`() {
         assertEquals(
             VpnTaskRemovalAction.STOP_LINGERING_SERVICE,
@@ -81,15 +93,23 @@ class VpnServiceLifecyclePolicyTest {
     }
 
     @Test
-    fun `destroy cancels restart only after runtime stopped`() {
+    fun `destroy preserves only a requested VPN after its task was removed`() {
         assertTrue(
-            VpnServiceLifecyclePolicy.shouldCancelScheduledRestartOnDestroy(
-                runtimeRunning = false,
+            VpnServiceLifecyclePolicy.shouldPreserveVpnIntentOnDestroy(
+                taskRemoved = true,
+                vpnRequested = true,
             ),
         )
         assertFalse(
-            VpnServiceLifecyclePolicy.shouldCancelScheduledRestartOnDestroy(
-                runtimeRunning = true,
+            VpnServiceLifecyclePolicy.shouldPreserveVpnIntentOnDestroy(
+                taskRemoved = true,
+                vpnRequested = false,
+            ),
+        )
+        assertFalse(
+            VpnServiceLifecyclePolicy.shouldPreserveVpnIntentOnDestroy(
+                taskRemoved = false,
+                vpnRequested = true,
             ),
         )
     }

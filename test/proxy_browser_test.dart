@@ -139,12 +139,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(expand, findsNothing);
     expect(find.text('Leaf'), findsNothing);
+    expect(find.textContaining('Automatic selection'), findsNothing);
 
     await tester.tap(find.text('Auto'));
     expect(selections, ['Auto']);
 
     await tester.pumpWidget(_app(_page(select: selections.add)));
     await tester.pumpAndSettle();
+    expect(find.textContaining('Automatic selection'), findsOneWidget);
     await tester.tap(expand);
     await tester.pumpAndSettle();
     expect(find.text('Leaf'), findsOneWidget);
@@ -1072,10 +1074,7 @@ void main() {
                 outboundsCount: 2,
                 sourceLabel: '',
               ),
-              activeProxy: _proxy(
-                'Auto',
-                children: ['Leaf'],
-              ).copyWith(membersSelectable: false),
+              activeProxy: _proxy('Auto', children: ['Leaf']),
               hideServerIp: false,
               hapticEnabled: false,
               speedBytesPerSecond: 0,
@@ -1098,6 +1097,16 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      final delayIndicator = find.byType(ActiveProxyDelayIndicator);
+      final delayIcon = find.descendant(
+        of: delayIndicator,
+        matching: find.byType(Icon),
+      );
+      final delayText = find.text('42 ms', findRichText: true);
+      expect(
+        (tester.getRect(delayIcon).left + tester.getRect(delayText).right) / 2,
+        closeTo(tester.getCenter(delayIndicator).dx, 0.5),
+      );
       await tester.tap(find.text('Auto'));
       expect(opens, 1);
       await tester.tap(find.byKey(const ValueKey('proxy-open-group-Auto')));
@@ -1106,7 +1115,7 @@ void main() {
         find.byKey(const ValueKey('proxy-latency-action-Auto')),
         findsNothing,
       );
-      await tester.tap(find.byType(ActiveProxyDelayIndicator));
+      await tester.tap(delayIndicator);
       expect(pings, 1);
       expect(opens, 1);
       expect(groups, ['Auto']);

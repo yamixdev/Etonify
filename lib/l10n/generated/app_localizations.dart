@@ -1556,41 +1556,29 @@ abstract class AppLocalizations {
   /// **'Help'**
   String get documentationPageTitle;
 
-  /// No description provided for @documentationPageSubtitle.
+  /// No description provided for @documentationReleaseTitle.
   ///
   /// In en, this message translates to:
-  /// **'Short instructions for setting up and using Etonify.'**
-  String get documentationPageSubtitle;
+  /// **'What changed in {version}'**
+  String documentationReleaseTitle(String version);
 
-  /// No description provided for @documentationGroupGettingStarted.
+  /// No description provided for @documentationUpdatedInVersion.
   ///
   /// In en, this message translates to:
-  /// **'Getting started'**
-  String get documentationGroupGettingStarted;
+  /// **'Updated in {version}'**
+  String documentationUpdatedInVersion(String version);
+
+  /// No description provided for @documentationWifiSinceVersion.
+  ///
+  /// In en, this message translates to:
+  /// **'Wi-Fi exceptions since {version}'**
+  String documentationWifiSinceVersion(String version);
 
   /// No description provided for @documentationGroupConnection.
   ///
   /// In en, this message translates to:
-  /// **'Connection'**
+  /// **'Connection and maintenance'**
   String get documentationGroupConnection;
-
-  /// No description provided for @documentationGroupRouting.
-  ///
-  /// In en, this message translates to:
-  /// **'Routing and DNS'**
-  String get documentationGroupRouting;
-
-  /// No description provided for @documentationGroupMaintenance.
-  ///
-  /// In en, this message translates to:
-  /// **'Maintenance'**
-  String get documentationGroupMaintenance;
-
-  /// No description provided for @documentationGroupHelp.
-  ///
-  /// In en, this message translates to:
-  /// **'Diagnostics'**
-  String get documentationGroupHelp;
 
   /// No description provided for @documentationGroupDocuments.
   ///
@@ -1598,113 +1586,107 @@ abstract class AppLocalizations {
   /// **'Documents'**
   String get documentationGroupDocuments;
 
-  /// No description provided for @documentationQuickStartTitle.
+  /// No description provided for @documentationImportTitle.
   ///
   /// In en, this message translates to:
-  /// **'Quick start'**
-  String get documentationQuickStartTitle;
+  /// **'Import a profile'**
+  String get documentationImportTitle;
 
-  /// No description provided for @documentationQuickStartBody.
+  /// No description provided for @documentationImportSummary.
   ///
   /// In en, this message translates to:
-  /// **'1. Add a subscription or individual server.\n2. Run a server check.\n3. Select a server or Lowest.\n4. Tap connect and allow the VPN connection.\n5. If it does not connect, try another server and open Logs.'**
-  String get documentationQuickStartBody;
+  /// **'Links, QR codes, files, and provider credentials'**
+  String get documentationImportSummary;
 
-  /// No description provided for @documentationWhatTitle.
+  /// No description provided for @documentationFlowInput.
   ///
   /// In en, this message translates to:
-  /// **'About Etonify'**
-  String get documentationWhatTitle;
+  /// **'Link or file'**
+  String get documentationFlowInput;
 
-  /// No description provided for @documentationWhatBody.
+  /// No description provided for @documentationFlowProfile.
   ///
   /// In en, this message translates to:
-  /// **'Etonify works on Android 8.0 and newer. It is a sing-box client, not a VPN service. Add a subscription or server from your provider. Settings, subscriptions, and logs stay on the device.'**
-  String get documentationWhatBody;
+  /// **'Profile'**
+  String get documentationFlowProfile;
 
-  /// No description provided for @documentationModesTitle.
+  /// No description provided for @documentationFlowProxies.
   ///
   /// In en, this message translates to:
-  /// **'VPN and local proxy'**
-  String get documentationModesTitle;
+  /// **'Servers in Proxies'**
+  String get documentationFlowProxies;
 
-  /// No description provided for @documentationModesBody.
+  /// No description provided for @documentationImportLinkTitle.
   ///
   /// In en, this message translates to:
-  /// **'VPN TUN routes app traffic through the Android system VPN.\n\nThe local HTTP/SOCKS proxy works only in apps configured to use its address. VPN and local proxy can run together. Enable LAN access for other devices on your network.'**
-  String get documentationModesBody;
+  /// **'Link or QR code'**
+  String get documentationImportLinkTitle;
 
-  /// No description provided for @documentationProtocolsTitle.
+  /// No description provided for @documentationImportLinkBody.
   ///
   /// In en, this message translates to:
-  /// **'Formats and protocols'**
-  String get documentationProtocolsTitle;
+  /// **'Copy the link and choose Clipboard. If the code is on another screen, choose Scan QR. Use Manual to check or edit the link before importing.'**
+  String get documentationImportLinkBody;
 
-  /// No description provided for @documentationProtocolsBody.
+  /// No description provided for @documentationImportFileTitle.
   ///
   /// In en, this message translates to:
-  /// **'You can import links, QR codes, and sing-box, Xray, or Happ configurations.\n\nSupported protocols include VLESS, VMess, Trojan, Shadowsocks, ShadowsocksR, Hysteria, Hysteria2, TUIC, AnyTLS, Naive, HTTP, and SOCKS. Import confirms the format, not server availability.'**
-  String get documentationProtocolsBody;
+  /// **'Configuration or profile export'**
+  String get documentationImportFileTitle;
 
-  /// No description provided for @documentationChainsTitle.
+  /// No description provided for @documentationImportFileBody.
   ///
   /// In en, this message translates to:
-  /// **'Proxy chains'**
-  String get documentationChainsTitle;
+  /// **'Use Manual for a list of keys or Xray / sing-box configuration text. If you have a configuration or an exported Etonify profile in a file, choose From file. After importing, open Proxies and select a server or group.'**
+  String get documentationImportFileBody;
 
-  /// No description provided for @documentationChainsBody.
+  /// No description provided for @documentationImportAuthTitle.
   ///
   /// In en, this message translates to:
-  /// **'A chain routes traffic through a first proxy and an exit proxy. Both servers must work. Latency is usually higher. Chains do not provide automatic failover.'**
-  String get documentationChainsBody;
+  /// **'When a provider asks for User-Agent or HWID'**
+  String get documentationImportAuthTitle;
 
-  /// No description provided for @documentationSubscriptionsTitle.
+  /// No description provided for @documentationImportAuthBody.
   ///
   /// In en, this message translates to:
-  /// **'Subscriptions and profiles'**
-  String get documentationSubscriptionsTitle;
+  /// **'Open Manual and expand the User-Agent settings. Enable the options listed in your provider’s instructions and enter any value they supplied.'**
+  String get documentationImportAuthBody;
 
-  /// No description provided for @documentationSubscriptionsBody.
+  /// No description provided for @documentationXrayTitle.
   ///
   /// In en, this message translates to:
-  /// **'A profile stores subscription sources, servers, and the last selection. Add data from the clipboard, a file, a QR code, or manually. Automatic refresh updates the subscription on schedule. Previous data stays available if an update fails.'**
-  String get documentationSubscriptionsBody;
+  /// **'Xray server groups'**
+  String get documentationXrayTitle;
 
-  /// No description provided for @documentationChecksTitle.
+  /// No description provided for @documentationXraySummary.
   ///
   /// In en, this message translates to:
-  /// **'Server checks'**
-  String get documentationChecksTitle;
+  /// **'Open the servers in a profile and pick one manually'**
+  String get documentationXraySummary;
 
-  /// No description provided for @documentationChecksBody.
+  /// No description provided for @documentationXrayGroupsTitle.
   ///
   /// In en, this message translates to:
-  /// **'URLTest sends an HTTP request through the server. It is not an ICMP ping. The result depends on the server, TLS, test website, and network.\n\nA dash means there is no result or it was cleared after a network change. A red warning icon means the check failed. Lowest selects an available server with the lowest delay.'**
-  String get documentationChecksBody;
+  /// **'Show the servers in a group'**
+  String get documentationXrayGroupsTitle;
 
-  /// No description provided for @documentationBackgroundTitle.
+  /// No description provided for @documentationXrayGroupsBody.
   ///
   /// In en, this message translates to:
-  /// **'Background operation and notification'**
-  String get documentationBackgroundTitle;
+  /// **'A balancer picks a server using the subscription’s rules. Its profile appears as one row. To see the individual servers, open the subscription settings and enable Show servers inside groups. Automatic selection still works while the server list is hidden.'**
+  String get documentationXrayGroupsBody;
 
-  /// No description provided for @documentationBackgroundBody.
+  /// No description provided for @documentationXrayFallbackTitle.
   ///
   /// In en, this message translates to:
-  /// **'While VPN is active, Android shows a notification with the server, delay, traffic, and a stop action.\n\nClosing the interface does not stop the VPN. Force-stopping the app disables the service until Etonify is opened again. Some devices require background activity and auto-start permission.'**
-  String get documentationBackgroundBody;
+  /// **'If a profile has incompatible rules'**
+  String get documentationXrayFallbackTitle;
 
-  /// No description provided for @documentationRoutingTitle.
+  /// No description provided for @documentationXrayFallbackBody.
   ///
   /// In en, this message translates to:
-  /// **'Split tunneling and TUN stack'**
-  String get documentationRoutingTitle;
-
-  /// No description provided for @documentationRoutingBody.
-  ///
-  /// In en, this message translates to:
-  /// **'Split tunneling works in VPN TUN mode. Via VPN sends selected apps into the tunnel. Outside VPN leaves them on a direct connection.\n\nsing-tun uses its own core network stack for higher speed and lower resource usage. System uses the Android network stack. Keep sing-tun unless you experience compatibility issues on your device.'**
-  String get documentationRoutingBody;
+  /// **'If the client offers a list of servers, choose one manually. The connection will use Etonify’s routing rules for that server.'**
+  String get documentationXrayFallbackBody;
 
   /// No description provided for @documentationTrafficRulesTitle.
   ///
@@ -1712,107 +1694,209 @@ abstract class AppLocalizations {
   /// **'Traffic rules'**
   String get documentationTrafficRulesTitle;
 
-  /// No description provided for @documentationTrafficRulesBody.
+  /// No description provided for @documentationTrafficRulesSummary.
   ///
   /// In en, this message translates to:
-  /// **'A preset chooses a direct or proxy route for domains and IP addresses. One preset can be active at a time.\n\nSplit tunneling first selects which apps enter the VPN. Traffic rules then select the route for their connections.'**
-  String get documentationTrafficRulesBody;
+  /// **'Send an address directly, through VPN, or block it'**
+  String get documentationTrafficRulesSummary;
 
-  /// No description provided for @documentationDnsTitle.
+  /// No description provided for @documentationTrafficRulesEditTitle.
   ///
   /// In en, this message translates to:
-  /// **'DNS'**
-  String get documentationDnsTitle;
+  /// **'Set a route for an address'**
+  String get documentationTrafficRulesEditTitle;
 
-  /// No description provided for @documentationDnsBody.
+  /// No description provided for @documentationTrafficRulesEditBody.
   ///
   /// In en, this message translates to:
-  /// **'Etonify supports device DNS, UDP, TCP, DoT, and DoH. Direct uses the regular connection. Via proxy uses the selected server.\n\nFakeIP is an experimental option and may not work with some apps.'**
-  String get documentationDnsBody;
+  /// **'Open Routing → Traffic rules → Custom rules. Choose an exact domain, a domain including its subdomains, or an IP address or subnet. Pick an action and save the list. If rules overlap, move the one you want first higher in the list.'**
+  String get documentationTrafficRulesEditBody;
+
+  /// No description provided for @documentationTrafficRulesCheckTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'See which rule will match'**
+  String get documentationTrafficRulesCheckTitle;
+
+  /// No description provided for @documentationTrafficRulesCheckBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Select Check route and enter the address. If you get a different result than expected, check which rule matched and where it appears in the list.'**
+  String get documentationTrafficRulesCheckBody;
 
   /// No description provided for @documentationRuleFilesTitle.
   ///
   /// In en, this message translates to:
-  /// **'Geo-resource files'**
+  /// **'Geodata and ad blocking'**
   String get documentationRuleFilesTitle;
+
+  /// No description provided for @documentationRuleFilesSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'Update routing sets and the domain filter'**
+  String get documentationRuleFilesSummary;
+
+  /// No description provided for @documentationRuleFilesUpdateTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Update all geodata'**
+  String get documentationRuleFilesUpdateTitle;
 
   /// No description provided for @documentationRuleFilesBody.
   ///
   /// In en, this message translates to:
-  /// **'Traffic presets use local .srs files and work offline. A new version replaces the old one only after a successful download.\n\nAd blocking uses a separate AdGuard filter. Update files and the filter in Routing settings.'**
+  /// **'In Geodata files, choose Check version to compare the installed set with the latest RunetFreedom release. Update all files also updates the direct services, AI services, and social media sets.'**
   String get documentationRuleFilesBody;
 
-  /// No description provided for @documentationSecurityTitle.
+  /// No description provided for @documentationAdBlockTitle.
   ///
   /// In en, this message translates to:
-  /// **'TLS security'**
-  String get documentationSecurityTitle;
+  /// **'Enable the ad filter'**
+  String get documentationAdBlockTitle;
 
-  /// No description provided for @documentationSecurityBody.
+  /// No description provided for @documentationAdBlockBody.
   ///
   /// In en, this message translates to:
-  /// **'Etonify verifies TLS certificates for servers and HTTPS subscriptions by default. Verification can be disabled separately for servers and subscriptions. Do this only for a trusted source. Otherwise, keys and traffic can be intercepted.'**
-  String get documentationSecurityBody;
+  /// **'Open Routing → Ad blocking, download the filter, and enable it. The filter blocks listed domains. Ads served from the same domain as the content may still appear.'**
+  String get documentationAdBlockBody;
 
-  /// No description provided for @documentationUpdatesTitle.
+  /// No description provided for @documentationNetworkSummary.
   ///
   /// In en, this message translates to:
-  /// **'Downloads and updates'**
-  String get documentationUpdatesTitle;
+  /// **'Use separate Wi-Fi and mobile data servers on Android'**
+  String get documentationNetworkSummary;
 
-  /// No description provided for @documentationUpdatesBody.
+  /// No description provided for @documentationNetworkPickTitle.
   ///
   /// In en, this message translates to:
-  /// **'Subscriptions, geo-resources, the ad-blocking filter, and client updates first download through the active VPN. On failure, Etonify tries Wi-Fi or mobile data. If another VPN is active, its rules apply.\n\nDownloads have time and size limits. APK files are verified before installation.'**
-  String get documentationUpdatesBody;
+  /// **'Choose a server for each network'**
+  String get documentationNetworkPickTitle;
 
-  /// No description provided for @documentationBackupTitle.
+  /// No description provided for @documentationNetworkPickBody.
   ///
   /// In en, this message translates to:
-  /// **'Import, export, and backups'**
-  String get documentationBackupTitle;
+  /// **'In Settings, open Servers by network, turn on switching, and assign a server for Wi-Fi and mobile data. Turn on Remember manual selection to save manual changes for the current network type.'**
+  String get documentationNetworkPickBody;
 
-  /// No description provided for @documentationBackupBody.
+  /// No description provided for @documentationNetworkWifiTitle.
   ///
   /// In en, this message translates to:
-  /// **'Settings export does not include subscriptions or keys. Subscription export contains profiles and servers.\n\nProtect backups with a password. An unencrypted file stores keys in plain text. A forgotten password cannot be recovered.'**
-  String get documentationBackupBody;
+  /// **'When Wi-Fi has no internet access'**
+  String get documentationNetworkWifiTitle;
 
-  /// No description provided for @documentationExperimentalTitle.
+  /// No description provided for @documentationNetworkWifiBody.
   ///
   /// In en, this message translates to:
-  /// **'Experimental options'**
-  String get documentationExperimentalTitle;
+  /// **'Wi-Fi exceptions let the VPN use mobile data when car Wi-Fi or a hotspot has no internet access. Switching requires an available mobile connection.'**
+  String get documentationNetworkWifiBody;
 
-  /// No description provided for @documentationExperimentalBody.
+  /// No description provided for @documentationChecksTitle.
   ///
   /// In en, this message translates to:
-  /// **'FakeIP, TLS fragmentation, TCP Fast Open, TCP MultiPath, and multiplexing change network behavior. They are not required for a normal connection.\n\nChange one option at a time. Restore the default if the connection becomes worse.'**
-  String get documentationExperimentalBody;
+  /// **'Check a connection'**
+  String get documentationChecksTitle;
+
+  /// No description provided for @documentationChecksSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'What the latency test measures and what to collect for diagnostics'**
+  String get documentationChecksSummary;
+
+  /// No description provided for @documentationChecksResultTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'The server is connected, but a site does not open'**
+  String get documentationChecksResultTitle;
+
+  /// No description provided for @documentationChecksResultBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Tap the latency on the home screen to check the active server again. The test contacts one test address. Try the affected site on another server and use Check route in Settings if needed.'**
+  String get documentationChecksResultBody;
 
   /// No description provided for @documentationDiagnosticsTitle.
   ///
   /// In en, this message translates to:
-  /// **'Logs and resources'**
+  /// **'What to include in a support request'**
   String get documentationDiagnosticsTitle;
 
   /// No description provided for @documentationDiagnosticsBody.
   ///
   /// In en, this message translates to:
-  /// **'Resources and diagnostics show VPN status, versions, and process memory. PSS, RSS, Private Dirty, Swap, heap, code, and graphics must not be added together.\n\nExport logs immediately after an error. Check the file for private data before sharing it.'**
+  /// **'In About → Resources & diagnostics, check the VPN state and export logs after the issue. Include the client version, network type, and what you did before the error. Review the file and remove private data before sharing.'**
   String get documentationDiagnosticsBody;
 
-  /// No description provided for @documentationLimitsTitle.
+  /// No description provided for @documentationDnsTitle.
   ///
   /// In en, this message translates to:
-  /// **'Important limits'**
-  String get documentationLimitsTitle;
+  /// **'DNS and split tunneling'**
+  String get documentationDnsTitle;
 
-  /// No description provided for @documentationLimitsBody.
+  /// No description provided for @documentationDnsSummary.
   ///
   /// In en, this message translates to:
-  /// **'Etonify works only on Android and does not include VPN servers. Availability depends on the server, subscription, DNS, carrier, and device.\n\nURLTest checks one address and does not guarantee access to every website. Large subscriptions and full server checks temporarily increase memory, CPU, battery, and data use.'**
-  String get documentationLimitsBody;
+  /// **'Which apps use the VPN and when FakeIP is available'**
+  String get documentationDnsSummary;
+
+  /// No description provided for @documentationRoutingTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose which apps use the tunnel'**
+  String get documentationRoutingTitle;
+
+  /// No description provided for @documentationRoutingBody.
+  ///
+  /// In en, this message translates to:
+  /// **'In Split tunneling, Through VPN puts only the selected apps in the tunnel. Outside VPN lets the selected apps connect directly. Traffic rules apply inside the tunnel.'**
+  String get documentationRoutingBody;
+
+  /// No description provided for @documentationFakeIpTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'When to turn off FakeIP'**
+  String get documentationFakeIpTitle;
+
+  /// No description provided for @documentationFakeIpBody.
+  ///
+  /// In en, this message translates to:
+  /// **'FakeIP gives an app a temporary IP address so the VPN can match its connection to the domain. It is available in VPN TUN mode with split tunneling off. If an app stops working after enabling it, turn off FakeIP in DNS and try again.'**
+  String get documentationFakeIpBody;
+
+  /// No description provided for @documentationBackupTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Backups and updates'**
+  String get documentationBackupTitle;
+
+  /// No description provided for @documentationBackupSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'What exports contain and where to check the client version'**
+  String get documentationBackupSummary;
+
+  /// No description provided for @documentationBackupCopyTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Save your profiles'**
+  String get documentationBackupCopyTitle;
+
+  /// No description provided for @documentationBackupBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Export settings to save client preferences. Export profiles separately to transfer servers. A profile file contains VPN keys. Use a password if you plan to store it in the cloud or send it to someone.'**
+  String get documentationBackupBody;
+
+  /// No description provided for @documentationUpdatesTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Where to check for client updates'**
+  String get documentationUpdatesTitle;
+
+  /// No description provided for @documentationUpdatesBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Open About → Updates to compare your installed version with the one available in your selected channel.'**
+  String get documentationUpdatesBody;
 
   /// No description provided for @telegramChannelLabel.
   ///
@@ -2800,6 +2884,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'What\'s new'**
   String get updatesReleaseNotesTitle;
+
+  /// No description provided for @changelogCheckUpdates.
+  ///
+  /// In en, this message translates to:
+  /// **'Check for updates'**
+  String get changelogCheckUpdates;
+
+  /// No description provided for @changelogOpenUpdates.
+  ///
+  /// In en, this message translates to:
+  /// **'Open updates'**
+  String get changelogOpenUpdates;
 
   /// No description provided for @updatesNoReleaseNotes.
   ///
@@ -4298,13 +4394,13 @@ abstract class AppLocalizations {
   /// No description provided for @subscriptionUrlOrContent.
   ///
   /// In en, this message translates to:
-  /// **'URL or content'**
+  /// **'Link or configuration'**
   String get subscriptionUrlOrContent;
 
   /// No description provided for @subscriptionUrlOrContentHint.
   ///
   /// In en, this message translates to:
-  /// **'Paste a URL, vless:// link, link list, or config'**
+  /// **'For example, https://…, vless://…, or JSON'**
   String get subscriptionUrlOrContentHint;
 
   /// No description provided for @importFromFile.
@@ -4433,17 +4529,11 @@ abstract class AppLocalizations {
   /// **'Subscription URL copied'**
   String get subscriptionUrlCopied;
 
-  /// No description provided for @subscriptionImportHelpTitle.
+  /// No description provided for @subscriptionImportHelpAction.
   ///
   /// In en, this message translates to:
-  /// **'How to add a subscription'**
-  String get subscriptionImportHelpTitle;
-
-  /// No description provided for @subscriptionImportHelpBody.
-  ///
-  /// In en, this message translates to:
-  /// **'Copy the subscription link from your provider and tap Clipboard, or scan a QR code. If the link is not recognized, open Manual and paste a URL, vless:// link, key list, or sing-box/Xray config. For Happ subscriptions, enable User-Agent or HWID in manual import when your provider requires it.'**
-  String get subscriptionImportHelpBody;
+  /// **'Help'**
+  String get subscriptionImportHelpAction;
 
   /// No description provided for @subscriptionsRefreshAllComplete.
   ///
@@ -6018,6 +6108,30 @@ abstract class AppLocalizations {
   /// **'Custom rules'**
   String get trafficRuleOverridesTitle;
 
+  /// No description provided for @trafficRuleEnabled.
+  ///
+  /// In en, this message translates to:
+  /// **'Rule enabled'**
+  String get trafficRuleEnabled;
+
+  /// No description provided for @trafficRuleBlock.
+  ///
+  /// In en, this message translates to:
+  /// **'Block'**
+  String get trafficRuleBlock;
+
+  /// No description provided for @trafficRuleDeleted.
+  ///
+  /// In en, this message translates to:
+  /// **'Rule deleted'**
+  String get trafficRuleDeleted;
+
+  /// No description provided for @trafficRuleUndo.
+  ///
+  /// In en, this message translates to:
+  /// **'Undo'**
+  String get trafficRuleUndo;
+
   /// No description provided for @trafficRuleOverridesHint.
   ///
   /// In en, this message translates to:
@@ -6561,8 +6675,38 @@ abstract class AppLocalizations {
   /// No description provided for @routingRuleFilesVersionTitle.
   ///
   /// In en, this message translates to:
-  /// **'Version'**
+  /// **'Installed version'**
   String get routingRuleFilesVersionTitle;
+
+  /// No description provided for @routingRuleFilesLatestVersionTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Latest release'**
+  String get routingRuleFilesLatestVersionTitle;
+
+  /// No description provided for @routingRuleFilesCheckAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Check version'**
+  String get routingRuleFilesCheckAction;
+
+  /// No description provided for @routingRuleFilesPartialUpdate.
+  ///
+  /// In en, this message translates to:
+  /// **'Some rule sets could not update. Saved files are still available.'**
+  String get routingRuleFilesPartialUpdate;
+
+  /// No description provided for @routingRuleFilesBundleCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{installed} of {total} rule sets installed'**
+  String routingRuleFilesBundleCount(int installed, int total);
+
+  /// No description provided for @routingRuleFilesMissingBundlesHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Updating downloads the missing rule sets.'**
+  String get routingRuleFilesMissingBundlesHint;
 
   /// No description provided for @routingRuleFilesCountTitle.
   ///
@@ -6603,7 +6747,7 @@ abstract class AppLocalizations {
   /// No description provided for @routingRuleFilesUpdateAction.
   ///
   /// In en, this message translates to:
-  /// **'Update files'**
+  /// **'Update all files'**
   String get routingRuleFilesUpdateAction;
 
   /// No description provided for @routingRuleFilesUpdatingAction.

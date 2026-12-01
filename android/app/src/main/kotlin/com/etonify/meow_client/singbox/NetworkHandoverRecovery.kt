@@ -17,12 +17,13 @@ internal enum class NetworkHandoverProbeOutcome {
     INCONCLUSIVE,
 }
 
-internal class NetworkHandoverRecovery {
+internal class NetworkHandoverRecovery(private val wakeCoalescingMillis: Long = 1_000L) {
     private var resetRuntime = 0L
     private var resetNetwork = 0L
     private var probeContext: NetworkRecoveryContext? = null
     private var probeWakeAt: Long? = null
     private var probeRetryTaken = false
+    private var lastWakeReset: Pair<Long, Long>? = null
 
     @Synchronized
     fun takeProbe(
@@ -37,7 +38,10 @@ internal class NetworkHandoverRecovery {
             if (!sameProbe || probeRetryTaken) return false
             probeRetryTaken = true
         } else {
-            if (sameProbe) return false
+            val previousWake = probeWakeAt
+            val sameWakeBurst = probeContext == expected && previousWake != null && wakeAt != null &&
+                wakeAt >= previousWake && wakeAt - previousWake < wakeCoalescingMillis
+            if (sameProbe || sameWakeBurst) return false
             probeContext = expected
             probeWakeAt = wakeAt
             probeRetryTaken = false
@@ -51,6 +55,25 @@ internal class NetworkHandoverRecovery {
         reset()
         resetRuntime = expected.runtime
         resetNetwork = expected.network
+        return true
+    }
+
+    @Synchronized
+    fun resetAfterWakeFailure(
+        expected: NetworkRecoveryContext,
+        current: NetworkRecoveryContext,
+        wakeAt: Long?,
+        retry: Boolean,
+        outcome: NetworkHandoverProbeOutcome,
+        reset: () -> Unit,
+    ): Boolean {
+        if (wakeAt == null || wakeAt != probeWakeAt || retry || outcome != NetworkHandoverProbeOutcome.UNHEALTHY ||
+            !expected.matches(current)
+        ) return false
+        val wake = expected.runtime to wakeAt
+        if (lastWakeReset == wake) return false
+        lastWakeReset = wake
+        reset()
         return true
     }
 }

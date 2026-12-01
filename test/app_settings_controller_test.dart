@@ -299,14 +299,21 @@ void main() {
     final controller = AppSettingsController();
 
     final blockLeaks = controller.setBlockLeaks(!controller.blockLeaks);
-    final adBlock = controller.setAdBlockEnabled(true);
     final bypassLan = controller.setBypassLocalNetwork(
       !controller.bypassLocalNetwork,
     );
 
     expect(blockLeaks.forceFullServiceRestart, isTrue);
-    expect(adBlock.forceFullServiceRestart, isTrue);
     expect(bypassLan.forceFullServiceRestart, isTrue);
+  });
+
+  test('adblock changes reload the core and refresh the offline config', () {
+    final controller = AppSettingsController();
+    for (final enabled in [true, false]) {
+      final change = controller.setAdBlockEnabled(enabled);
+      expect(change.runtimeImpact, SettingsRuntimeImpact.safeCoreRestart);
+      expect(change.refreshCachedConfig, isTrue);
+    }
   });
 
   test('FakeIP is limited to full VPN TUN and restarts the service', () {
@@ -447,14 +454,14 @@ void main() {
     expect(controller.dnsSecureOnly, isFalse);
   });
 
-  test('traffic rules keep exactly one active preset and restart VPN', () {
+  test('traffic rules keep one active preset and reload the core', () {
     final controller = AppSettingsController();
 
     final aiChange = controller.setTrafficRulePreset(
       TrafficRulePreset.aiViaVpn,
     );
     expect(aiChange.changed, isTrue);
-    expect(aiChange.forceFullServiceRestart, isTrue);
+    expect(aiChange.runtimeImpact, SettingsRuntimeImpact.safeCoreRestart);
     expect(controller.trafficRulePreset, TrafficRulePreset.aiViaVpn);
     expect(controller.useRussiaRouteData, isFalse);
 

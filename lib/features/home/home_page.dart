@@ -338,7 +338,10 @@ class HomePage extends StatelessWidget {
           hideIp: hideServerIp,
           onOpenInfo: actions.openServerInfo ?? onOpenTrafficDashboard,
           onTap: openProxies,
-          onOpenGroup: presentedProxy.isGroup && actions.openProxyGroup != null
+          onOpenGroup:
+              presentedProxy.isGroup &&
+                  presentedProxy.membersSelectable &&
+                  actions.openProxyGroup != null
               ? () => actions.openProxyGroup!(presentedProxy.tag)
               : null,
         );

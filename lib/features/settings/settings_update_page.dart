@@ -129,11 +129,20 @@ class _SettingsUpdatePageState extends State<SettingsUpdatePage>
         _downloadProgress = null;
       }
     });
-    final result = await AppUpdateService.instance.checkForUpdates(
+    final service = AppUpdateService.instance;
+    final channel = _updateChannel;
+    final result = await service.checkForUpdates(
       currentVersion: _currentVersion,
       currentBuildNumber: _currentVersionCode,
       manual: manual,
-      channel: _updateChannel,
+      channel: channel,
+    );
+    unawaited(
+      service.refreshChangelogAfterCheck(
+        result,
+        channel: channel,
+        manual: manual,
+      ),
     );
     if (!mounted) return;
     final download = AppUpdateService.instance.activeDownload;
@@ -872,6 +881,7 @@ class _SettingsUpdatePageState extends State<SettingsUpdatePage>
                     builder: (context) => ChangelogPage(
                       currentVersion: _currentVersion,
                       initialInfo: notesInfo,
+                      changelog: AppUpdateService.instance.changelog,
                     ),
                   ),
                 ),

@@ -124,7 +124,11 @@ class SubscriptionCoordinator {
           if (updated != null && item.id == updated.id) updated else item,
       ],
       activeSubscriptionId: activeSubscriptionId,
-      selectedProxyTag: selectedProxyTag,
+      selectedProxyTag: _selectionAfterMigration(
+        active,
+        updated,
+        selectedProxyTag,
+      ),
       preserveRuntimeState: preserveRuntimeState,
       runtimeSnapshot: runtimeSnapshot,
       payloadSnapshotFor: _payloadSnapshotFor,
@@ -146,7 +150,11 @@ class SubscriptionCoordinator {
     final current = await _migrateStoredProfile(metadata);
     return _runtime.hydrateActiveSubscriptionAndBuildProxyCache(
       metadata: current,
-      selectedProxyTag: selectedProxyTag,
+      selectedProxyTag: _selectionAfterMigration(
+        metadata,
+        current,
+        selectedProxyTag,
+      ),
       preferSelectedProxyTag: preferSelectedProxyTag,
       preserveRuntimeState: preserveRuntimeState,
       runtimeSnapshot: runtimeSnapshot,
@@ -162,6 +170,20 @@ class SubscriptionCoordinator {
     }
     await SubscriptionStore.ensureProviderProfileMigration(metadata.id);
     return SubscriptionStore.getMetadata(metadata.id) ?? metadata;
+  }
+
+  static String _selectionAfterMigration(
+    Subscription? previous,
+    Subscription? current,
+    String preferred,
+  ) {
+    if (previous != null &&
+        current != null &&
+        previous.payloadRevision != current.payloadRevision &&
+        preferred == previous.selectedProxyTag) {
+      return current.selectedProxyTag;
+    }
+    return preferred;
   }
 
   int beginHydration() => ++_hydrationGeneration;

@@ -345,6 +345,64 @@ void main() {
       expect(statusReads, greaterThanOrEqualTo(3));
     },
   );
+
+  test('offline adblock config waits for the installed list', () async {
+    final dir = await Directory.systemTemp.createTemp('adblock-startup-');
+    addTearDown(() => dir.delete(recursive: true));
+    final target = File('${dir.path}/config.json')..writeAsStringSync('old');
+    final block = File('${dir.path}/block.srs')..writeAsStringSync('fixture');
+    final runtime = _BlockingRuntime();
+    final lifecycle = RuntimeLifecycleController(runtime: runtime);
+    addTearDown(lifecycle.dispose);
+    final loadStarted = Completer<void>();
+    final statusLoaded = Completer<void>();
+    String? blockPath;
+    final coordinator = _coordinator(
+      runtimeLifecycle: lifecycle,
+      readConfigPath: () async => target.path,
+      readRuntimeStatus: () async => {'running': false},
+      snapshot: () => _snapshot(
+        connected: false,
+        adBlockEnabled: true,
+        adBlockPath: blockPath,
+      ),
+      ensureConfigDataReady: () async {
+        loadStarted.complete();
+        await statusLoaded.future;
+        blockPath = block.path;
+      },
+    );
+    addTearDown(coordinator.dispose);
+
+    final update = coordinator.emitCurrentConfigLogAsync(
+      'adblock changed',
+      restartRuntime: true,
+      applyWhenNativeRunning: true,
+      refreshCachedConfig: true,
+    );
+    await loadStarted.future.timeout(const Duration(seconds: 5));
+    expect(target.readAsStringSync(), 'old');
+    statusLoaded.complete();
+    expect((await update).status, SingboxConfigApplyStatus.validated);
+    final config = jsonDecode(target.readAsStringSync()) as Map;
+    expect(
+      config['dns']['rules'],
+      contains(
+        equals({
+          'rule_set': 'adblock-block',
+          'action': 'predefined',
+          'rcode': 'NXDOMAIN',
+        }),
+      ),
+    );
+    expect(
+      config['route']['rule_set'],
+      contains(
+        equals({'type': 'local', 'tag': 'adblock-block', 'path': block.path}),
+      ),
+    );
+    expect(runtime.startCalls, 0);
+  });
   test('migration interlock rejects native apply and direct start', () async {
     final runtime = _BlockingRuntime();
     final lifecycle = RuntimeLifecycleController(runtime: runtime);
@@ -479,16 +537,25 @@ void main() {
   });
 
   test('split routing apply forces a full VPN service restart', () async {
+    final dir = await Directory.systemTemp.createTemp('config-restart-');
+    addTearDown(() => dir.delete(recursive: true));
     final runtime = _BlockingRuntime();
     final lifecycle = RuntimeLifecycleController(
       runtime: runtime,
       healthCheckTimeout: const Duration(milliseconds: 20),
     );
     addTearDown(lifecycle.dispose);
-    final coordinator = _coordinator(runtimeLifecycle: lifecycle);
+    final phases = <SingboxConfigCoordinatorPhase>[];
+    SingboxConfigCoordinatorPhase? phaseDuringCleanup;
+    final coordinator = _coordinator(
+      runtimeLifecycle: lifecycle,
+      setPhase: phases.add,
+      readConfigPath: () async => '${dir.path}/config.json',
+      cleanupRouteData: (_) async => phaseDuringCleanup = phases.last,
+    );
 
     await coordinator.applyRuntimeConfig(
-      build: _build('split-routing'),
+      build: _build('{}'),
       useVpn: true,
       restartRuntime: true,
       forceFullServiceRestart: true,
@@ -496,7 +563,44 @@ void main() {
 
     expect(runtime.stopCalls, 1);
     expect(runtime.startCalls, 1);
-    expect(runtime.appliedConfigs, ['split-routing']);
+    expect(runtime.appliedConfigs, ['{}']);
+    expect(phases.last, SingboxConfigCoordinatorPhase.connected);
+    expect(phaseDuringCleanup, SingboxConfigCoordinatorPhase.connected);
+  });
+
+  test('adblock toggle updates a running core and keeps the service', () async {
+    final dir = await Directory.systemTemp.createTemp('adblock-active-');
+    addTearDown(() => dir.delete(recursive: true));
+    final target = File('${dir.path}/config.json');
+    final block = File('${dir.path}/block.srs')..writeAsStringSync('fixture');
+    final runtime = _BlockingRuntime();
+    final lifecycle = RuntimeLifecycleController(runtime: runtime);
+    addTearDown(lifecycle.dispose);
+    final phases = <SingboxConfigCoordinatorPhase>[];
+    var enabled = true;
+    final coordinator = _coordinator(
+      runtimeLifecycle: lifecycle,
+      setPhase: phases.add,
+      readConfigPath: () async => target.path,
+      snapshot: () =>
+          _snapshot(adBlockEnabled: enabled, adBlockPath: block.path),
+    );
+    addTearDown(coordinator.dispose);
+    for (final value in [true, false]) {
+      enabled = value;
+      final result = await coordinator.emitCurrentConfigLogAsync(
+        'adblock changed',
+        restartRuntime: true,
+        applyWhenNativeRunning: true,
+        refreshCachedConfig: true,
+      );
+      expect(result.status, SingboxConfigApplyStatus.applied);
+      expect(target.readAsStringSync().contains('adblock-block'), enabled);
+      expect(phases.last, SingboxConfigCoordinatorPhase.connected);
+    }
+    expect(runtime.runtimeGeneration, 3);
+    expect(runtime.stopCalls, 0);
+    expect(runtime.startCalls, 0);
   });
 
   test(
@@ -576,9 +680,11 @@ void main() {
       healthCheckTimeout: const Duration(milliseconds: 20),
     );
     addTearDown(lifecycle.dispose);
+    final phases = <SingboxConfigCoordinatorPhase>[];
     final coordinator = _coordinator(
       runtimeLifecycle: lifecycle,
       readConfigPath: () async => target.path,
+      setPhase: phases.add,
     );
 
     final result = await coordinator.applyRuntimeConfig(
@@ -588,6 +694,7 @@ void main() {
     );
 
     expect(result.status, SingboxConfigApplyStatus.failed);
+    expect(phases.last, SingboxConfigCoordinatorPhase.connected);
     expect(target.readAsStringSync(), 'old');
     expect(candidate.existsSync(), isFalse);
     expect(
@@ -989,11 +1096,13 @@ SingboxConfigCoordinator _coordinator({
   SingboxConfigStartupValidation? applyStartupValidationResult,
   void Function()? showNoValidOutboundsWarning,
   SingboxConfigPhaseSetter? setPhase,
+  Future<void> Function()? ensureConfigDataReady,
 }) {
   return SingboxConfigCoordinator(
     readSnapshot: snapshot ?? () => _snapshot(connected: connected),
     isMounted: () => true,
     ensureActiveSubscriptionHydrated: () async => true,
+    ensureConfigDataReady: ensureConfigDataReady,
     runtimeLifecycle: runtimeLifecycle,
     applyStartupValidationResult:
         applyStartupValidationResult ?? (_, _) => true,
@@ -1025,6 +1134,7 @@ SingboxConfigCoordinatorSnapshot _snapshot({
   int mtu = 9000,
   LibboxCapabilities capabilities = LibboxCapabilities.bundledLegacy,
   String? adBlockPath,
+  bool? adBlockEnabled,
   String? adBlockAllowPath,
   Subscription? subscription,
   String selectedTag = '',
@@ -1053,7 +1163,7 @@ SingboxConfigCoordinatorSnapshot _snapshot({
     urlTestConcurrency: 4,
     urlTestUnavailableCheckIntervalSeconds: 60,
     blockLeaks: true,
-    adBlockEnabled: adBlockPath != null,
+    adBlockEnabled: adBlockEnabled ?? adBlockPath != null,
     adBlockBlockRuleSetPath: adBlockPath,
     adBlockAllowRuleSetPath: adBlockAllowPath,
     useRussiaRouteData: false,

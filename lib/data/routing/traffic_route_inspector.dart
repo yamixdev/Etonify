@@ -153,6 +153,8 @@ class TrafficRouteInspector {
               : switch (action) {
                   'route' => _tag(rule[outputKey]),
                   'reject' => 'reject',
+                  'predefined' when isDns && rule['rcode'] == 'NXDOMAIN' =>
+                    'reject',
                   _ => null,
                 };
           return _result(
@@ -402,6 +404,7 @@ class TrafficRouteInspector {
     'server',
     'method',
     'no_drop',
+    'rcode',
     'rule_set_ip_cidr_match_source',
     'rule_set_ipcidr_match_source',
     'rule_set_ip_cidr_accept_empty',

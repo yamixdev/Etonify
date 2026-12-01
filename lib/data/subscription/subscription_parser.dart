@@ -257,38 +257,8 @@ class SubscriptionParser {
     }
 
     // ── 1. Try JSON-based formats ──
-    if (_looksLikeJson(content)) {
-      // Sing-box config
-      if (SingboxConfigParser.canParse(content)) {
-        final parsed = SingboxConfigParser.parseWithGroups(content);
-        return _buildResult(
-          format: SubscriptionFormat.singboxConfig,
-          parsedOutbounds: parsed.outbounds,
-          groups: parsed.groups.map(ParsedOutboundGroup.fromMap).toList(),
-        );
-      }
-
-      // Xray config
-      if (XrayConfigParser.canParse(content)) {
-        final parsed = XrayConfigParser.parseWithGroups(content);
-        return _buildResult(
-          format: SubscriptionFormat.xrayConfig,
-          parsedOutbounds: parsed.outbounds,
-          warnings: parsed.warnings,
-          groups: parsed.groups
-              .map(ParsedOutboundGroup.fromMap)
-              .toList(growable: false),
-        );
-      }
-
-      // SIP008
-      if (Sip008Parser.canParse(content)) {
-        return _buildResult(
-          format: SubscriptionFormat.sip008,
-          parsedOutbounds: Sip008Parser.parse(content),
-        );
-      }
-    }
+    final jsonResult = _parseJson(content);
+    if (jsonResult != null) return jsonResult;
 
     // ── 2. Clash YAML ──
     if (ClashParser.canParse(content)) {
@@ -309,6 +279,8 @@ class SubscriptionParser {
     // ── 4. Try base64 decode → then parse links ──
     final decoded = _tryBase64Decode(content);
     if (decoded != null) {
+      final decodedJson = _parseJson(decoded);
+      if (decodedJson != null) return decodedJson;
       final bodyMeta = _extractBodyMeta(decoded);
       final links = _parseLinks(decoded);
       if (links.isNotEmpty) {
@@ -373,6 +345,42 @@ class SubscriptionParser {
     return s.startsWith('{') || s.startsWith('[');
   }
 
+  /// Unwraps native JSON subscription documents without altering saved content.
+  static String? jsonDocumentText(String content) {
+    final trimmed = content.trim();
+    if (_looksLikeJson(trimmed)) return trimmed;
+    final decoded = _tryBase64Decode(trimmed);
+    return decoded != null && _looksLikeJson(decoded) ? decoded : null;
+  }
+
+  static ParseResult? _parseJson(String content) {
+    if (!_looksLikeJson(content)) return null;
+    if (SingboxConfigParser.canParse(content)) {
+      final parsed = SingboxConfigParser.parseWithGroups(content);
+      return _buildResult(
+        format: SubscriptionFormat.singboxConfig,
+        parsedOutbounds: parsed.outbounds,
+        groups: parsed.groups.map(ParsedOutboundGroup.fromMap).toList(),
+      );
+    }
+    if (XrayConfigParser.canParse(content)) {
+      final parsed = XrayConfigParser.parseWithGroups(content);
+      return _buildResult(
+        format: SubscriptionFormat.xrayConfig,
+        parsedOutbounds: parsed.outbounds,
+        warnings: parsed.warnings,
+        groups: parsed.groups.map(ParsedOutboundGroup.fromMap).toList(),
+      );
+    }
+    if (Sip008Parser.canParse(content)) {
+      return _buildResult(
+        format: SubscriptionFormat.sip008,
+        parsedOutbounds: Sip008Parser.parse(content),
+      );
+    }
+    return null;
+  }
+
   /// Tries to base64-decode the entire content.
   /// Returns the decoded string or null if it fails or produces garbage.
   static String? _tryBase64Decode(String input) {
@@ -384,11 +392,13 @@ class SubscriptionParser {
 
     try {
       final bytes = base64Decode(toStandardBase64(clean));
-      final decoded = utf8.decode(bytes, allowMalformed: true);
+      final decoded = utf8.decode(bytes, allowMalformed: true).trim();
 
       // Sanity check: decoded should contain at least one known proxy scheme
       // or comment lines
-      if (_containsProxyScheme(decoded) || decoded.contains('#profile-')) {
+      if (_looksLikeJson(decoded) ||
+          _containsProxyScheme(decoded) ||
+          decoded.contains('#profile-')) {
         return decoded;
       }
       return null;

@@ -817,153 +817,212 @@ class AppLocalizationsEn extends AppLocalizations {
   String get documentationPageTitle => 'Help';
 
   @override
-  String get documentationPageSubtitle =>
-      'Short instructions for setting up and using Etonify.';
+  String documentationReleaseTitle(String version) {
+    return 'What changed in $version';
+  }
 
   @override
-  String get documentationGroupGettingStarted => 'Getting started';
+  String documentationUpdatedInVersion(String version) {
+    return 'Updated in $version';
+  }
 
   @override
-  String get documentationGroupConnection => 'Connection';
+  String documentationWifiSinceVersion(String version) {
+    return 'Wi-Fi exceptions since $version';
+  }
 
   @override
-  String get documentationGroupRouting => 'Routing and DNS';
-
-  @override
-  String get documentationGroupMaintenance => 'Maintenance';
-
-  @override
-  String get documentationGroupHelp => 'Diagnostics';
+  String get documentationGroupConnection => 'Connection and maintenance';
 
   @override
   String get documentationGroupDocuments => 'Documents';
 
   @override
-  String get documentationQuickStartTitle => 'Quick start';
+  String get documentationImportTitle => 'Import a profile';
 
   @override
-  String get documentationQuickStartBody =>
-      '1. Add a subscription or individual server.\n2. Run a server check.\n3. Select a server or Lowest.\n4. Tap connect and allow the VPN connection.\n5. If it does not connect, try another server and open Logs.';
+  String get documentationImportSummary =>
+      'Links, QR codes, files, and provider credentials';
 
   @override
-  String get documentationWhatTitle => 'About Etonify';
+  String get documentationFlowInput => 'Link or file';
 
   @override
-  String get documentationWhatBody =>
-      'Etonify works on Android 8.0 and newer. It is a sing-box client, not a VPN service. Add a subscription or server from your provider. Settings, subscriptions, and logs stay on the device.';
+  String get documentationFlowProfile => 'Profile';
 
   @override
-  String get documentationModesTitle => 'VPN and local proxy';
+  String get documentationFlowProxies => 'Servers in Proxies';
 
   @override
-  String get documentationModesBody =>
-      'VPN TUN routes app traffic through the Android system VPN.\n\nThe local HTTP/SOCKS proxy works only in apps configured to use its address. VPN and local proxy can run together. Enable LAN access for other devices on your network.';
+  String get documentationImportLinkTitle => 'Link or QR code';
 
   @override
-  String get documentationProtocolsTitle => 'Formats and protocols';
+  String get documentationImportLinkBody =>
+      'Copy the link and choose Clipboard. If the code is on another screen, choose Scan QR. Use Manual to check or edit the link before importing.';
 
   @override
-  String get documentationProtocolsBody =>
-      'You can import links, QR codes, and sing-box, Xray, or Happ configurations.\n\nSupported protocols include VLESS, VMess, Trojan, Shadowsocks, ShadowsocksR, Hysteria, Hysteria2, TUIC, AnyTLS, Naive, HTTP, and SOCKS. Import confirms the format, not server availability.';
+  String get documentationImportFileTitle => 'Configuration or profile export';
 
   @override
-  String get documentationChainsTitle => 'Proxy chains';
+  String get documentationImportFileBody =>
+      'Use Manual for a list of keys or Xray / sing-box configuration text. If you have a configuration or an exported Etonify profile in a file, choose From file. After importing, open Proxies and select a server or group.';
 
   @override
-  String get documentationChainsBody =>
-      'A chain routes traffic through a first proxy and an exit proxy. Both servers must work. Latency is usually higher. Chains do not provide automatic failover.';
+  String get documentationImportAuthTitle =>
+      'When a provider asks for User-Agent or HWID';
 
   @override
-  String get documentationSubscriptionsTitle => 'Subscriptions and profiles';
+  String get documentationImportAuthBody =>
+      'Open Manual and expand the User-Agent settings. Enable the options listed in your provider’s instructions and enter any value they supplied.';
 
   @override
-  String get documentationSubscriptionsBody =>
-      'A profile stores subscription sources, servers, and the last selection. Add data from the clipboard, a file, a QR code, or manually. Automatic refresh updates the subscription on schedule. Previous data stays available if an update fails.';
+  String get documentationXrayTitle => 'Xray server groups';
 
   @override
-  String get documentationChecksTitle => 'Server checks';
+  String get documentationXraySummary =>
+      'Open the servers in a profile and pick one manually';
 
   @override
-  String get documentationChecksBody =>
-      'URLTest sends an HTTP request through the server. It is not an ICMP ping. The result depends on the server, TLS, test website, and network.\n\nA dash means there is no result or it was cleared after a network change. A red warning icon means the check failed. Lowest selects an available server with the lowest delay.';
+  String get documentationXrayGroupsTitle => 'Show the servers in a group';
 
   @override
-  String get documentationBackgroundTitle =>
-      'Background operation and notification';
+  String get documentationXrayGroupsBody =>
+      'A balancer picks a server using the subscription’s rules. Its profile appears as one row. To see the individual servers, open the subscription settings and enable Show servers inside groups. Automatic selection still works while the server list is hidden.';
 
   @override
-  String get documentationBackgroundBody =>
-      'While VPN is active, Android shows a notification with the server, delay, traffic, and a stop action.\n\nClosing the interface does not stop the VPN. Force-stopping the app disables the service until Etonify is opened again. Some devices require background activity and auto-start permission.';
+  String get documentationXrayFallbackTitle =>
+      'If a profile has incompatible rules';
 
   @override
-  String get documentationRoutingTitle => 'Split tunneling and TUN stack';
-
-  @override
-  String get documentationRoutingBody =>
-      'Split tunneling works in VPN TUN mode. Via VPN sends selected apps into the tunnel. Outside VPN leaves them on a direct connection.\n\nsing-tun uses its own core network stack for higher speed and lower resource usage. System uses the Android network stack. Keep sing-tun unless you experience compatibility issues on your device.';
+  String get documentationXrayFallbackBody =>
+      'If the client offers a list of servers, choose one manually. The connection will use Etonify’s routing rules for that server.';
 
   @override
   String get documentationTrafficRulesTitle => 'Traffic rules';
 
   @override
-  String get documentationTrafficRulesBody =>
-      'A preset chooses a direct or proxy route for domains and IP addresses. One preset can be active at a time.\n\nSplit tunneling first selects which apps enter the VPN. Traffic rules then select the route for their connections.';
+  String get documentationTrafficRulesSummary =>
+      'Send an address directly, through VPN, or block it';
 
   @override
-  String get documentationDnsTitle => 'DNS';
+  String get documentationTrafficRulesEditTitle => 'Set a route for an address';
 
   @override
-  String get documentationDnsBody =>
-      'Etonify supports device DNS, UDP, TCP, DoT, and DoH. Direct uses the regular connection. Via proxy uses the selected server.\n\nFakeIP is an experimental option and may not work with some apps.';
+  String get documentationTrafficRulesEditBody =>
+      'Open Routing → Traffic rules → Custom rules. Choose an exact domain, a domain including its subdomains, or an IP address or subnet. Pick an action and save the list. If rules overlap, move the one you want first higher in the list.';
 
   @override
-  String get documentationRuleFilesTitle => 'Geo-resource files';
+  String get documentationTrafficRulesCheckTitle => 'See which rule will match';
+
+  @override
+  String get documentationTrafficRulesCheckBody =>
+      'Select Check route and enter the address. If you get a different result than expected, check which rule matched and where it appears in the list.';
+
+  @override
+  String get documentationRuleFilesTitle => 'Geodata and ad blocking';
+
+  @override
+  String get documentationRuleFilesSummary =>
+      'Update routing sets and the domain filter';
+
+  @override
+  String get documentationRuleFilesUpdateTitle => 'Update all geodata';
 
   @override
   String get documentationRuleFilesBody =>
-      'Traffic presets use local .srs files and work offline. A new version replaces the old one only after a successful download.\n\nAd blocking uses a separate AdGuard filter. Update files and the filter in Routing settings.';
+      'In Geodata files, choose Check version to compare the installed set with the latest RunetFreedom release. Update all files also updates the direct services, AI services, and social media sets.';
 
   @override
-  String get documentationSecurityTitle => 'TLS security';
+  String get documentationAdBlockTitle => 'Enable the ad filter';
 
   @override
-  String get documentationSecurityBody =>
-      'Etonify verifies TLS certificates for servers and HTTPS subscriptions by default. Verification can be disabled separately for servers and subscriptions. Do this only for a trusted source. Otherwise, keys and traffic can be intercepted.';
+  String get documentationAdBlockBody =>
+      'Open Routing → Ad blocking, download the filter, and enable it. The filter blocks listed domains. Ads served from the same domain as the content may still appear.';
 
   @override
-  String get documentationUpdatesTitle => 'Downloads and updates';
+  String get documentationNetworkSummary =>
+      'Use separate Wi-Fi and mobile data servers on Android';
 
   @override
-  String get documentationUpdatesBody =>
-      'Subscriptions, geo-resources, the ad-blocking filter, and client updates first download through the active VPN. On failure, Etonify tries Wi-Fi or mobile data. If another VPN is active, its rules apply.\n\nDownloads have time and size limits. APK files are verified before installation.';
+  String get documentationNetworkPickTitle =>
+      'Choose a server for each network';
 
   @override
-  String get documentationBackupTitle => 'Import, export, and backups';
+  String get documentationNetworkPickBody =>
+      'In Settings, open Servers by network, turn on switching, and assign a server for Wi-Fi and mobile data. Turn on Remember manual selection to save manual changes for the current network type.';
 
   @override
-  String get documentationBackupBody =>
-      'Settings export does not include subscriptions or keys. Subscription export contains profiles and servers.\n\nProtect backups with a password. An unencrypted file stores keys in plain text. A forgotten password cannot be recovered.';
+  String get documentationNetworkWifiTitle =>
+      'When Wi-Fi has no internet access';
 
   @override
-  String get documentationExperimentalTitle => 'Experimental options';
+  String get documentationNetworkWifiBody =>
+      'Wi-Fi exceptions let the VPN use mobile data when car Wi-Fi or a hotspot has no internet access. Switching requires an available mobile connection.';
 
   @override
-  String get documentationExperimentalBody =>
-      'FakeIP, TLS fragmentation, TCP Fast Open, TCP MultiPath, and multiplexing change network behavior. They are not required for a normal connection.\n\nChange one option at a time. Restore the default if the connection becomes worse.';
+  String get documentationChecksTitle => 'Check a connection';
 
   @override
-  String get documentationDiagnosticsTitle => 'Logs and resources';
+  String get documentationChecksSummary =>
+      'What the latency test measures and what to collect for diagnostics';
+
+  @override
+  String get documentationChecksResultTitle =>
+      'The server is connected, but a site does not open';
+
+  @override
+  String get documentationChecksResultBody =>
+      'Tap the latency on the home screen to check the active server again. The test contacts one test address. Try the affected site on another server and use Check route in Settings if needed.';
+
+  @override
+  String get documentationDiagnosticsTitle =>
+      'What to include in a support request';
 
   @override
   String get documentationDiagnosticsBody =>
-      'Resources and diagnostics show VPN status, versions, and process memory. PSS, RSS, Private Dirty, Swap, heap, code, and graphics must not be added together.\n\nExport logs immediately after an error. Check the file for private data before sharing it.';
+      'In About → Resources & diagnostics, check the VPN state and export logs after the issue. Include the client version, network type, and what you did before the error. Review the file and remove private data before sharing.';
 
   @override
-  String get documentationLimitsTitle => 'Important limits';
+  String get documentationDnsTitle => 'DNS and split tunneling';
 
   @override
-  String get documentationLimitsBody =>
-      'Etonify works only on Android and does not include VPN servers. Availability depends on the server, subscription, DNS, carrier, and device.\n\nURLTest checks one address and does not guarantee access to every website. Large subscriptions and full server checks temporarily increase memory, CPU, battery, and data use.';
+  String get documentationDnsSummary =>
+      'Which apps use the VPN and when FakeIP is available';
+
+  @override
+  String get documentationRoutingTitle => 'Choose which apps use the tunnel';
+
+  @override
+  String get documentationRoutingBody =>
+      'In Split tunneling, Through VPN puts only the selected apps in the tunnel. Outside VPN lets the selected apps connect directly. Traffic rules apply inside the tunnel.';
+
+  @override
+  String get documentationFakeIpTitle => 'When to turn off FakeIP';
+
+  @override
+  String get documentationFakeIpBody =>
+      'FakeIP gives an app a temporary IP address so the VPN can match its connection to the domain. It is available in VPN TUN mode with split tunneling off. If an app stops working after enabling it, turn off FakeIP in DNS and try again.';
+
+  @override
+  String get documentationBackupTitle => 'Backups and updates';
+
+  @override
+  String get documentationBackupSummary =>
+      'What exports contain and where to check the client version';
+
+  @override
+  String get documentationBackupCopyTitle => 'Save your profiles';
+
+  @override
+  String get documentationBackupBody =>
+      'Export settings to save client preferences. Export profiles separately to transfer servers. A profile file contains VPN keys. Use a password if you plan to store it in the cloud or send it to someone.';
+
+  @override
+  String get documentationUpdatesTitle => 'Where to check for client updates';
+
+  @override
+  String get documentationUpdatesBody =>
+      'Open About → Updates to compare your installed version with the one available in your selected channel.';
 
   @override
   String get telegramChannelLabel => 'Telegram channel';
@@ -1523,6 +1582,12 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get updatesReleaseNotesTitle => 'What\'s new';
+
+  @override
+  String get changelogCheckUpdates => 'Check for updates';
+
+  @override
+  String get changelogOpenUpdates => 'Open updates';
 
   @override
   String get updatesNoReleaseNotes => 'This release does not include notes.';
@@ -2364,11 +2429,11 @@ class AppLocalizationsEn extends AppLocalizations {
       'Keep one URL. Add the other sources as separate profiles.';
 
   @override
-  String get subscriptionUrlOrContent => 'URL or content';
+  String get subscriptionUrlOrContent => 'Link or configuration';
 
   @override
   String get subscriptionUrlOrContentHint =>
-      'Paste a URL, vless:// link, link list, or config';
+      'For example, https://…, vless://…, or JSON';
 
   @override
   String get importFromFile => 'From file';
@@ -2435,11 +2500,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get subscriptionUrlCopied => 'Subscription URL copied';
 
   @override
-  String get subscriptionImportHelpTitle => 'How to add a subscription';
-
-  @override
-  String get subscriptionImportHelpBody =>
-      'Copy the subscription link from your provider and tap Clipboard, or scan a QR code. If the link is not recognized, open Manual and paste a URL, vless:// link, key list, or sing-box/Xray config. For Happ subscriptions, enable User-Agent or HWID in manual import when your provider requires it.';
+  String get subscriptionImportHelpAction => 'Help';
 
   @override
   String subscriptionsRefreshAllComplete(int updated, int failed) {
@@ -3388,6 +3449,18 @@ class AppLocalizationsEn extends AppLocalizations {
   String get trafficRuleOverridesTitle => 'Custom rules';
 
   @override
+  String get trafficRuleEnabled => 'Rule enabled';
+
+  @override
+  String get trafficRuleBlock => 'Block';
+
+  @override
+  String get trafficRuleDeleted => 'Rule deleted';
+
+  @override
+  String get trafficRuleUndo => 'Undo';
+
+  @override
   String get trafficRuleOverridesHint =>
       'Rules are checked from top to bottom before the preset. Drag to change the order.';
 
@@ -3688,7 +3761,26 @@ class AppLocalizationsEn extends AppLocalizations {
   String get routingRuleFilesSourceTitle => 'Source';
 
   @override
-  String get routingRuleFilesVersionTitle => 'Version';
+  String get routingRuleFilesVersionTitle => 'Installed version';
+
+  @override
+  String get routingRuleFilesLatestVersionTitle => 'Latest release';
+
+  @override
+  String get routingRuleFilesCheckAction => 'Check version';
+
+  @override
+  String get routingRuleFilesPartialUpdate =>
+      'Some rule sets could not update. Saved files are still available.';
+
+  @override
+  String routingRuleFilesBundleCount(int installed, int total) {
+    return '$installed of $total rule sets installed';
+  }
+
+  @override
+  String get routingRuleFilesMissingBundlesHint =>
+      'Updating downloads the missing rule sets.';
 
   @override
   String get routingRuleFilesCountTitle => 'Files';
@@ -3713,7 +3805,7 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get routingRuleFilesUpdateAction => 'Update files';
+  String get routingRuleFilesUpdateAction => 'Update all files';
 
   @override
   String get routingRuleFilesUpdatingAction => 'Updating files…';

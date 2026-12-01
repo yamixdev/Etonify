@@ -40,9 +40,6 @@ class AppSettingsImpactRegistry {
     'inbound connection mode changed',
     'proxy credentials changed',
     'block leaks changed',
-    'adblock changed',
-    'traffic rule preset changed',
-    'traffic rule overrides changed',
     'bypass local network changed',
     'split routing mode changed',
     'split routing packages changed',
@@ -67,6 +64,7 @@ class AppSettingsChange {
   const AppSettingsChange({
     required this.changed,
     this.configReason,
+    this.refreshCachedConfig = false,
     this.refreshTheme = false,
     this.publishTraffic = false,
     this.syncRuntimeFlags = false,
@@ -78,6 +76,7 @@ class AppSettingsChange {
 
   final bool changed;
   final String? configReason;
+  final bool refreshCachedConfig;
   final bool refreshTheme;
   final bool publishTraffic;
   final bool syncRuntimeFlags;
@@ -1007,6 +1006,7 @@ class AppSettingsController {
     return const AppSettingsChange(
       changed: true,
       configReason: 'adblock changed',
+      refreshCachedConfig: true,
     );
   }
 

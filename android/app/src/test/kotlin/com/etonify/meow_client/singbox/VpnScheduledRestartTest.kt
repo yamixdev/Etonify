@@ -8,6 +8,7 @@ import android.content.Intent
 import com.etonify.meow_client.MeowApplication
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -20,6 +21,7 @@ import org.robolectric.util.ReflectionHelpers
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import java.nio.file.FileSystems
 import java.nio.file.StandardWatchEventKinds
 
@@ -148,6 +150,24 @@ class VpnScheduledRestartTest {
 
             assertEquals(Service.START_NOT_STICKY, result)
             assertEquals(null, MeowApplication.readRuntimeIntent())
+        }
+    }
+
+    @Test
+    fun `task recovery alarm does not replace a pending VPN start`() {
+        withBlockedBox { service, box, _, _ ->
+            MeowApplication.configFile.writeText("{}")
+            MeowApplication.clearRuntimeIntent()
+            val start = Intent(service, MeowVpnService::class.java).setAction(MeowBoxService.ACTION_START)
+            assertEquals(Service.START_STICKY, box.onStartCommand(start, 1))
+            val request = ReflectionHelpers.getField<AtomicReference<*>>(box, "startRequest")
+            val original = request.get()
+
+            assertEquals(Service.START_STICKY, box.onStartCommand(
+                Intent(start).putExtra(MeowBoxService.EXTRA_SCHEDULED_RESTART, true),
+                2,
+            ))
+            assertSame(original, request.get())
         }
     }
 

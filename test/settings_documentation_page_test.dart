@@ -16,48 +16,35 @@ Widget _documentationApp(Locale locale) {
 }
 
 void main() {
-  testWidgets('documentation is localized and sections stay compact', (
+  testWidgets('help index and articles are localized and versioned', (
     tester,
   ) async {
     await tester.pumpWidget(_documentationApp(const Locale('ru')));
-
     expect(find.text('Справка'), findsOneWidget);
-    expect(find.text('Начало работы'), findsOneWidget);
-    expect(find.text('Быстрый старт'), findsOneWidget);
-    expect(find.text('О Etonify'), findsOneWidget);
-    expect(find.text('VPN и локальный прокси'), findsOneWidget);
-    expect(find.textContaining('Etonify работает на Android'), findsNothing);
-    expect(find.text('Нужна помощь?'), findsNothing);
+    expect(find.text('Что изменилось в 0.4.1'), findsOneWidget);
+    expect(find.text('Если правила профиля несовместимы'), findsNothing);
 
-    await tester.tap(find.text('О Etonify'));
+    await tester.tap(find.text('Группы серверов Xray'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('Etonify работает на Android'), findsOneWidget);
-    final aboutTile = tester.widget<ExpansionTile>(
-      find.ancestor(
-        of: find.text('О Etonify'),
-        matching: find.byType(ExpansionTile),
-      ),
-    );
-    expect(aboutTile.shape, const RoundedRectangleBorder());
-    expect(aboutTile.collapsedShape, const RoundedRectangleBorder());
+    expect(find.text('Обновлено в 0.4.1'), findsOneWidget);
+    expect(find.text('Если правила профиля несовместимы'), findsOneWidget);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Быстрый старт'));
+    await tester.scrollUntilVisible(find.text('Серверы по типу сети'), 200);
+    await tester.tap(find.text('Серверы по типу сети'));
     await tester.pumpAndSettle();
-    expect(
-      find.textContaining('1. Добавьте подписку или отдельный сервер.'),
-      findsOneWidget,
-    );
+    expect(find.text('Исключения для Wi-Fi с 0.4.0'), findsOneWidget);
 
     await tester.pumpWidget(_documentationApp(const Locale('en')));
     await tester.pumpAndSettle();
-
     expect(find.text('Help'), findsOneWidget);
-    expect(find.text('Getting started'), findsOneWidget);
-    expect(find.text('Quick start'), findsOneWidget);
-    expect(find.text('About Etonify'), findsOneWidget);
-    expect(find.text('VPN and local proxy'), findsOneWidget);
-    expect(find.textContaining('Etonify works on Android'), findsNothing);
-    expect(find.text('Need help?'), findsNothing);
+    expect(find.text('What changed in 0.4.1'), findsOneWidget);
+    await tester.tap(find.text('Import a profile'));
+    await tester.pumpAndSettle();
+    expect(find.text('Link or file'), findsOneWidget);
+    expect(find.text('Profile'), findsOneWidget);
+    expect(find.text('Servers in Proxies'), findsOneWidget);
   });
 
   testWidgets('about page opens the embedded documentation', (tester) async {
@@ -90,12 +77,19 @@ void main() {
 
     expect(find.byType(SettingsDocumentationPage), findsOneWidget);
     expect(find.text('Help'), findsOneWidget);
-    expect(find.text('Documents'), findsOneWidget);
-    expect(find.text('Terms of Use'), findsOneWidget);
-    expect(find.text('Privacy Policy'), findsOneWidget);
 
-    await tester.ensureVisible(find.text('Terms of Use'));
+    final list = find.descendant(
+      of: find.byType(SettingsDocumentationPage),
+      matching: find.byType(Scrollable),
+    );
+    await tester.scrollUntilVisible(
+      find.text('Terms of Use'),
+      240,
+      scrollable: list,
+    );
     await tester.pumpAndSettle();
+    expect(find.text('Documents'), findsOneWidget);
+    expect(find.text('Privacy Policy'), findsOneWidget);
     await tester.tap(find.text('Terms of Use'));
     await tester.pumpAndSettle();
 

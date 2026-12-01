@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:flutter/services.dart';
 import 'package:gap/gap.dart';
@@ -77,6 +79,70 @@ class ActiveProxyDelayIndicator extends StatelessWidget {
         : l10n.refreshLatency;
 
     final textStyle = theme.textTheme.titleMedium?.copyWith(color: color);
+    final label = TextSpan(
+      style: textStyle,
+      children: [
+        TextSpan(
+          text: valueText,
+          style: const TextStyle(fontWeight: FontWeight.w700),
+        ),
+        TextSpan(text: unitText),
+      ],
+    );
+    final measure = TextPainter(
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    );
+    double labelWidth(TextSpan text) {
+      measure.text = text;
+      measure.layout();
+      return measure.width.ceilToDouble();
+    }
+
+    const iconSize = 24.0;
+    const labelGap = 8.0;
+    const horizontalPadding = 10.0;
+    final hitWidth =
+        iconSize +
+        labelGap +
+        2 * horizontalPadding +
+        math.max(
+          labelWidth(label),
+          labelWidth(
+            TextSpan(
+              text: l10n.checkingLatencyShort,
+              style: textStyle?.copyWith(fontWeight: FontWeight.w700),
+            ),
+          ),
+        );
+    measure.dispose();
+
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final status = Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        SizedBox.square(
+          dimension: iconSize,
+          child: Center(
+            child: showCheckingIndicator && !hidden
+                ? AppLoadingIndicator.compact(color: color)
+                : Icon(icon, size: iconSize, color: color),
+          ),
+        ),
+        const Gap(labelGap),
+        Flexible(
+          child: Text.rich(
+            label,
+            strutStyle: textStyle == null
+                ? null
+                : StrutStyle.fromTextStyle(textStyle),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      ],
+    );
     final content = Tooltip(
       message: tooltip,
       child: Semantics(
@@ -87,52 +153,29 @@ class ActiveProxyDelayIndicator extends StatelessWidget {
           borderRadius: BorderRadius.circular(20),
           child: InkWell(
             borderRadius: BorderRadius.circular(20),
+            splashFactory: NoSplash.splashFactory,
+            highlightColor: color.withValues(alpha: .08),
             onTap: hidden ? null : onRefresh,
             child: SizedBox(
-              width: 220,
+              width: hitWidth,
               child: ConstrainedBox(
                 constraints: const BoxConstraints(minHeight: 48),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
                     vertical: 8,
-                    horizontal: 16,
+                    horizontal: horizontalPadding,
                   ),
-                  child: Row(
-                    children: [
-                      const Spacer(),
-                      SizedBox.square(
-                        dimension: 24,
-                        child: Center(
-                          child: showCheckingIndicator && !hidden
-                              ? AppLoadingIndicator.compact(color: color)
-                              : Icon(icon, size: 24, color: color),
+                  child: reduceMotion || hidden
+                      ? status
+                      : TweenAnimationBuilder<double>(
+                          key: ValueKey((showCheckingIndicator, icon)),
+                          tween: Tween(begin: .82, end: 1),
+                          duration: const Duration(milliseconds: 150),
+                          curve: Curves.easeOutCubic,
+                          builder: (context, opacity, child) =>
+                              Opacity(opacity: opacity, child: child),
+                          child: status,
                         ),
-                      ),
-                      const Gap(8),
-                      Expanded(
-                        flex: 4,
-                        child: Text.rich(
-                          TextSpan(
-                            children: [
-                              TextSpan(
-                                text: valueText,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              TextSpan(text: unitText),
-                            ],
-                          ),
-                          style: textStyle,
-                          strutStyle: textStyle == null
-                              ? null
-                              : StrutStyle.fromTextStyle(textStyle),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ],
-                  ),
                 ),
               ),
             ),
@@ -143,11 +186,16 @@ class ActiveProxyDelayIndicator extends StatelessWidget {
 
     return IgnorePointer(
       ignoring: hidden,
-      child: AnimatedOpacity(
-        duration: const Duration(milliseconds: 220),
-        curve: Curves.easeOutCubic,
-        opacity: hidden ? 0 : 1,
-        child: content,
+      child: ExcludeSemantics(
+        excluding: hidden,
+        child: AnimatedOpacity(
+          duration: reduceMotion
+              ? Duration.zero
+              : const Duration(milliseconds: 150),
+          curve: Curves.easeOutCubic,
+          opacity: hidden ? 0 : 1,
+          child: content,
+        ),
       ),
     );
   }

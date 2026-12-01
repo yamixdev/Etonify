@@ -5,6 +5,8 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'support/windows_storage_fixture.dart';
 import 'package:hive_ce/hive.dart';
+import 'package:meow_client/app/subscription_coordinator.dart';
+import 'package:meow_client/app/subscription_runtime_controller.dart';
 import 'package:meow_client/data/backup/etonify_backup_service.dart';
 import 'package:meow_client/core/proxy_selection_catalog.dart';
 import 'package:meow_client/data/subscription/subscription_parser.dart';
@@ -128,11 +130,78 @@ void main() {
       expect(migrated.selectedProxyTag, profile.tag);
       expect(migrated.proxyPins, contains(profile.tag));
       expect(migrated.showGroupMembers, isFalse);
-      expect(migrated.providerProfileParserVersion, 2);
+      expect(migrated.providerProfileParserVersion, 3);
       expect(
         (await SubscriptionStore.get(old.id))!.payloadRevision,
         migrated.payloadRevision,
       );
+    },
+  );
+
+  test(
+    'offline Xray migration keeps a manual selection when its tag is reused',
+    () async {
+      final old = Subscription(
+        id: 'legacy-manual-selection',
+        name: 'Legacy subscription',
+        url: 'https://subscription.example/list',
+        selectedProxyTag: 'first',
+        rawContent: jsonEncode([
+          for (final (name, server) in [
+            ('first', 'new.example'),
+            ('renamed', 'selected.example'),
+          ])
+            {
+              'remarks': name,
+              'outbounds': [
+                {
+                  'protocol': 'vless',
+                  'tag': 'proxy',
+                  'settings': {
+                    'address': server,
+                    'port': 443,
+                    'id': '00000000-0000-4000-8000-000000000001',
+                  },
+                },
+              ],
+            },
+        ]),
+        outbounds: const [
+          Outbound(
+            tag: 'first',
+            name: 'Legacy selection',
+            config: {
+              'type': 'vless',
+              'server': 'selected.example',
+              'server_port': 443,
+              'uuid': '00000000-0000-4000-8000-000000000001',
+            },
+          ),
+        ],
+      );
+      final pin = SubscriptionStore.proxyPinIdentity(
+        old,
+        old.selectedProxyTag,
+      )!;
+      await SubscriptionStore.save(
+        old.copyWith(proxyPins: {old.selectedProxyTag: pin}),
+      );
+
+      final coordinator = SubscriptionCoordinator(
+        runtime: SubscriptionRuntimeController(),
+      );
+      final hydrated = await coordinator.hydrateActiveSubscription(
+        metadata: SubscriptionStore.getMetadata(old.id)!,
+        selectedProxyTag: old.selectedProxyTag,
+        preferSelectedProxyTag: true,
+        preserveRuntimeState: false,
+        runtimeSnapshot: const SubscriptionRuntimeSnapshot(),
+      );
+      expect(hydrated.normalized.selectedProxyTag, 'renamed');
+      expect(hydrated.subscription.selectedProxyTag, 'renamed');
+      expect(hydrated.subscription.proxyPins, {'renamed': pin});
+      expect(hydrated.subscription.outbounds.first.tag, 'first');
+      expect(hydrated.subscription.outbounds.last.server, 'selected.example');
     },
   );
 
@@ -216,7 +285,7 @@ void main() {
         expect(migratedProfile.config[xrayProfileUnsupportedKey], isNull);
         expect(
           migrated.providerProfileParserVersion,
-          otherSource == 'unusable' ? 1 : 2,
+          otherSource == 'unusable' ? 1 : 3,
         );
         expect(migrated.selectedProxyTag, profile.tag);
         expect(migrated.proxyPins, contains(profile.tag));
@@ -225,7 +294,7 @@ void main() {
         if (withSources) {
           expect(
             migrated.sources.first.snapshot.providerProfileParserVersion,
-            2,
+            3,
           );
           expect(migrated.sources.last.enabled, isFalse);
           expect(migrated.sources.last.snapshot.rawContent, stored!.rawContent);

@@ -1,8 +1,37 @@
 part of 'subscriptions_page.dart';
 
+class _AddSubscriptionLayout {
+  _AddSubscriptionLayout(double width, TextScaler scaler)
+    : stacked = width < 36 + scaler.scale(240),
+      headerHeight = 78.0 + (scaler.scale(54) - 54).clamp(0.0, double.infinity),
+      labelExtra = (scaler.scale(40) - 40).clamp(0, double.infinity).toDouble();
+
+  static const horizontalPadding = 18.0;
+  static const headerGap = 8.0;
+  static const bottomGap = 16.0;
+  static const groupGap = 12.0;
+  static const actionGap = 4.0;
+  final bool stacked;
+  final double headerHeight;
+  final double labelExtra;
+
+  double get primaryHeight => (stacked ? 52 : 90) + labelExtra;
+  double get secondaryHeight => 48 + labelExtra / 2;
+
+  double quickHeight(double bottomPadding) =>
+      headerHeight +
+      headerGap +
+      (stacked ? 3 * primaryHeight + 2 * actionGap : primaryHeight) +
+      groupGap +
+      (stacked ? 2 * secondaryHeight + actionGap : secondaryHeight) +
+      bottomGap +
+      bottomPadding;
+}
+
 class _AddSubscriptionSheet extends StatefulWidget {
   const _AddSubscriptionSheet({
     required this.onAdd,
+    required this.layout,
     this.addingSource = false,
     this.addingToLocalList = false,
     required this.scrollController,
@@ -14,6 +43,7 @@ class _AddSubscriptionSheet extends StatefulWidget {
   });
 
   final Future<bool> Function(_AddResult result) onAdd;
+  final _AddSubscriptionLayout layout;
   final bool addingSource;
   final bool addingToLocalList;
   final ScrollController scrollController;
@@ -340,18 +370,9 @@ class _AddSubscriptionSheetState extends State<_AddSubscriptionSheet> {
   }
 
   Future<void> _showHelp() {
-    final l10n = AppLocalizations.of(context);
-    return showDialog<void>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(l10n.subscriptionImportHelpTitle),
-        content: Text(l10n.subscriptionImportHelpBody),
-        actions: [
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: Text(l10n.close),
-          ),
-        ],
+    return Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => const SettingsDocumentationPage.importGuide(),
       ),
     );
   }
@@ -378,20 +399,12 @@ class _AddSubscriptionSheetState extends State<_AddSubscriptionSheet> {
     final mediaQuery = MediaQuery.of(context);
     final bottomPadding =
         mediaQuery.padding.bottom + mediaQuery.viewInsets.bottom;
-    final textExtra = (mediaQuery.textScaler.scale(52) - 52).clamp(0.0, 160.0);
-    final headerHeight = _kAddSubscriptionSheetHeaderHeight + textExtra;
+    final layout = widget.layout;
+    final headerHeight = layout.headerHeight;
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final quickButtonHeight = _addSubscriptionQuickButtonHeight(
-          constraints.maxWidth,
-          textExtra: textExtra,
-        );
-        final quickContentHeight = _addSubscriptionQuickContentHeight(
-          availableWidth: constraints.maxWidth,
-          bottomPadding: bottomPadding,
-          textExtra: textExtra,
-        );
+        final quickContentHeight = layout.quickHeight(bottomPadding);
         final contentCanScroll =
             _mode == _AddSubscriptionSheetMode.manual ||
             quickContentHeight > constraints.maxHeight + .5;
@@ -417,10 +430,10 @@ class _AddSubscriptionSheetState extends State<_AddSubscriptionSheet> {
                     ? null
                     : const NeverScrollableScrollPhysics(),
                 padding: EdgeInsets.fromLTRB(
-                  18,
-                  headerHeight + 8,
-                  18,
-                  18 + bottomPadding,
+                  _AddSubscriptionLayout.horizontalPadding,
+                  headerHeight + _AddSubscriptionLayout.headerGap,
+                  _AddSubscriptionLayout.horizontalPadding,
+                  _AddSubscriptionLayout.bottomGap + bottomPadding,
                 ),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -443,7 +456,7 @@ class _AddSubscriptionSheetState extends State<_AddSubscriptionSheet> {
                           : _mode == _AddSubscriptionSheetMode.quick
                           ? _AddSubscriptionQuickOptions(
                               key: const ValueKey('quick'),
-                              buttonHeight: quickButtonHeight,
+                              layout: layout,
                               onScanQr: _scanQr,
                               onClipboard: _importFromClipboard,
                               onPickFile: _pickFile,
@@ -532,7 +545,6 @@ class _AddSubscriptionSheetState extends State<_AddSubscriptionSheet> {
                               onAutoRefreshMinutesChanged: (value) {
                                 setState(() => _autoRefreshMinutes = value);
                               },
-                              onUrlChanged: () {},
                             ),
                     ),
                   ],
@@ -561,66 +573,53 @@ class _AddSubscriptionSheetState extends State<_AddSubscriptionSheet> {
                         ),
                       ),
                       child: Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 10, 8, 12),
+                        padding: const EdgeInsetsDirectional.fromSTEB(
+                          18,
+                          8,
+                          8,
+                          0,
+                        ),
                         child: Column(
                           children: [
                             const AppBottomSheetDragHandle(),
-                            const Gap(14),
-                            Row(
-                              children: [
-                                if (_mode == _AddSubscriptionSheetMode.manual &&
-                                    !widget.addingToLocalList)
-                                  IconButton(
-                                    tooltip: MaterialLocalizations.of(
-                                      context,
-                                    ).backButtonTooltip,
-                                    onPressed: _busy ? null : _showQuick,
-                                    icon: const Icon(Icons.arrow_back_rounded),
-                                  )
-                                else
-                                  const SizedBox(width: 8),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        _mode == _AddSubscriptionSheetMode.quick
-                                            ? widget.addingSource
-                                                  ? l10n.addProfileSource
-                                                  : l10n.addSubscriptionQuickTitle
-                                            : l10n.addSubscriptionManual,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: theme.textTheme.headlineSmall
-                                            ?.copyWith(
-                                              fontWeight: FontWeight.w900,
-                                              letterSpacing: 0,
-                                            ),
+                            const Gap(6),
+                            Expanded(
+                              child: Row(
+                                children: [
+                                  if (_mode ==
+                                          _AddSubscriptionSheetMode.manual &&
+                                      !widget.addingToLocalList)
+                                    IconButton(
+                                      tooltip: MaterialLocalizations.of(
+                                        context,
+                                      ).backButtonTooltip,
+                                      onPressed: _busy ? null : _showQuick,
+                                      icon: const Icon(
+                                        Icons.arrow_back_rounded,
                                       ),
-                                      const Gap(4),
-                                      Text(
-                                        _mode == _AddSubscriptionSheetMode.quick
-                                            ? l10n.addSubscriptionQuickSubtitle
-                                            : localMode
-                                            ? l10n.localListLabel
-                                            : l10n.subscriptionUrlOrContentHint,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: theme.textTheme.bodyMedium
-                                            ?.copyWith(
-                                              color: cs.onSurfaceVariant,
-                                            ),
-                                      ),
-                                    ],
+                                    ),
+                                  Expanded(
+                                    child: Text(
+                                      _mode == _AddSubscriptionSheetMode.quick
+                                          ? widget.addingSource
+                                                ? l10n.addProfileSource
+                                                : l10n.addSubscriptionQuickTitle
+                                          : l10n.addSubscriptionManual,
+                                      maxLines: 2,
+                                      style: theme.textTheme.titleLarge
+                                          ?.copyWith(
+                                            fontWeight: FontWeight.w900,
+                                            letterSpacing: 0,
+                                          ),
+                                    ),
                                   ),
-                                ),
-                                IconButton(
-                                  tooltip: l10n.close,
-                                  onPressed: _cancelAndClose,
-                                  icon: const Icon(Icons.close_rounded),
-                                ),
-                              ],
+                                  IconButton(
+                                    tooltip: l10n.close,
+                                    onPressed: _cancelAndClose,
+                                    icon: const Icon(Icons.close_rounded),
+                                  ),
+                                ],
+                              ),
                             ),
                           ],
                         ),
@@ -640,7 +639,7 @@ class _AddSubscriptionSheetState extends State<_AddSubscriptionSheet> {
 class _AddSubscriptionQuickOptions extends StatelessWidget {
   const _AddSubscriptionQuickOptions({
     super.key,
-    required this.buttonHeight,
+    required this.layout,
     required this.onScanQr,
     required this.onClipboard,
     required this.onPickFile,
@@ -648,7 +647,7 @@ class _AddSubscriptionQuickOptions extends StatelessWidget {
     required this.onHelp,
   });
 
-  final double buttonHeight;
+  final _AddSubscriptionLayout layout;
   final VoidCallback onScanQr;
   final VoidCallback onClipboard;
   final VoidCallback onPickFile;
@@ -658,129 +657,143 @@ class _AddSubscriptionQuickOptions extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final cs = Theme.of(context).colorScheme;
+    final primary = [
+      (Icons.qr_code_scanner_rounded, l10n.sourceScanQr, onScanQr),
+      (
+        Icons.content_paste_rounded,
+        l10n.addSubscriptionFromClipboard,
+        onClipboard,
+      ),
+      (Icons.add_rounded, l10n.addSubscriptionManual, onManual),
+    ];
+
+    Widget group(List<Widget> buttons) => Flex(
+      direction: layout.stacked ? Axis.vertical : Axis.horizontal,
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: _AddSubscriptionLayout.actionGap,
+      children: layout.stacked
+          ? buttons
+          : [for (final button in buttons) Expanded(child: button)],
+    );
+
+    Widget secondary(IconData icon, String label, VoidCallback onPressed) =>
+        OutlinedButton.icon(
+          onPressed: onPressed,
+          style: OutlinedButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+            ),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+          icon: Icon(icon, size: 20),
+          label: Text(label, textAlign: TextAlign.center),
+        );
+
     return Column(
       mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: _AddSubscriptionQuickCard(
-                height: buttonHeight,
-                icon: Icons.qr_code_scanner_rounded,
-                color: cs.primary,
-                title: l10n.sourceScanQr,
-                onTap: onScanQr,
+        SizedBox(
+          height: layout.stacked ? null : layout.primaryHeight,
+          child: group([
+            for (final (index, (icon, label, onPressed)) in primary.indexed)
+              SizedBox(
+                height: layout.primaryHeight,
+                child: _AddSubscriptionAction(
+                  icon: icon,
+                  title: label,
+                  onPressed: onPressed,
+                  stacked: layout.stacked,
+                  first: index == 0,
+                  last: index == primary.length - 1,
+                ),
               ),
-            ),
-            const Gap(10),
-            Expanded(
-              child: _AddSubscriptionQuickCard(
-                height: buttonHeight,
-                icon: Icons.content_paste_rounded,
-                color: cs.secondary,
-                title: l10n.addSubscriptionFromClipboard,
-                onTap: onClipboard,
-              ),
-            ),
-            const Gap(10),
-            Expanded(
-              child: _AddSubscriptionQuickCard(
-                height: buttonHeight,
-                icon: Icons.add_rounded,
-                color: cs.primary,
-                title: l10n.addSubscriptionManual,
-                onTap: onManual,
-              ),
-            ),
-          ],
+          ]),
         ),
-        const Gap(16),
-        Row(
-          children: [
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: onPickFile,
-                icon: const Icon(Icons.file_open_rounded),
-                label: Text(
-                  l10n.importFromFile,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
+        const Gap(_AddSubscriptionLayout.groupGap),
+        SizedBox(
+          height: layout.stacked ? null : layout.secondaryHeight,
+          child: group([
+            SizedBox(
+              height: layout.secondaryHeight,
+              child: secondary(
+                Icons.file_open_rounded,
+                l10n.importFromFile,
+                onPickFile,
               ),
             ),
-            const Gap(8),
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: onHelp,
-                icon: const Icon(Icons.help_outline_rounded),
-                label: Text(
-                  l10n.subscriptionImportHelpTitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
+            SizedBox(
+              height: layout.secondaryHeight,
+              child: secondary(
+                Icons.help_outline_rounded,
+                l10n.subscriptionImportHelpAction,
+                onHelp,
               ),
             ),
-          ],
+          ]),
         ),
       ],
     );
   }
 }
 
-class _AddSubscriptionQuickCard extends StatelessWidget {
-  const _AddSubscriptionQuickCard({
-    required this.height,
+class _AddSubscriptionAction extends StatelessWidget {
+  const _AddSubscriptionAction({
     required this.icon,
-    required this.color,
     required this.title,
-    required this.onTap,
+    required this.onPressed,
+    required this.stacked,
+    required this.first,
+    required this.last,
   });
 
-  final double height;
   final IconData icon;
-  final Color color;
   final String title;
-  final VoidCallback onTap;
+  final VoidCallback onPressed;
+  final bool stacked;
+  final bool first;
+  final bool last;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-    return Card(
-      margin: EdgeInsets.zero,
-      clipBehavior: Clip.antiAlias,
-      child: SizedBox(
-        height: height,
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+    const outer = Radius.circular(22);
+    const inner = Radius.circular(8);
+    final radius = BorderRadiusDirectional.only(
+      topStart: first ? outer : inner,
+      topEnd: (stacked ? first : last) ? outer : inner,
+      bottomStart: (stacked ? last : first) ? outer : inner,
+      bottomEnd: last ? outer : inner,
+    );
+    final label = Text(
+      title,
+      textAlign: stacked ? TextAlign.start : TextAlign.center,
+    );
+    return FilledButton.tonal(
+      onPressed: onPressed,
+      style: FilledButton.styleFrom(
+        padding: stacked
+            ? const EdgeInsets.symmetric(horizontal: 16, vertical: 6)
+            : const EdgeInsets.fromLTRB(8, 12, 8, 6),
+        shape: RoundedRectangleBorder(borderRadius: radius),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
+      child: stacked
+          ? Row(
               children: [
-                SettingsLeadingIcon(
-                  icon: icon,
-                  color: color,
-                  size: 48,
-                  iconSize: 24,
-                ),
-                const Spacer(),
-                Text(
-                  title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.labelLarge?.copyWith(
-                    color: cs.onSurface,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 0,
-                  ),
-                ),
+                Icon(icon, size: 24),
+                const Gap(12),
+                Expanded(child: label),
+              ],
+            )
+          : Column(
+              children: [
+                Icon(icon, size: 24),
+                const Gap(6),
+                Flexible(child: label),
               ],
             ),
-          ),
-        ),
-      ),
     );
   }
 }
@@ -863,7 +876,6 @@ class _AddSubscriptionManualCard extends StatelessWidget {
     required this.onSendHwidChanged,
     required this.onUseCustomHwidChanged,
     required this.onAutoRefreshMinutesChanged,
-    required this.onUrlChanged,
   });
 
   final TextEditingController urlController;
@@ -902,18 +914,18 @@ class _AddSubscriptionManualCard extends StatelessWidget {
   final ValueChanged<bool> onSendHwidChanged;
   final ValueChanged<bool> onUseCustomHwidChanged;
   final ValueChanged<int> onAutoRefreshMinutesChanged;
-  final VoidCallback onUrlChanged;
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final cs = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
     final fieldBorder = OutlineInputBorder(
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(16),
       borderSide: BorderSide(color: cs.outlineVariant.withValues(alpha: .36)),
     );
     final focusedFieldBorder = OutlineInputBorder(
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(16),
       borderSide: BorderSide(color: cs.primary, width: 1.4),
     );
 
@@ -924,41 +936,65 @@ class _AddSubscriptionManualCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            Row(
+              children: [
+                Expanded(
+                  child: ExcludeSemantics(
+                    child: Text(
+                      contentLabel,
+                      style: theme.textTheme.titleSmall,
+                    ),
+                  ),
+                ),
+                const Gap(8),
+                IconButton.filledTonal(
+                  tooltip: pasteTooltip,
+                  onPressed: onPasteUrl,
+                  icon: const Icon(Icons.content_paste_rounded),
+                ),
+              ],
+            ),
+            const Gap(4),
+            Semantics(
+              label: contentLabel,
+              child: TextField(
+                controller: urlController,
+                keyboardType: TextInputType.multiline,
+                textInputAction: TextInputAction.newline,
+                textAlign: TextAlign.start,
+                textAlignVertical: TextAlignVertical.top,
+                autocorrect: false,
+                enableSuggestions: false,
+                smartDashesType: SmartDashesType.disabled,
+                smartQuotesType: SmartQuotesType.disabled,
+                minLines: 3,
+                maxLines: 6,
+                decoration: InputDecoration(
+                  hintText: contentHint,
+                  hintMaxLines: 3,
+                  contentPadding: const EdgeInsetsDirectional.fromSTEB(
+                    16,
+                    14,
+                    16,
+                    14,
+                  ),
+                  filled: true,
+                  fillColor: cs.surfaceContainerLowest,
+                  border: fieldBorder,
+                  enabledBorder: fieldBorder,
+                  focusedBorder: focusedFieldBorder,
+                ),
+              ),
+            ),
             if (onLocalListChanged != null) ...[
+              const Gap(4),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: Text(l10n.localListLabel),
                 value: createLocalList,
                 onChanged: onLocalListChanged,
               ),
-              const Gap(8),
             ],
-            TextField(
-              controller: urlController,
-              keyboardType: TextInputType.multiline,
-              textInputAction: TextInputAction.newline,
-              minLines: 2,
-              maxLines: 5,
-              decoration: InputDecoration(
-                isDense: true,
-                alignLabelWithHint: true,
-                labelText: contentLabel,
-                hintText: contentHint,
-                prefixIcon: const Icon(Icons.link_rounded),
-                suffixIcon: IconButton(
-                  tooltip: pasteTooltip,
-                  onPressed: onPasteUrl,
-                  icon: const Icon(Icons.content_paste_rounded),
-                ),
-                filled: true,
-                fillColor: cs.surfaceContainerLowest,
-                border: fieldBorder,
-                enabledBorder: fieldBorder,
-                focusedBorder: focusedFieldBorder,
-              ),
-              onChanged: (_) => onUrlChanged(),
-              onSubmitted: (_) => onSubmit(),
-            ),
             if (!addingToLocalList) ...[
               const Gap(10),
               TextField(
@@ -992,7 +1028,7 @@ class _AddSubscriptionManualCard extends StatelessWidget {
                 padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
                 decoration: BoxDecoration(
                   color: cs.surfaceContainerLowest,
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(16),
                   border: Border.all(
                     color: cs.outlineVariant.withValues(alpha: .36),
                   ),
@@ -1122,9 +1158,7 @@ class _AddSubscriptionManualCard extends StatelessWidget {
               onPressed: onSubmit,
               style: FilledButton.styleFrom(
                 minimumSize: const Size.fromHeight(50),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
+                shape: const StadiumBorder(),
               ),
               icon: const Icon(Icons.add_rounded),
               label: Text(addLabel),

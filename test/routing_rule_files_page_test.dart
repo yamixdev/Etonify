@@ -102,7 +102,8 @@ void main() {
     expect(find.text('Источник'), findsOneWidget);
     expect(find.text('runetfreedom'), findsOneWidget);
     expect(find.byIcon(Icons.open_in_new_rounded), findsOneWidget);
-    expect(find.text('Версия'), findsOneWidget);
+    expect(find.text('Установленная версия'), findsOneWidget);
+    expect(find.text('Установлено наборов: 1 из 4'), findsOneWidget);
     expect(find.text('26.08.2026 16:35'), findsOneWidget);
     expect(find.text('Общий размер'), findsOneWidget);
     expect(find.text('0 B'), findsOneWidget);
@@ -122,6 +123,74 @@ void main() {
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
+  });
+
+  testWidgets('version check is separate from the single all-files update', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(340, 720));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    var checks = 0;
+    var updates = 0;
+    const installed = RussiaRouteDataStatus(
+      available: true,
+      sourceName: RussiaRouteDataService.sourceName,
+      versionTag: '202611221620',
+    );
+    const checked = RussiaRouteDataStatus(
+      available: true,
+      sourceName: RussiaRouteDataService.sourceName,
+      versionTag: '202611221620',
+      latestReleaseTag: '202611232015',
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('ru'),
+        supportedLocales: AppLocalizations.supportedLocales,
+        localizationsDelegates: appLocalizationsDelegates,
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(1.7)),
+          child: child!,
+        ),
+        home: RoutingRuleFilesPage(
+          currentStatus: installed,
+          loadFiles: () async => const [
+            RussiaRouteDataFile(name: 'geoip-ru.srs', sizeBytes: 1200),
+          ],
+          onRefresh: () async {
+            updates++;
+            return checked;
+          },
+          onCheck: () async {
+            checks++;
+            return const RussiaRouteUpdateCheck(
+              status: checked,
+              latestTag: '202611232015',
+              updateAvailable: true,
+            );
+          },
+        ),
+      ),
+    );
+    final check = find.text('Проверить версию');
+    await tester.ensureVisible(check);
+    await tester.pump();
+    await tester.tap(check);
+    await tester.pumpAndSettle();
+    expect(checks, 1);
+    expect(updates, 0);
+    expect(find.text('22.11.2026 16:20'), findsOneWidget);
+    expect(find.text('23.11.2026 20:15'), findsOneWidget);
+    final update = find.text('Обновить все файлы');
+    expect(update, findsOneWidget);
+    await tester.ensureVisible(update);
+    await tester.pump();
+    await tester.tap(update);
+    await tester.pumpAndSettle();
+    expect(updates, 1);
+    expect(tester.takeException(), isNull);
   });
 }
 

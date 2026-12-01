@@ -3,7 +3,7 @@ package com.etonify.meow_client.singbox
 internal enum class VpnTaskRemovalAction {
     STOP_LINGERING_SERVICE,
     KEEP_STARTING_RUNTIME,
-    RECOVER_RUNTIME_AND_ARM_RESTART,
+    KEEP_RUNTIME,
 }
 
 /**
@@ -25,17 +25,17 @@ internal object VpnServiceLifecyclePolicy {
         runtimeRunning: Boolean,
         activeRuntimeOwner: Boolean,
         startRequested: Boolean = false,
+        vpnRequested: Boolean = false,
     ): VpnTaskRemovalAction {
         return when {
-            runtimeRunning && activeRuntimeOwner -> VpnTaskRemovalAction.RECOVER_RUNTIME_AND_ARM_RESTART
+            activeRuntimeOwner && (runtimeRunning || vpnRequested) -> VpnTaskRemovalAction.KEEP_RUNTIME
             startRequested -> VpnTaskRemovalAction.KEEP_STARTING_RUNTIME
             else -> VpnTaskRemovalAction.STOP_LINGERING_SERVICE
         }
     }
 
-    fun shouldCancelScheduledRestartOnDestroy(runtimeRunning: Boolean): Boolean {
-        return !runtimeRunning
-    }
+    fun shouldPreserveVpnIntentOnDestroy(taskRemoved: Boolean, vpnRequested: Boolean): Boolean =
+        taskRemoved && vpnRequested
 
     /**
      * Governs whether the active VPN service should execute an emergency forced

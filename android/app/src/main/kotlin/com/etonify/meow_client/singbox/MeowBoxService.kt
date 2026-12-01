@@ -49,6 +49,8 @@ class MeowBoxService(
         private const val COMMAND_CLIENT_DISCONNECT_TIMEOUT_MS = 1_000L
         private const val NATIVE_SERVICE_CLOSE_TIMEOUT_MS = 6_000L
         private const val COMMAND_SERVER_CLOSE_TIMEOUT_MS = 1_000L
+        private const val RECOVERY_CLOSE_RETRY_DELAY_MS = 250L
+        private const val RECOVERY_CLOSE_MAX_RETRIES = 36
         private const val TERMINAL_FORCE_STOP_DELAY_MS = 500L
         private const val NETWORK_WAIT_TIMEOUT_MS = 2_500L
         private const val NETWORK_WAIT_RETRY_DELAY_MS = 1_500L
@@ -390,7 +392,10 @@ class MeowBoxService(
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
                 PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED -> updateDeviceIdleMode()
-                Intent.ACTION_SCREEN_OFF -> screenOffAt = SystemClock.elapsedRealtime()
+                Intent.ACTION_SCREEN_OFF -> {
+                    screenOffAt = SystemClock.elapsedRealtime()
+                    foregroundNotification.setScreenInteractive(false)
+                }
                 Intent.ACTION_SCREEN_ON -> onScreenOn()
                 Intent.ACTION_USER_PRESENT -> requestRuntimeRecovery("user_present")
             }
@@ -422,7 +427,9 @@ class MeowBoxService(
                         "intent=${MeowApplication.describeRuntimeIntent()} " +
                         "serviceState=${MeowApplication.describeRecordedServiceState()}",
                 )
-                submitServiceTask("sticky_restart") { startInternal("sticky_restart", token) }
+                submitServiceTask("sticky_restart") {
+                    startInternal("sticky_restart", token, requireRuntimeIntent = true)
+                }
                 return Service.START_STICKY
             }
             Log.w(TAG, "ignoring sticky restart without fresh runtime intent")
@@ -453,6 +460,10 @@ class MeowBoxService(
             }
             ACTION_START -> {
                 val scheduledRestart = intent.getBooleanExtra(EXTRA_SCHEDULED_RESTART, false)
+                if (scheduledRestart && (ownsActiveRuntime() || hasPendingStart())) {
+                    MeowDiagnostics.log(TAG, "scheduled restart skipped for an active or starting VPN")
+                    return Service.START_STICKY
+                }
                 if (scheduledRestart && !shouldRestoreStickyStart(currentMode())) {
                     MeowDiagnostics.log(TAG, "ignoring scheduled restart without fresh runtime intent")
                     if (!ownsActiveRuntime()) service.stopSelfResult(startId)
@@ -509,7 +520,7 @@ class MeowBoxService(
         return if (sticky) Service.START_STICKY else Service.START_NOT_STICKY
     }
 
-    fun onDestroy() {
+    fun onDestroy(preserveRuntimeIntent: Boolean = false) {
         if (destroyed) {
             return
         }
@@ -523,7 +534,12 @@ class MeowBoxService(
         retryExecutor.shutdownNow()
         recoveryGate.reset()
         submitServiceTask("service_onDestroy", allowAfterDestroy = true) {
-            stopInternal("service_onDestroy", stopSelf = false, cancelStarts = false)
+            stopInternal(
+                "service_onDestroy",
+                stopSelf = false,
+                cancelStarts = false,
+                preserveRuntimeIntent = preserveRuntimeIntent,
+            )
         }
     }
 
@@ -558,7 +574,16 @@ class MeowBoxService(
         return request.startsRuntime && startTokenCurrent(request.token)
     }
 
+    internal fun vpnTaskRemovalAction(vpnRequested: Boolean): VpnTaskRemovalAction =
+        VpnServiceLifecyclePolicy.taskRemovalAction(
+            runtimeRunning = SingboxController.running,
+            activeRuntimeOwner = ownsActiveRuntime(RuntimeServiceModeResolver.VPN),
+            startRequested = hasPendingStart(),
+            vpnRequested = vpnRequested,
+        )
+
     private fun onScreenOn() {
+        foregroundNotification.setScreenInteractive(true)
         val now = SystemClock.elapsedRealtime()
         val offAt = screenOffAt
         screenOffAt = null
@@ -1027,6 +1052,28 @@ class MeowBoxService(
         ) return
         MeowDiagnostics.log(TAG, "network recovery probe result=$outcome source=$source context=$context")
         if (outcome == NetworkHandoverProbeOutcome.HEALTHY) return
+        if (wakeAt != null && !retry && outcome == NetworkHandoverProbeOutcome.UNHEALTHY) {
+            val selected = context.copy(selection = foregroundNotification.currentSelectionEpoch)
+            val queued = submitServiceTask("runtime_recovery_reset_after_wake") {
+                if (!networkRecoveryCurrent(selected, server)) return@submitServiceTask
+                if (MeowDefaultNetworkMonitor.currentInterfaceState().available) {
+                    runCatching {
+                        networkHandoverRecovery.resetAfterWakeFailure(
+                            selected, networkRecoveryContext(), wakeAt, retry, outcome,
+                        ) {
+                            server.resetNetwork()
+                            server.wake()
+                            MeowDefaultNetworkMonitor.reassertDefaultInterface("runtime_recovery_after_wake_reset")
+                            MeowDiagnostics.log(TAG, "runtime recovery transports reset after failed wake probe context=$selected")
+                        }
+                    }.onFailure { error ->
+                        MeowDiagnostics.log(TAG, "runtime recovery wake reset failed", error)
+                    }
+                }
+                scheduleRecoveryProbe(source, context, server, wakeAt, retry = true)
+            }
+            if (queued) return
+        }
         if (outcome == NetworkHandoverProbeOutcome.UNHEALTHY && upstreamSocketBinder?.enabled == true) {
             scheduleRetry("wifi_upstream_fallback", task = {
                 MeowDefaultNetworkMonitor.tryWifiFailover(context.network) {
@@ -1097,7 +1144,12 @@ class MeowBoxService(
         }
     }
 
-    private fun startInternal(source: String, token: Long, requireRuntimeIntent: Boolean = false) {
+    private fun startInternal(
+        source: String,
+        token: Long,
+        requireRuntimeIntent: Boolean = false,
+        closingAttempt: Int = 0,
+    ) {
         if (!startTokenCurrent(token)) {
             MeowDiagnostics.log(TAG, "start ignored for stale token=$token source=$source")
             return
@@ -1108,11 +1160,21 @@ class MeowBoxService(
             if (!ownsActiveRuntime()) service.stopSelf()
             return
         }
-        if (hasClosingRuntime()) {
+        val waitingForDestroyedService = requireRuntimeIntent && activeServices.any {
+            it !== this && it.destroyed && it.currentMode() == mode
+        }
+        if (hasClosingRuntime() || waitingForDestroyedService) {
             if (nativeCloseTask?.hasDeferredRestart == true) {
                 restartCoreInternal(source, token, requireRuntimeIntent = requireRuntimeIntent)
+            } else if (requireRuntimeIntent && closingAttempt < RECOVERY_CLOSE_MAX_RETRIES) {
+                pendingStartRetry = scheduleRetry("wait_for_previous_runtime", task = {
+                    submitServiceTask("wait_for_previous_runtime") {
+                        startInternal(source, token, requireRuntimeIntent = true, closingAttempt = closingAttempt + 1)
+                    }
+                }, delayMillis = RECOVERY_CLOSE_RETRY_DELAY_MS)
             } else {
                 MeowDiagnostics.log(TAG, "start blocked by unconfirmed native stop source=$source")
+                if (requireRuntimeIntent && !ownsActiveRuntime()) service.stopSelf()
             }
             return
         }
@@ -1398,6 +1460,7 @@ class MeowBoxService(
         startId: Int? = null,
         cancelStarts: Boolean = true,
         completedRestartToken: Long? = null,
+        preserveRuntimeIntent: Boolean = false,
     ) {
         nativeCloseTask?.cancelRestart()
         cancelPendingNetworkHandoverProbe("stop:$source")
@@ -1553,7 +1616,8 @@ class MeowBoxService(
 
         if (shouldStopRuntimeState) {
             MeowApplication.clearServiceState()
-            if (completedRestartToken == null || !hasNewerStartRequest(completedRestartToken)) {
+            if (!preserveRuntimeIntent &&
+                (completedRestartToken == null || !hasNewerStartRequest(completedRestartToken))) {
                 MeowApplication.clearRuntimeIntent()
             }
             SingboxController.markServiceStopped(generation, source)
@@ -2010,6 +2074,7 @@ class MeowBoxService(
         runCatching {
             val powerManager = service.getSystemService(Context.POWER_SERVICE) as PowerManager
             screenOffAt = SystemClock.elapsedRealtime().takeUnless { powerManager.isInteractive }
+            foregroundNotification.setScreenInteractive(powerManager.isInteractive)
             deviceWasIdle = powerManager.isDeviceIdleMode
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 service.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)

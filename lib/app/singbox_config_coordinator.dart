@@ -284,6 +284,7 @@ class SingboxConfigCoordinator {
     required SingboxConfigCoordinatorSnapshotReader readSnapshot,
     required bool Function() isMounted,
     required SingboxConfigHydrationHook ensureActiveSubscriptionHydrated,
+    Future<void> Function()? ensureConfigDataReady,
     required RuntimeLifecycleController runtimeLifecycle,
     required SingboxConfigStartupValidation applyStartupValidationResult,
     required void Function() showNoValidOutboundsWarning,
@@ -303,6 +304,7 @@ class SingboxConfigCoordinator {
   }) : _readSnapshot = readSnapshot,
        _isMounted = isMounted,
        _ensureActiveSubscriptionHydrated = ensureActiveSubscriptionHydrated,
+       _ensureConfigDataReady = ensureConfigDataReady,
        _runtimeLifecycle = runtimeLifecycle,
        _applyStartupValidationResult = applyStartupValidationResult,
        _showNoValidOutboundsWarning = showNoValidOutboundsWarning,
@@ -335,6 +337,7 @@ class SingboxConfigCoordinator {
   final SingboxConfigCoordinatorSnapshotReader _readSnapshot;
   final bool Function() _isMounted;
   final SingboxConfigHydrationHook _ensureActiveSubscriptionHydrated;
+  final Future<void> Function()? _ensureConfigDataReady;
   final RuntimeLifecycleController _runtimeLifecycle;
   final SingboxConfigStartupValidation _applyStartupValidationResult;
   final void Function() _showNoValidOutboundsWarning;
@@ -680,6 +683,11 @@ class SingboxConfigCoordinator {
         runtimeApplySucceeded = true;
         await preparedConfigTransaction?.commit();
         preparedConfigTransaction = null;
+        // Native events can be suppressed during a full restart. Publish the
+        // confirmed replacement before doing any rule-set housekeeping.
+        if (_isMounted() && _isCurrentApply(generation)) {
+          _setPhase(SingboxConfigCoordinatorPhase.connected);
+        }
         await _cleanupAfterConfirmedApply(
           build,
           currentPaths,
@@ -699,8 +707,12 @@ class SingboxConfigCoordinator {
       if (!result.success) {
         await preparedConfigTransaction?.rollback();
         preparedConfigTransaction = null;
-        _setPhase(SingboxConfigCoordinatorPhase.failed);
-        _showRuntimeFailure(timedOut: result.timedOut);
+        if (await _restorePhaseAfterRejectedConfig(
+          generation,
+          wasConnected: false,
+        )) {
+          _showRuntimeFailure(timedOut: result.timedOut);
+        }
         return _recordApplyResult(
           SingboxConfigApplyResult(
             status: SingboxConfigApplyStatus.failed,
@@ -710,14 +722,12 @@ class SingboxConfigCoordinator {
           ),
         );
       }
-      if (result.policy == RuntimeApplyPolicy.safeCoreRestart) {
-        _setPhase(SingboxConfigCoordinatorPhase.connected);
-        if (result.recovered) {
-          AppLogStore.info(
-            'runtime',
-            'safe core restart recovered with one full service restart',
-          );
-        }
+      if (result.policy == RuntimeApplyPolicy.safeCoreRestart &&
+          result.recovered) {
+        AppLogStore.info(
+          'runtime',
+          'safe core restart recovered with one full service restart',
+        );
       }
       unawaited(
         Future<void>.delayed(
@@ -739,8 +749,10 @@ class SingboxConfigCoordinator {
         'sing-box',
         'Failed to apply config: $error\n$stackTrace',
       );
-      if (_isMounted()) {
-        _setPhase(SingboxConfigCoordinatorPhase.failed);
+      if (await _restorePhaseAfterRejectedConfig(
+        generation,
+        wasConnected: false,
+      )) {
         _showRuntimeFailure(timedOut: false);
       }
       return _recordApplyResult(
@@ -842,10 +854,12 @@ class SingboxConfigCoordinator {
     }
   }
 
-  Future<SingboxConfigBuildResult> buildRoutingPreviewConfig() =>
-      buildSingboxConfigInBackground(
-        _currentSingboxConfigBuildInput(returnConfig: true),
-      );
+  Future<SingboxConfigBuildResult> buildRoutingPreviewConfig() async {
+    await _ensureConfigDataReady?.call();
+    return buildSingboxConfigInBackground(
+      _currentSingboxConfigBuildInput(returnConfig: true),
+    );
+  }
 
   Future<ProbeConfigBuildResult?> buildProbeConfig({
     bool validateConfig = true,
@@ -865,6 +879,10 @@ class SingboxConfigCoordinator {
       return null;
     }
     final generation = ++_singboxConfigBuildGeneration;
+    await _ensureConfigDataReady?.call();
+    if (!_isMounted() || generation != _singboxConfigBuildGeneration) {
+      return null;
+    }
     final rejectedByCore = <String, String>{};
     SingboxConfigBuildInput probeInput({required bool returnConfig}) =>
         _currentSingboxConfigBuildInput(
@@ -966,6 +984,11 @@ class SingboxConfigCoordinator {
       return null;
     }
     final generation = ++_singboxConfigBuildGeneration;
+    await _ensureConfigDataReady?.call();
+    if (!_isMounted() ||
+        (dropStale && generation != _singboxConfigBuildGeneration)) {
+      return null;
+    }
     final configPath = prepareConfig ? await ensureSingboxConfigPath() : null;
     if (!_isMounted()) {
       return null;

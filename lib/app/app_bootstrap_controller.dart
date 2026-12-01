@@ -219,10 +219,8 @@ class AppBootstrapController {
 
   /// Reads status data for the routing settings UI.
   ///
-  /// These file-system checks are intentionally kept out of the critical
-  /// bootstrap path even when the corresponding feature is enabled. The
-  /// config builder reads the persisted settings and rule-set services
-  /// directly; a status only changes what the UI displays.
+  /// These file-system checks are kept out of the first frame. When ad
+  /// blocking is enabled, config preparation waits for its installed paths.
   Future<BootstrapDeferredStatuses> loadDeferredStatuses({
     bool includeAdBlock = true,
     bool includeRussiaRouteData = true,

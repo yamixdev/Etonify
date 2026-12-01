@@ -40,6 +40,9 @@ import java.util.concurrent.atomic.AtomicReference
 object SingboxController {
     private const val TAG = "MeowSingbox"
     private const val STATUS_EVENT_THROTTLE_MS = 1_000L
+    // New cores opt into slower status sampling while idle. Older cores
+    // interpret a negative interval as the default one-second interval.
+    private const val ADAPTIVE_STATUS_INTERVAL = -1L
     private const val GROUPS_EVENT_THROTTLE_COOL_MS = 1_500L
     private const val GROUPS_EVENT_THROTTLE_TEST_MS = 250L
     @Volatile private var interactiveUrlTestUntilMs = 0L
@@ -518,6 +521,7 @@ object SingboxController {
                 downlinkTotal = downlinkTotal,
                 trafficAvailable = trafficAvailable,
             )
+            if (!uiForeground || eventSink == null) return
             emitCoalescedStatus(
                 mapOf(
                     "type" to runtimeEventStatus,
@@ -909,12 +913,7 @@ object SingboxController {
                     addCommand(Libbox.CommandLog)
                     addCommand(Libbox.CommandStatus)
                     addCommand(Libbox.CommandURLTest)
-                    // CommandClientOptions carries a Go time.Duration, i.e.
-                    // nanoseconds, not milliseconds. Passing 1_000 here used
-                    // to sample status every microsecond, so the byte delta was
-                    // displayed as a one-second rate and severely understated
-                    // notification traffic while burning needless CPU.
-                    statusInterval = 1_000_000_000L
+                    statusInterval = ADAPTIVE_STATUS_INTERVAL
                 }
                 client = Libbox.newCommandClient(createCommandClientHandler(epoch), options)
                 commandClient = client
@@ -1419,6 +1418,10 @@ object SingboxController {
     }
 
     private fun drainStatusEvent() {
+        if (!uiForeground || eventSink == null) {
+            statusEventScheduled.set(false)
+            return
+        }
         val payload = latestStatusPayload
         if (payload == null || payload == lastEmittedStatusPayload) {
             statusEventScheduled.set(false)

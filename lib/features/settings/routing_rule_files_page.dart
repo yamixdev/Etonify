@@ -22,15 +22,16 @@ class RoutingRuleFilesPage extends StatefulWidget {
     required this.currentStatus,
     required this.onRefresh,
     this.onPrepare,
-    this.onRefreshBundle,
+    this.onCheck,
+    this.loadFiles,
     this.activity,
   });
 
   final RussiaRouteDataStatus currentStatus;
   final Future<RussiaRouteDataStatus> Function() onRefresh;
   final Future<RussiaRouteDataStatus> Function()? onPrepare;
-  final Future<RussiaRouteDataStatus> Function(RussiaRouteBundle)?
-  onRefreshBundle;
+  final Future<RussiaRouteUpdateCheck> Function()? onCheck;
+  final Future<List<RussiaRouteDataFile>> Function()? loadFiles;
   final RussiaRouteUpdateActivity? activity;
 
   @override
@@ -39,7 +40,7 @@ class RoutingRuleFilesPage extends StatefulWidget {
 
 class _RoutingRuleFilesPageState extends State<RoutingRuleFilesPage> {
   static final Uri _sourceUri = Uri.parse(
-    RussiaRouteDataService.sourceRepositoryUrl,
+    '${RussiaRouteDataService.sourceRepositoryUrl}/releases',
   );
 
   late RussiaRouteDataStatus _status;
@@ -49,6 +50,7 @@ class _RoutingRuleFilesPageState extends State<RoutingRuleFilesPage> {
   Timer? _etaTicker;
   bool _busy = false;
   bool _refreshingHere = false;
+  int _filesGeneration = 0;
   RussiaRouteUpdateActivity get _activity =>
       widget.activity ?? RussiaRouteDataService.instance;
 
@@ -97,7 +99,8 @@ class _RoutingRuleFilesPageState extends State<RoutingRuleFilesPage> {
     final service = _activity;
     final wasBusy = _busy;
     setState(() {
-      _progress = service.progress.value;
+      final progress = service.progress.value;
+      if (progress != null || !_refreshingHere) _progress = progress;
       _busy = _refreshingHere || service.isUpdating;
       if (wasBusy && !_busy) {
         _status = widget.currentStatus;
@@ -109,8 +112,11 @@ class _RoutingRuleFilesPageState extends State<RoutingRuleFilesPage> {
   }
 
   Future<void> _loadFiles() async {
-    final files = await RussiaRouteDataService.instance.listInstalledFiles();
-    if (!mounted) return;
+    final generation = ++_filesGeneration;
+    final load =
+        widget.loadFiles ?? RussiaRouteDataService.instance.listInstalledFiles;
+    final files = await load();
+    if (!mounted || generation != _filesGeneration) return;
     setState(() => _files = files);
   }
 
@@ -130,31 +136,47 @@ class _RoutingRuleFilesPageState extends State<RoutingRuleFilesPage> {
 
   Future<void> _refresh({
     bool initialPreparation = false,
-    RussiaRouteBundle? bundle,
+    bool checkOnly = false,
   }) async {
     if (_busy) return;
     _operationStartedAt = DateTime.now();
     _etaTicker?.cancel();
-    _etaTicker = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted && _busy) {
-        setState(() {});
-      }
-    });
+    if (!checkOnly) {
+      _etaTicker = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (mounted && (_progress?.totalBytes ?? 0) > 0) {
+          setState(() {});
+        }
+      });
+    }
     setState(() {
       _refreshingHere = true;
       _busy = true;
+      _progress = const RussiaRouteUpdateProgress(
+        stage: RussiaRouteUpdateStage.checking,
+      );
     });
     try {
-      final refreshBundle = widget.onRefreshBundle;
       final prepare = widget.onPrepare;
-      final status = initialPreparation && prepare != null
+      final status = checkOnly
+          ? (await (widget.onCheck ??
+                    RussiaRouteDataService.instance.checkForUpdate)())
+                .status
+          : initialPreparation && prepare != null
           ? await prepare()
-          : bundle != null && refreshBundle != null
-          ? await refreshBundle(bundle)
           : await widget.onRefresh();
       if (!mounted) return;
       setState(() => _status = status);
-      await _loadFiles();
+      if (!checkOnly) await _loadFiles();
+      if (mounted &&
+          !checkOnly &&
+          !initialPreparation &&
+          status.bundles.values.any((bundle) => bundle.updateFailed)) {
+        AppNotice.show(
+          context,
+          AppLocalizations.of(context).routingRuleFilesPartialUpdate,
+          tone: AppNoticeTone.warning,
+        );
+      }
     } catch (error) {
       if (mounted && !initialPreparation) {
         AppNotice.show(
@@ -241,9 +263,20 @@ class _RoutingRuleFilesPageState extends State<RoutingRuleFilesPage> {
       0,
       (total, file) => total + file.sizeBytes,
     );
+    final bundleCount = RussiaRouteBundle.values.length;
+    final availableBundles = RussiaRouteBundle.values
+        .where((bundle) => _status.bundleStatus(bundle).available)
+        .length;
+    final stage = _progress?.stage;
 
     return ProgressiveBlurScaffold(
-      appBar: AppBar(title: Text(l10n.routingRuleFilesTitle)),
+      appBar: AppBar(
+        title: FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: AlignmentDirectional.centerStart,
+          child: Text(l10n.routingRuleFilesTitle),
+        ),
+      ),
       body: Theme(
         data: settingsTileTheme(context),
         child: ListView(
@@ -265,10 +298,19 @@ class _RoutingRuleFilesPageState extends State<RoutingRuleFilesPage> {
                   ),
                   title: Text(
                     _busy
-                        ? _stageLabel(l10n, _progress?.stage)
-                        : _status.available
+                        ? _stageLabel(
+                            l10n,
+                            stage == RussiaRouteUpdateStage.complete &&
+                                    _refreshingHere
+                                ? RussiaRouteUpdateStage.activating
+                                : stage,
+                          )
+                        : availableBundles == bundleCount
                         ? l10n.routingRuleFilesReadyTitle
-                        : l10n.routingRuleFilesPreparingTitle,
+                        : l10n.routingRuleFilesBundleCount(
+                            availableBundles,
+                            bundleCount,
+                          ),
                   ),
                   subtitle: Padding(
                     padding: const EdgeInsets.only(top: 4),
@@ -278,9 +320,9 @@ class _RoutingRuleFilesPageState extends State<RoutingRuleFilesPage> {
                         Text(
                           _busy
                               ? _progressText(l10n)
-                              : _status.available
+                              : availableBundles == bundleCount
                               ? l10n.routingRuleFilesReadySubtitle
-                              : l10n.routingRuleFilesPreparingSubtitle,
+                              : l10n.routingRuleFilesMissingBundlesHint,
                         ),
                         if (_busy) ...[
                           const Gap(10),
@@ -301,6 +343,28 @@ class _RoutingRuleFilesPageState extends State<RoutingRuleFilesPage> {
                     ),
                   ),
                 ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      FilledButton.icon(
+                        onPressed: _busy ? null : _refresh,
+                        icon: _busy
+                            ? const AppLoadingIndicator.compact()
+                            : const Icon(Icons.download_rounded),
+                        label: Text(l10n.routingRuleFilesUpdateAction),
+                      ),
+                      TextButton(
+                        onPressed: _busy
+                            ? null
+                            : () => _refresh(checkOnly: true),
+                        child: Text(l10n.routingRuleFilesCheckAction),
+                      ),
+                    ],
+                  ),
+                ),
                 _RouteMetadataTile(
                   icon: Icons.source_rounded,
                   label: l10n.routingRuleFilesSourceTitle,
@@ -312,7 +376,23 @@ class _RoutingRuleFilesPageState extends State<RoutingRuleFilesPage> {
                 _RouteMetadataTile(
                   icon: Icons.event_rounded,
                   label: l10n.routingRuleFilesVersionTitle,
-                  value: _formatRouteVersion(_status.versionTag),
+                  value: _status.available
+                      ? _formatRouteVersion(_status.versionTag)
+                      : '—',
+                ),
+                _RouteMetadataTile(
+                  icon: Icons.new_releases_outlined,
+                  label: l10n.routingRuleFilesLatestVersionTitle,
+                  value: switch (_status.latestReleaseTag) {
+                    final tag? =>
+                      parseRussiaRouteVersionTimestamp(tag) == null &&
+                              _status.latestReleasePublishedAt != null
+                          ? MaterialLocalizations.of(context).formatMediumDate(
+                              _status.latestReleasePublishedAt!.toLocal(),
+                            )
+                          : _formatRouteVersion(tag),
+                    null => '—',
+                  },
                 ),
                 _RouteMetadataTile(
                   icon: Icons.inventory_2_outlined,
@@ -324,27 +404,6 @@ class _RoutingRuleFilesPageState extends State<RoutingRuleFilesPage> {
                   label: l10n.routingRuleFilesTotalSizeTitle,
                   value: formatRuleSetBytes(totalSizeBytes),
                 ),
-                ListTile(
-                  enabled: !_busy,
-                  onTap: _busy ? null : _refresh,
-                  leading: SettingsLeadingIcon(
-                    icon: Icons.refresh_rounded,
-                    color: cs.primary,
-                    size: 36,
-                    iconSize: 18,
-                  ),
-                  title: Text(
-                    _busy
-                        ? l10n.routingRuleFilesUpdatingAction
-                        : l10n.routingRuleFilesUpdateAction,
-                  ),
-                  trailing: _busy
-                      ? const AppLoadingIndicator.compact()
-                      : Icon(
-                          Icons.chevron_right_rounded,
-                          color: cs.onSurfaceVariant,
-                        ),
-                ),
               ],
             ),
             const Gap(settingsIslandGap),
@@ -355,17 +414,6 @@ class _RoutingRuleFilesPageState extends State<RoutingRuleFilesPage> {
               ],
             ),
             const Gap(settingsSectionGap),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              child: Text(
-                l10n.routingRuleFilesListTitle,
-                style: theme.textTheme.titleSmall?.copyWith(
-                  color: cs.onSurfaceVariant,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-            const Gap(settingsSectionLabelGap),
             if (_files.isEmpty)
               Card(
                 margin: EdgeInsets.zero,
@@ -376,11 +424,15 @@ class _RoutingRuleFilesPageState extends State<RoutingRuleFilesPage> {
                 ),
               )
             else
-              SettingsTileGroup(
-                dividerIndent: 64,
-                children: [
-                  for (final file in _files) _RoutingRuleFileTile(file: file),
-                ],
+              Card(
+                margin: EdgeInsets.zero,
+                clipBehavior: Clip.antiAlias,
+                child: ExpansionTile(
+                  title: Text(l10n.routingRuleFilesListTitle),
+                  children: [
+                    for (final file in _files) _RoutingRuleFileTile(file: file),
+                  ],
+                ),
               ),
           ],
         ),
@@ -406,17 +458,7 @@ class _RoutingRuleFilesPageState extends State<RoutingRuleFilesPage> {
         MaterialLocalizations.of(context).formatMediumDate(date),
       _ => l10n.trafficRuleDataReady,
     };
-    return ListTile(
-      title: Text(title),
-      subtitle: Text(detail),
-      trailing: widget.onRefreshBundle == null
-          ? null
-          : IconButton(
-              tooltip: l10n.trafficRuleDataUpdateBundle(title),
-              onPressed: _busy ? null : () => _refresh(bundle: bundle),
-              icon: const Icon(Icons.refresh_rounded),
-            ),
-    );
+    return ListTile(title: Text(title), subtitle: Text(detail));
   }
 }
 
@@ -441,6 +483,31 @@ class _RouteMetadataTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
+    final stacked =
+        MediaQuery.sizeOf(context).width < 380 ||
+        MediaQuery.textScalerOf(context).scale(14) > 22;
+    final valueRow = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Flexible(
+          child: Text(
+            value,
+            maxLines: stacked ? 2 : 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: stacked ? TextAlign.start : TextAlign.end,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: onTap == null ? cs.onSurface : cs.primary,
+              fontWeight: FontWeight.w600,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ),
+        if (trailingIcon case final icon?) ...[
+          const Gap(6),
+          Icon(icon, size: 18, color: cs.primary),
+        ],
+      ],
+    );
     return Semantics(
       link: link,
       button: onTap != null && !link,
@@ -460,33 +527,15 @@ class _RouteMetadataTile extends StatelessWidget {
             fontWeight: FontWeight.w600,
           ),
         ),
-        trailing: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxWidth: MediaQuery.sizeOf(context).width * .48,
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Flexible(
-                child: Text(
-                  value,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.end,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: onTap == null ? cs.onSurface : cs.primary,
-                    fontWeight: FontWeight.w600,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
+        subtitle: stacked ? valueRow : null,
+        trailing: stacked
+            ? null
+            : ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: MediaQuery.sizeOf(context).width * .48,
                 ),
+                child: valueRow,
               ),
-              if (trailingIcon case final icon?) ...[
-                const Gap(6),
-                Icon(icon, size: 18, color: cs.primary),
-              ],
-            ],
-          ),
-        ),
       ),
     );
   }

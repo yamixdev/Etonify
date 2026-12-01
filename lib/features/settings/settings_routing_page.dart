@@ -148,7 +148,6 @@ class _SettingsRoutingPageState extends ConsumerState<SettingsRoutingPage> {
               onRefresh: commands.refreshRoutingRuleData,
               onPrepare: () =>
                   commands.prepareTrafficRuleData(TrafficRulePreset.none),
-              onRefreshBundle: commands.refreshRoutingRuleBundle,
             );
           },
         ),

@@ -103,6 +103,8 @@ class RussiaRouteDataStatus {
     required this.versionTag,
     this.sourceKind = RussiaRouteDataService.sourceKindBundled,
     this.releaseTag,
+    this.latestReleaseTag,
+    this.latestReleasePublishedAt,
     this.packageSha256,
     this.assetSizeBytes,
     this.verifiedAtMillis,
@@ -134,6 +136,8 @@ class RussiaRouteDataStatus {
       versionTag = RussiaRouteDataService.bundledTag,
       sourceKind = RussiaRouteDataService.sourceKindBundled,
       releaseTag = null,
+      latestReleaseTag = null,
+      latestReleasePublishedAt = null,
       packageSha256 = null,
       assetSizeBytes = null,
       verifiedAtMillis = null,
@@ -163,6 +167,8 @@ class RussiaRouteDataStatus {
   final String versionTag;
   final String sourceKind;
   final String? releaseTag;
+  final String? latestReleaseTag;
+  final DateTime? latestReleasePublishedAt;
   final String? packageSha256;
   final int? assetSizeBytes;
   final int? verifiedAtMillis;
@@ -624,6 +630,10 @@ class RussiaRouteDataService implements RussiaRouteUpdateActivity {
       sourceName: metadata['sourceName']?.toString() ?? sourceName,
       versionTag: metadata['versionTag']?.toString() ?? bundledTag,
       sourceKind: metadata['sourceKind']?.toString() ?? sourceKindBundled,
+      latestReleaseTag: metadata['latestReleaseTag']?.toString(),
+      latestReleasePublishedAt: DateTime.tryParse(
+        metadata['latestReleasePublishedAt']?.toString() ?? '',
+      ),
       releaseTag: metadata['releaseTag']?.toString(),
       packageSha256: packageSha256,
       assetSizeBytes: _metadataTimestamp(metadata, 'assetSizeBytes'),
@@ -998,27 +1008,27 @@ class RussiaRouteDataService implements RussiaRouteUpdateActivity {
   );
 
   Future<RussiaRouteUpdateCheck> checkForUpdate() async {
-    final latest = await _fetchLatestRunetFreedomRelease();
+    late final _RunetFreedomReleaseAsset latest;
     var updateAvailable = true;
     final status = await _runUpdate(
       bundles: const {},
       force: false,
       bundledOnly: true,
       update: () async {
+        latest = await _fetchLatestRunetFreedomRelease();
         final current = await _loadStatus();
         updateAvailable =
             !current.available ||
             current.sourceKind != sourceKindLive ||
-            current.releaseTag != latest.tagName;
-        if (updateAvailable) return current;
+            current.releaseTag != latest.tagName ||
+            (latest.sha256 != null && latest.sha256 != current.packageSha256);
         final paths = await _storagePaths();
         final metadata = await _readMetadata(paths);
-        metadata['lastUpdateCheckAtMillis'] =
-            DateTime.now().millisecondsSinceEpoch;
-        _setBundleMetadata(metadata, RussiaRouteBundle.runetFreedom, {
-          ..._bundleMetadata(metadata, RussiaRouteBundle.runetFreedom),
-          'updateFailed': false,
-        });
+        _recordLatestRelease(metadata, latest);
+        if (!updateAvailable) {
+          metadata['lastUpdateCheckAtMillis'] =
+              DateTime.now().millisecondsSinceEpoch;
+        }
         await _writeMetadata(paths, metadata);
         return _loadStatus();
       },
@@ -1109,6 +1119,7 @@ class RussiaRouteDataService implements RussiaRouteUpdateActivity {
     final metadata = await _readMetadata(paths);
     final compiledDirectory = _newCompiledDirectory();
     final downloadedCategories = <String, _DownloadedCategory>{};
+    var changed = false;
 
     for (final bundle in RussiaRouteBundle.values) {
       if (!bundles.contains(bundle)) continue;
@@ -1122,25 +1133,29 @@ class RussiaRouteDataService implements RussiaRouteUpdateActivity {
       }
 
       final next = Map<String, dynamic>.from(metadata);
+      changed = true;
       try {
         if (bundle == RussiaRouteBundle.runetFreedom) {
-          await _refreshRunetPackage(paths, next, status, force: force);
+          await _refreshRunetPackage(paths, next, status);
         } else {
           await _refreshCompiledBundle(
             paths,
             next,
             bundle,
             directory: compiledDirectory,
-            force: force,
             downloadedCategories: downloadedCategories,
           );
         }
-        _emitProgress(RussiaRouteUpdateStage.activating);
-        await _writeMetadata(paths, next);
         metadata.addAll(next);
       } catch (error) {
         debugPrint('Routing rules update failed for ${bundle.name}: $error');
         try {
+          if (bundle == RussiaRouteBundle.runetFreedom &&
+              next['latestReleaseTag'] != null) {
+            metadata['latestReleaseTag'] = next['latestReleaseTag'];
+            metadata['latestReleasePublishedAt'] =
+                next['latestReleasePublishedAt'];
+          }
           if (bundle == RussiaRouteBundle.runetFreedom && !status.available) {
             await _installBundledFallback(paths, metadata);
           }
@@ -1148,11 +1163,14 @@ class RussiaRouteDataService implements RussiaRouteUpdateActivity {
             ..._bundleMetadata(metadata, bundle),
             'updateFailed': true,
           });
-          await _writeMetadata(paths, metadata);
         } catch (fallbackError) {
           debugPrint('Could not save routing update status: $fallbackError');
         }
       }
+    }
+    if (changed) {
+      _emitProgress(RussiaRouteUpdateStage.activating);
+      await _writeMetadata(paths, metadata);
     }
     final result = await _loadStatus();
     _emitProgress(RussiaRouteUpdateStage.complete);
@@ -1162,17 +1180,17 @@ class RussiaRouteDataService implements RussiaRouteUpdateActivity {
   Future<void> _refreshRunetPackage(
     _RussiaRouteStoragePaths paths,
     Map<String, dynamic> metadata,
-    RussiaRouteDataStatus current, {
-    required bool force,
-  }) async {
+    RussiaRouteDataStatus current,
+  ) async {
     _emitProgress(RussiaRouteUpdateStage.checking, isRetryingWithoutVpn: false);
     final release = await _fetchLatestRunetFreedomRelease();
     final now = DateTime.now().millisecondsSinceEpoch;
     final previous = _bundleMetadata(metadata, RussiaRouteBundle.runetFreedom);
-    if (!force &&
-        current.available &&
+    _recordLatestRelease(metadata, release);
+    if (current.available &&
         current.sourceKind == sourceKindLive &&
-        current.releaseTag == release.tagName) {
+        current.releaseTag == release.tagName &&
+        (release.sha256 == null || current.packageSha256 == release.sha256)) {
       _setBundleMetadata(metadata, RussiaRouteBundle.runetFreedom, {
         ...previous,
         'updateFailed': false,
@@ -1193,10 +1211,14 @@ class RussiaRouteDataService implements RussiaRouteUpdateActivity {
     );
     _emitProgress(RussiaRouteUpdateStage.extractingPackage);
     final prepared = await _prepareRoutePackageArchiveInBackground(bytes);
+    if (release.sha256 != null && release.sha256 != prepared.sha256) {
+      throw const FormatException('RunetFreedom archive checksum mismatch');
+    }
     _validateRoutePackageFiles(prepared.files);
     final unchanged =
         current.available &&
-        await _installedPackageMatches(current, prepared.files);
+        (current.packageSha256 == prepared.sha256 ||
+            await _installedPackageMatches(current, prepared.files));
 
     if (!unchanged) {
       final directory = 'runetfreedom-${DateTime.now().microsecondsSinceEpoch}';
@@ -1282,12 +1304,20 @@ class RussiaRouteDataService implements RussiaRouteUpdateActivity {
     });
   }
 
+  void _recordLatestRelease(
+    Map<String, dynamic> metadata,
+    _RunetFreedomReleaseAsset release,
+  ) {
+    metadata['latestReleaseTag'] = release.tagName;
+    metadata['latestReleasePublishedAt'] = release.publishedAt
+        ?.toIso8601String();
+  }
+
   Future<void> _refreshCompiledBundle(
     _RussiaRouteStoragePaths paths,
     Map<String, dynamic> metadata,
     RussiaRouteBundle bundle, {
     required String directory,
-    required bool force,
     required Map<String, _DownloadedCategory> downloadedCategories,
   }) async {
     final downloaded = await _downloadDomainListCommunityCategories(
@@ -1297,7 +1327,6 @@ class RussiaRouteDataService implements RussiaRouteUpdateActivity {
         metadata['domainListCommunityMetadata'],
       ),
       downloadedCategories: downloadedCategories,
-      force: force,
     );
     final previous = _bundleMetadata(metadata, bundle);
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -1369,14 +1398,18 @@ class RussiaRouteDataService implements RussiaRouteUpdateActivity {
       metadata['domainListCommunityMetadata'],
     );
     for (final entry in downloaded.metadata.entries) {
+      if (!downloadedCategories[entry.key]!.needsWrite) continue;
       final cacheFile = _categoryCacheFile(
         paths.domainListCommunitySourceDirectoryPath,
         entry.key,
       );
       final content = utf8.encode(categories[entry.key]!);
-      if (!await _fileMatches(cacheFile, content)) {
-        await _writeAtomically(cacheFile.path, content);
-      }
+      await _writeAtomically(cacheFile.path, content);
+      downloadedCategories[entry.key] = _DownloadedCategory(
+        content: categories[entry.key]!,
+        metadata: entry.value,
+        needsWrite: false,
+      );
     }
     final combined = {...categoryMetadata, ...downloaded.metadata};
     metadata['domainListCommunityCategoryCount'] = combined.length;
@@ -1462,6 +1495,13 @@ class RussiaRouteDataService implements RussiaRouteUpdateActivity {
         tagName: tagName,
         assetUrl: url,
         assetSizeBytes: int.tryParse(asset['size']?.toString() ?? ''),
+        publishedAt: DateTime.tryParse(
+          decoded['published_at']?.toString() ?? '',
+        ),
+        sha256: RegExp(r'^sha256:([a-fA-F0-9]{64})$')
+            .firstMatch(asset['digest']?.toString() ?? '')
+            ?.group(1)
+            ?.toLowerCase(),
       );
     }
     throw const FormatException('runetfreedom sing-box.zip asset not found');
@@ -1624,9 +1664,10 @@ class RussiaRouteDataService implements RussiaRouteUpdateActivity {
     Map<String, Uint8List> files,
   ) async {
     _validateRoutePackageFiles(files);
-    for (final entry in _releaseZipEntries.entries) {
-      await _writeAtomically('$directory/${entry.key}', files[entry.value]!);
-    }
+    await Future.wait([
+      for (final entry in _releaseZipEntries.entries)
+        _writeAtomically('$directory/${entry.key}', files[entry.value]!),
+    ]);
   }
 
   static void _validateRoutePackageFiles(Map<String, Uint8List> files) {
@@ -1650,29 +1691,39 @@ class RussiaRouteDataService implements RussiaRouteUpdateActivity {
     required String sourceDirectoryPath,
     required Map<String, RussiaRouteCategoryMetadata> previousMetadata,
     required Map<String, _DownloadedCategory> downloadedCategories,
-    required bool force,
   }) async {
     final categoryFiles = <String, String>{};
     final metadata = <String, RussiaRouteCategoryMetadata>{};
-    final pending = [..._rootCategoriesFor(bundle)];
+    final pending = {..._rootCategoriesFor(bundle)};
     _emitProgress(
       RussiaRouteUpdateStage.downloadingCategories,
       isRetryingWithoutVpn: false,
     );
     while (pending.isNotEmpty) {
-      final category = pending.removeLast();
-      if (categoryFiles.containsKey(category)) continue;
-      final downloaded = downloadedCategories[category] ??=
-          await _downloadDomainListCommunityCategory(
-            category: category,
-            sourceDirectoryPath: sourceDirectoryPath,
-            previousMetadata: previousMetadata[category],
-            force: force,
-          );
-      final content = downloaded.content;
-      categoryFiles[category] = content;
-      metadata[category] = downloaded.metadata;
-      pending.addAll(_extractIncludedCategories(content));
+      final batch = pending.take(4).toList(growable: false);
+      pending.removeAll(batch);
+      await Future.wait([
+        for (final category in batch)
+          () async {
+            downloadedCategories[category] ??=
+                await _downloadDomainListCommunityCategory(
+                  category: category,
+                  sourceDirectoryPath: sourceDirectoryPath,
+                  previousMetadata: previousMetadata[category],
+                );
+          }(),
+      ]);
+      for (final category in batch) {
+        final downloaded = downloadedCategories[category]!;
+        categoryFiles[category] = downloaded.content;
+        metadata[category] = downloaded.metadata;
+        pending.addAll(
+          _extractIncludedCategories(
+            downloaded.content,
+          ).where((include) => !categoryFiles.containsKey(include)),
+        );
+      }
+      pending.removeAll(batch);
       _emitProgress(
         RussiaRouteUpdateStage.downloadingCategories,
         completedItems: categoryFiles.length,
@@ -1699,12 +1750,11 @@ class RussiaRouteDataService implements RussiaRouteUpdateActivity {
     required String category,
     required String sourceDirectoryPath,
     required RussiaRouteCategoryMetadata? previousMetadata,
-    required bool force,
   }) async {
     final uri = Uri.parse('$_domainListCommunityRawBaseUrl/$category');
     final cacheFile = _categoryCacheFile(sourceDirectoryPath, category);
     final headers = <String, String>{'Accept': 'text/plain,*/*'};
-    if (!force && cacheFile.existsSync()) {
+    if (cacheFile.existsSync()) {
       final etag = previousMetadata?.etag;
       if (etag != null && etag.isNotEmpty) {
         headers['If-None-Match'] = etag;
@@ -1737,6 +1787,7 @@ class RussiaRouteDataService implements RussiaRouteUpdateActivity {
       return _DownloadedCategory(
         content: await cacheFile.readAsString(),
         metadata: previousMetadata ?? const RussiaRouteCategoryMetadata(),
+        needsWrite: false,
       );
     }
     final bytes = response.bytes ?? Uint8List(0);
@@ -1748,6 +1799,7 @@ class RussiaRouteDataService implements RussiaRouteUpdateActivity {
     final nowMillis = DateTime.now().millisecondsSinceEpoch;
     return _DownloadedCategory(
       content: content,
+      needsWrite: changed,
       metadata: RussiaRouteCategoryMetadata(
         etag: response.headers[HttpHeaders.etagHeader],
         lastModified: response.headers[HttpHeaders.lastModifiedHeader],
@@ -1861,11 +1913,15 @@ class _RunetFreedomReleaseAsset {
     required this.tagName,
     required this.assetUrl,
     required this.assetSizeBytes,
+    this.publishedAt,
+    this.sha256,
   });
 
   final String tagName;
   final Uri assetUrl;
   final int? assetSizeBytes;
+  final DateTime? publishedAt;
+  final String? sha256;
 }
 
 class _InstalledRoutePackageInfo {
@@ -1899,10 +1955,15 @@ class _DownloadedDomainListCommunity {
 }
 
 class _DownloadedCategory {
-  const _DownloadedCategory({required this.content, required this.metadata});
+  const _DownloadedCategory({
+    required this.content,
+    required this.metadata,
+    required this.needsWrite,
+  });
 
   final String content;
   final RussiaRouteCategoryMetadata metadata;
+  final bool needsWrite;
 }
 
 Map<String, RussiaRouteCategoryMetadata> _categoryMetadataFromJson(

@@ -69,8 +69,37 @@ class NetworkHandoverRecoveryTest {
         assertTrue(recovery.takeProbe(wifi, wifi, retry = false))
         assertTrue(recovery.takeProbe(wifi, wifi, retry = false, wakeAt = 30_000L))
         assertFalse(recovery.takeProbe(wifi, wifi, retry = false, wakeAt = 30_000L))
+        assertFalse(recovery.takeProbe(wifi, wifi, retry = false, wakeAt = 30_300L))
+        assertTrue(recovery.takeProbe(wifi, wifi, retry = true, wakeAt = 30_000L))
         assertTrue(recovery.takeProbe(wifi, wifi, retry = false, wakeAt = 90_000L))
         assertFalse(recovery.takeProbe(wifi, wifi.copy(selection = 3L), retry = true, wakeAt = 90_000L))
+    }
+
+    @Test fun `a confirmed wake failure can reset the same interface once before retry`() {
+        val recovery = NetworkHandoverRecovery()
+        val wake = 30_000L
+        var resets = 0
+        fun reset(
+            current: NetworkRecoveryContext = wifi,
+            wakeAt: Long? = wake,
+            retry: Boolean = false,
+            outcome: NetworkHandoverProbeOutcome = NetworkHandoverProbeOutcome.UNHEALTHY,
+        ) = recovery.resetAfterWakeFailure(wifi, current, wakeAt, retry, outcome) { resets++ }
+
+        assertTrue(recovery.resetIfChanged(wifi, wifi) {})
+        assertTrue(recovery.takeProbe(wifi, wifi, retry = false, wakeAt = wake))
+        assertFalse(reset(wakeAt = null))
+        assertFalse(reset(outcome = NetworkHandoverProbeOutcome.INCONCLUSIVE))
+        assertFalse(reset(outcome = NetworkHandoverProbeOutcome.HEALTHY))
+        assertFalse(reset(current = wifi.copy(selection = 3L)))
+        assertFalse(reset(current = wifi.copy(externalStop = 1L)))
+        assertFalse(reset(retry = true))
+        assertTrue(reset())
+        assertFalse(reset())
+        assertTrue(recovery.takeProbe(wifi, wifi, retry = false, wakeAt = 90_000L))
+        assertFalse(reset())
+        assertTrue(reset(wakeAt = 90_000L))
+        assertEquals(2, resets)
     }
 
     @Test fun `stopped or unidentified runtime never attempts recovery`() {

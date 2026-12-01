@@ -1140,6 +1140,79 @@ void main() {
       'streamSettings': streamSettings,
     };
 
+    test('ignores an unavailable matcher covered by the same next route', () {
+      final result = SubscriptionParser.parse(
+        jsonEncode({
+          'outbounds': [outbound('proxy', {})],
+          'routing': {
+            'rules': [
+              {
+                'domain': ['geosite:provider-data'],
+                'outboundTag': 'proxy',
+              },
+              {'network': 'tcp,udp', 'outboundTag': 'proxy'},
+            ],
+          },
+        }),
+      );
+      expect(result.warnings, isEmpty);
+      final config = result.groups.single.config;
+      expect(config['_xray_profile_rules'], [
+        {'outbound': 'proxy'},
+      ]);
+    });
+
+    test('imports dotless domain rules and Xray leastLoad defaults', () {
+      final result = SubscriptionParser.parse(
+        jsonEncode({
+          'outbounds': [outbound('proxy', {})],
+          'routing': {
+            'rules': [
+              {
+                'domain': ['dotless:', 'dotless:local'],
+                'balancerTag': 'auto',
+              },
+            ],
+            'balancers': [
+              {
+                'tag': 'auto',
+                'selector': ['proxy'],
+                'strategy': {
+                  'type': 'leastLoad',
+                  'settings': {
+                    'baselines': ['0s', '1s', '500ms', '2s'],
+                    'expected': -1,
+                    'maxRTT': '+.5s',
+                    'tolerance': 1.5,
+                  },
+                },
+              },
+            ],
+          },
+        }),
+      );
+      expect(result.warnings, isEmpty);
+      final profile = result.groups.singleWhere(
+        (group) => group.type == 'profile',
+      );
+      expect(profile.config['_xray_profile_rules'], [
+        {
+          'domain_regex': [r'^[^.]*$', r'^[^.]*local[^.]*$'],
+          'outbound': 'auto',
+          '_balancer': true,
+        },
+      ]);
+      final balancer = result.groups.singleWhere(
+        (group) => group.type == 'leastload',
+      );
+      expect(balancer.config['_xray_balancer_options'], {
+        'baselines': ['1s', '2s'],
+        'expected': 0,
+        'max_rtt': '+.5s',
+        'tolerance': 1.0,
+      });
+    });
+
     test('accepts an empty dialerProxy without creating a detour', () {
       final result = SubscriptionParser.parse(
         jsonEncode({
@@ -1195,6 +1268,50 @@ void main() {
       );
       expect(result.warnings, hasLength(2));
     });
+
+    test(
+      'converts Xray Hysteria2 Salamander and BBR without losing authentication',
+      () {
+        Map<String, dynamic> hysteria(String tag, Map<String, dynamic> mask) =>
+            {
+              'tag': tag,
+              'protocol': 'hysteria',
+              'settings': {'address': '$tag.example', 'port': 443},
+              'streamSettings': {
+                'network': 'hysteria',
+                'security': 'tls',
+                'hysteriaSettings': {'version': 2, 'auth': 'node-auth'},
+                'finalmask': {
+                  'quicParams': {'congestion': 'bbr', 'debug': false},
+                  'udp': [
+                    {'type': 'salamander', 'settings': mask},
+                  ],
+                },
+              },
+            };
+        final result = SubscriptionParser.parse(
+          jsonEncode({
+            'outbounds': [
+              hysteria('plain', {'password': 'mask-password'}),
+              hysteria('padded', {
+                'password': 'mask-password',
+                'packetSize': '80-150',
+              }),
+            ],
+          }),
+        );
+        expect(result.outbounds.single['obfs'], {
+          'type': 'salamander',
+          'password': 'mask-password',
+        });
+        expect(result.outbounds.single['password'], 'node-auth');
+        expect(result.outbounds.single['bbr_profile'], 'standard');
+        expect(
+          result.warnings.single,
+          contains('Xray finalmask is unsupported'),
+        );
+      },
+    );
 
     test('uses the nonempty REALITY password in preference to publicKey', () {
       const newKey = 'thwa3P0vSbbPNr0n94LqAzpFJGwTX3bpIlTyrIis7S8';

@@ -58,8 +58,6 @@ class AppSettingsCommands {
   DownloadAdBlockRuleSetCommand? _downloadAdBlockRuleSet;
   DeleteAdBlockRuleSetCommand? _deleteAdBlockRuleSet;
   RefreshRoutingRuleDataCommand? _refreshRoutingRuleData;
-  Future<RussiaRouteDataStatus> Function(RussiaRouteBundle)?
-  _refreshRoutingRuleBundle;
   SetTrafficRulePresetCommand? _setTrafficRulePreset;
   ValueChanged<List<TrafficRuleOverride>>? _setTrafficRuleOverrides;
   Future<TrafficRoutePreview> Function(String)? _inspectTrafficRoute;
@@ -227,15 +225,12 @@ class AppSettingsCommands {
     ApplySplitRoutingSettingsCommand? applySplitRoutingSettings,
     ValueChanged<List<TrafficRuleOverride>>? setTrafficRuleOverrides,
     Future<TrafficRoutePreview> Function(String)? inspectTrafficRoute,
-    Future<RussiaRouteDataStatus> Function(RussiaRouteBundle)?
-    refreshRoutingRuleBundle,
   }) {
     _setBlockLeaks = setBlockLeaks;
     _setAdBlockEnabled = setAdBlockEnabled;
     _downloadAdBlockRuleSet = downloadAdBlockRuleSet;
     _deleteAdBlockRuleSet = deleteAdBlockRuleSet;
     _refreshRoutingRuleData = refreshRoutingRuleData;
-    _refreshRoutingRuleBundle = refreshRoutingRuleBundle;
     _setTrafficRulePreset = setTrafficRulePreset;
     _setTrafficRuleOverrides = setTrafficRuleOverrides;
     _inspectTrafficRoute = inspectTrafficRoute;
@@ -254,7 +249,6 @@ class AppSettingsCommands {
     _downloadAdBlockRuleSet = null;
     _deleteAdBlockRuleSet = null;
     _refreshRoutingRuleData = null;
-    _refreshRoutingRuleBundle = null;
     _setTrafficRulePreset = null;
     _setTrafficRuleOverrides = null;
     _inspectTrafficRoute = null;
@@ -294,9 +288,6 @@ class AppSettingsCommands {
     }
     return await command();
   }
-
-  Future<RussiaRouteDataStatus> Function(RussiaRouteBundle)?
-  get refreshRoutingRuleBundle => _refreshRoutingRuleBundle;
 
   void setTrafficRulePreset(TrafficRulePreset value) =>
       _setTrafficRulePreset?.call(value);

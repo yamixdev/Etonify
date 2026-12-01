@@ -224,6 +224,8 @@ internal class MeowForegroundNotification(
     private var displayedUplink = 0L
     private var displayedDownlink = 0L
     private val trafficRateWindow = NotificationTrafficRateWindow()
+    private var screenInteractive = true
+    private var lastRenderedTrafficText: String? = null
     private var refreshPending = false
     private var latencyChecking = false
     private var latencyActionGeneration = 0L
@@ -361,9 +363,22 @@ internal class MeowForegroundNotification(
             if (rate != null) {
                 displayedUplink = rate.uplinkBytesPerSecond
                 displayedDownlink = rate.downlinkBytesPerSecond
-                refreshLocked()
+                refreshTrafficLocked()
             }
         }
+    }
+
+    @Synchronized
+    fun setScreenInteractive(value: Boolean) {
+        if (screenInteractive == value) return
+        screenInteractive = value
+        refreshTrafficLocked()
+    }
+
+    private fun refreshTrafficLocked() {
+        if (foregroundStarted && screenInteractive && lifecycleStatus == "Connected" &&
+            presentation.detailed && lastRenderedTrafficText != detailedContent()
+        ) refreshLocked()
     }
 
     fun stopAndClear() {
@@ -400,6 +415,7 @@ internal class MeowForegroundNotification(
         trafficAvailable = false
         displayedUplink = 0L
         displayedDownlink = 0L
+        lastRenderedTrafficText = null
         trafficRateWindow.reset()
         return pendingTimeout
     }
@@ -1340,6 +1356,7 @@ internal class MeowForegroundNotification(
             !showDetails -> presentation.connectedText
             else -> detailedContent()
         }
+        lastRenderedTrafficText = content.takeIf { showDetails }
         val channelId = if (service is MeowProbeService) PROBE_CHANNEL_ID else CHANNEL_ID
         val builder = Notification.Builder(service, channelId)
             .setContentTitle(title)

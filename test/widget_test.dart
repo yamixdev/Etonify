@@ -951,23 +951,29 @@ void main() {
     expect(find.text('Автовыбор · VLESS · TLS'), findsOneWidget);
   });
 
-  testWidgets('group row says how many servers automatic selection contains', (
+  testWidgets('group row shows the proxy count when members can be opened', (
     tester,
   ) async {
     final group = _proxy(
       'group-auto',
       'Автогруппа',
     ).copyWith(isGroup: true, childCount: 12, protocolLabel: 'URLTest · VLESS');
-    await tester.pumpWidget(
-      MaterialApp(
-        locale: const Locale('ru'),
-        supportedLocales: AppLocalizations.supportedLocales,
-        localizationsDelegates: appLocalizationsDelegates,
-        home: Scaffold(
-          body: ProxyTile(proxy: group, selected: false, onTap: () {}),
+    Widget app({required bool canOpenGroup}) => MaterialApp(
+      locale: const Locale('ru'),
+      supportedLocales: AppLocalizations.supportedLocales,
+      localizationsDelegates: appLocalizationsDelegates,
+      home: Scaffold(
+        body: ProxyTile(
+          proxy: group,
+          selected: false,
+          onTap: () {},
+          onOpenGroup: canOpenGroup ? (_) {} : null,
         ),
       ),
     );
+    await tester.pumpWidget(app(canOpenGroup: false));
+    expect(find.text('Автовыбор · 12 прокси'), findsNothing);
+    await tester.pumpWidget(app(canOpenGroup: true));
     expect(find.text('Автовыбор · 12 прокси'), findsOneWidget);
   });
 
@@ -2029,6 +2035,7 @@ void main() {
     );
 
     expect(find.byIcon(FluentIcons.wifi_1_24_regular), findsOneWidget);
+    expect(tester.getSize(find.byType(InkWell)).width, lessThan(220));
 
     await tester.tap(find.byType(InkWell));
     await tester.pump();

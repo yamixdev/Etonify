@@ -53,7 +53,9 @@ extension _ProxyBrowser on _ProxiesPageState {
         : null;
     final group = tag == null
         ? null
-        : widget.proxies.where((p) => p.tag == tag && p.isGroup).firstOrNull;
+        : widget.proxies
+              .where((p) => p.tag == tag && p.isGroup && p.membersSelectable)
+              .firstOrNull;
     if (tag != null &&
         group == null &&
         (widget.loading || !widget.catalogReady)) {
@@ -77,7 +79,9 @@ extension _ProxyBrowser on _ProxiesPageState {
     AppProxySummary? group;
     for (final tag in _browserPath) {
       if (!widget.showGroupMembers) break;
-      final next = items.where((p) => p.tag == tag && p.isGroup).firstOrNull;
+      final next = items
+          .where((p) => p.tag == tag && p.isGroup && p.membersSelectable)
+          .firstOrNull;
       if (next == null) break;
       group = next;
       _browserAncestors[tag] = next;

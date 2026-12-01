@@ -215,8 +215,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
   final _serverConnectionInfo = ValueNotifier(const ServerConnectionInfo());
   bool _trafficDashboardSheetOpen = false;
   late final DeepLinkImportCoordinator _deepLinkImportCoordinator;
-  AdBlockRuleSetStatus _adBlockStatus =
-      const AdBlockRuleSetStatus.unavailable();
+  Future<void>? _adBlockStatusLoad;
   RussiaRouteDataStatus _russiaRouteDataStatus =
       const RussiaRouteDataStatus.unavailable();
   List<Map<String, dynamic>> _installedAppsCache =
@@ -346,6 +345,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
   Timer? _proxyVisualRevisionDebounceTimer;
   int _settingsConfigApplyGeneration = 0;
   int _pendingSettingsConfigApplyGeneration = 0;
+  bool _pendingSettingsFullRestart = false;
 
   VpnRuntimeState get _vpnRuntimeState => ref.read(vpnRuntimeStateProvider);
   AppConnectionPhase get _connectionPhase => _vpnRuntimeState.phase;
@@ -680,7 +680,6 @@ class _MeowClientState extends ConsumerState<MeowClient>
   int get _locationLookupConcurrency => _settings.locationLookupConcurrency;
   bool get _blockLeaks => _settings.blockLeaks;
   bool get _adBlockEnabled => _settings.adBlockEnabled;
-  set _adBlockEnabled(bool value) => _settings.adBlockEnabled = value;
   bool get _useRussiaRouteData => _settings.useRussiaRouteData;
   TrafficRulePreset get _trafficRulePreset => _settings.trafficRulePreset;
   bool get _bypassLocalNetwork => _settings.bypassLocalNetwork;
@@ -1371,14 +1370,20 @@ class _MeowClientState extends ConsumerState<MeowClient>
     required int generation,
     required int networkGeneration,
   }) async {
-    if (!mounted ||
-        !_networkRecovery.isCurrentDecision(generation) ||
-        !_connected ||
-        !_foregroundLifecycleActive ||
-        _runtimeTransitionInProgress) {
-      return;
-    }
-    if (!await _networkInterfaceUsable(reason: 'network_recovery_decision')) {
+    bool isCurrent() =>
+        mounted &&
+        _networkRecovery.isCurrentDecision(generation) &&
+        networkGeneration == _networkInterfaceGeneration &&
+        _connected &&
+        _foregroundLifecycleActive &&
+        !_runtimeTransitionInProgress;
+
+    if (!isCurrent()) return;
+    final usable = await _networkInterfaceUsable(
+      reason: 'network_recovery_decision',
+    );
+    if (!isCurrent()) return;
+    if (!usable) {
       AppLogStore.warning(
         'network',
         'recovery skipped reason=$reason networkGeneration=$networkGeneration '
@@ -2518,7 +2523,6 @@ class _MeowClientState extends ConsumerState<MeowClient>
       downloadAdBlockRuleSet: _downloadAdBlockRuleSet,
       deleteAdBlockRuleSet: _deleteAdBlockRuleSet,
       refreshRoutingRuleData: _installRussiaRouteData,
-      refreshRoutingRuleBundle: _refreshRoutingRuleBundle,
       setTrafficRulePreset: _setTrafficRulePreset,
       setTrafficRuleOverrides: _setTrafficRuleOverrides,
       inspectTrafficRoute: _inspectTrafficRoute,
@@ -2709,6 +2713,9 @@ class _MeowClientState extends ConsumerState<MeowClient>
       isMounted: () => mounted,
       ensureActiveSubscriptionHydrated:
           _ensureActiveSubscriptionHydratedForRuntime,
+      ensureConfigDataReady: () async {
+        if (_adBlockEnabled) await _ensureAdBlockStatusLoaded();
+      },
       runtimeLifecycle: _runtimeLifecycle,
       applyStartupValidationResult: _applyStartupValidationResult,
       showNoValidOutboundsWarning: _showNoValidOutboundsWarning,
@@ -3010,6 +3017,9 @@ class _MeowClientState extends ConsumerState<MeowClient>
       currentVersion: _clientVersionLabel,
       currentBuildNumber: _clientVersionCode,
       channel: channel,
+    );
+    unawaited(
+      _appUpdateService.refreshChangelogAfterCheck(result, channel: channel),
     );
     if (!mounted ||
         channel != _updateChannel ||
@@ -3450,7 +3460,6 @@ class _MeowClientState extends ConsumerState<MeowClient>
         'settings',
         'settings hydrated autoCheckServers=${state.autoCheckServers}',
       );
-      _adBlockStatus = adBlockStatus;
       _russiaRouteDataStatus = russiaRouteDataStatus;
       ref.read(adBlockStatusProvider.notifier).update(adBlockStatus);
       ref
@@ -3753,21 +3762,34 @@ class _MeowClientState extends ConsumerState<MeowClient>
     required bool includeAdBlock,
     required bool includeRussiaRouteData,
   }) async {
+    if (includeAdBlock) unawaited(_ensureAdBlockStatusLoaded());
+    if (!includeRussiaRouteData) return;
     final statuses = await _bootstrapController.loadDeferredStatuses(
-      includeAdBlock: includeAdBlock,
-      includeRussiaRouteData: includeRussiaRouteData,
+      includeAdBlock: false,
     );
     if (!mounted) {
       return;
     }
     setState(() {
-      _adBlockStatus = statuses.adBlockStatus;
       _russiaRouteDataStatus = statuses.russiaRouteDataStatus;
-      ref.read(adBlockStatusProvider.notifier).update(statuses.adBlockStatus);
       ref
           .read(russiaRouteDataStatusProvider.notifier)
           .update(statuses.russiaRouteDataStatus);
     });
+  }
+
+  Future<void> _ensureAdBlockStatusLoaded() =>
+      _adBlockStatusLoad ??= _loadAdBlockStatus();
+
+  Future<void> _loadAdBlockStatus() async {
+    final previous = ref.read(adBlockStatusProvider);
+    if (previous.available) return;
+    final statuses = await _bootstrapController.loadDeferredStatuses(
+      includeRussiaRouteData: false,
+    );
+    if (mounted && identical(ref.read(adBlockStatusProvider), previous)) {
+      ref.read(adBlockStatusProvider.notifier).update(statuses.adBlockStatus);
+    }
   }
 
   AppSettingsState _currentSettingsState() {
@@ -3947,10 +3969,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
     required AppSettingsChange change,
     required AppSettingsState previousState,
   }) {
-    final generation = ++_settingsConfigApplyGeneration;
-    _pendingSettingsConfigApplyGeneration = generation;
-    _settingsConfigApplyTimer?.cancel();
-    _configCoordinator.cancelPendingWork(reason: 'settings superseded');
+    final generation = _beginSettingsConfigTransaction(change);
     _settingsConfigApplyTimer = Timer(const Duration(milliseconds: 140), () {
       _settingsConfigApplyTimer = null;
       unawaited(
@@ -3963,6 +3982,15 @@ class _MeowClientState extends ConsumerState<MeowClient>
     });
   }
 
+  int _beginSettingsConfigTransaction(AppSettingsChange change) {
+    _settingsConfigApplyTimer?.cancel();
+    _settingsConfigApplyTimer = null;
+    _configCoordinator.cancelPendingWork(reason: 'settings superseded');
+    _pendingSettingsFullRestart |= change.forceFullServiceRestart;
+    return _pendingSettingsConfigApplyGeneration =
+        ++_settingsConfigApplyGeneration;
+  }
+
   Future<bool> _runSettingsConfigTransaction({
     required AppSettingsChange change,
     required AppSettingsState previousState,
@@ -3972,6 +4000,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
       if (!await _cancelOfflineProbeForConfigChange('settings_changed')) {
         if (mounted && generation == _settingsConfigApplyGeneration) {
           _pendingSettingsConfigApplyGeneration = 0;
+          _pendingSettingsFullRestart = false;
           _restoreAppliedSettings(
             previousState,
             reason: 'offline probe cancellation failed',
@@ -3981,17 +4010,24 @@ class _MeowClientState extends ConsumerState<MeowClient>
       }
     }
     final reason = change.configReason ?? 'settings changed';
+    final fakeIpChanged =
+        previousState.experimentalFakeIpEnabled != _experimentalFakeIpEnabled;
     final result = await _configCoordinator.emitCurrentConfigLogAsync(
       reason,
       restartRuntime: change.restartRuntime,
       applyWhenNativeRunning: true,
-      forceFullServiceRestart: change.forceFullServiceRestart,
-      refreshCachedConfig: reason == 'split routing settings changed',
+      forceFullServiceRestart: _pendingSettingsFullRestart || fakeIpChanged,
+      refreshCachedConfig:
+          change.refreshCachedConfig ||
+          previousState.adBlockEnabled != _adBlockEnabled ||
+          reason == 'split routing settings changed' ||
+          fakeIpChanged,
     );
     if (!mounted || generation != _settingsConfigApplyGeneration) {
       return false;
     }
     _pendingSettingsConfigApplyGeneration = 0;
+    _pendingSettingsFullRestart = false;
     if (result.success) {
       _lastAppliedSettingsState = _currentSettingsState();
       try {
@@ -7419,8 +7455,20 @@ class _MeowClientState extends ConsumerState<MeowClient>
     if (navigator == null) return;
     await navigator.push(
       MaterialPageRoute<void>(
-        builder: (context) =>
-            ChangelogPage(currentVersion: _clientVersionLabel),
+        builder: (context) => ChangelogPage(
+          currentVersion: _clientVersionLabel,
+          changelog: _appUpdateService.changelog,
+          onCheckUpdates: () async {
+            await _refreshAppVersionInfo();
+            return _appUpdateService.checkForUpdates(
+              currentVersion: _clientVersionLabel,
+              currentBuildNumber: _clientVersionCode,
+              manual: true,
+              channel: _updateChannel,
+            );
+          },
+          onOpenUpdates: _showUpdateSettingsPage,
+        ),
       ),
     );
   }
@@ -7506,48 +7554,50 @@ class _MeowClientState extends ConsumerState<MeowClient>
   }
 
   Future<AdBlockRuleSetStatus> _downloadAdBlockRuleSet() async {
-    final affectsActiveRuntime = _adBlockEnabled;
     final status = await AdBlockRuleSetService.instance.downloadLatest();
     if (!mounted) {
       return status;
     }
-    setState(() {
-      _adBlockStatus = status;
-      ref.read(adBlockStatusProvider.notifier).update(status);
-    });
-    if (affectsActiveRuntime) {
-      await _configCoordinator.emitCurrentConfigLogAsync(
+    ref.read(adBlockStatusProvider.notifier).update(status);
+    if (_adBlockEnabled) {
+      final result = await _configCoordinator.emitCurrentConfigLogAsync(
         'adblock rule-set updated',
         restartRuntime: true,
         applyWhenNativeRunning: true,
-        forceFullServiceRestart: true,
+        refreshCachedConfig: true,
       );
+      if (mounted && result.status == SingboxConfigApplyStatus.failed) {
+        throw StateError('Could not apply the ad-blocking list to the VPN');
+      }
     }
     return status;
   }
 
   Future<AdBlockRuleSetStatus> _deleteAdBlockRuleSet() async {
-    final affectsActiveRuntime = _adBlockEnabled;
-    final status = await AdBlockRuleSetService.instance.deleteRuleSet();
     if (!mounted) {
-      return status;
+      return const AdBlockRuleSetStatus.unavailable();
     }
-    setState(() {
-      _adBlockStatus = status;
-      ref.read(adBlockStatusProvider.notifier).update(status);
-      if (!status.available) {
-        _adBlockEnabled = false;
-      }
-    });
-    if (affectsActiveRuntime) {
-      await _configCoordinator.emitCurrentConfigLogAsync(
-        'adblock rule-set deleted',
-        restartRuntime: true,
-        applyWhenNativeRunning: true,
-        forceFullServiceRestart: true,
+    if (_adBlockEnabled) {
+      final previous = _lastAppliedSettingsState ?? _currentSettingsState();
+      final change = ref
+          .read(appSettingsProvider.notifier)
+          .mutate((controller) => controller.setAdBlockEnabled(false));
+      final generation = _beginSettingsConfigTransaction(change);
+      final applied = await _runSettingsConfigTransaction(
+        change: change,
+        previousState: previous,
+        generation: generation,
       );
+      if (!applied ||
+          !mounted ||
+          generation != _settingsConfigApplyGeneration) {
+        throw StateError(
+          'Could not disable ad blocking before removing the list',
+        );
+      }
     }
-    _saveStateSoon();
+    final status = await AdBlockRuleSetService.instance.deleteRuleSet();
+    if (mounted) ref.read(adBlockStatusProvider.notifier).update(status);
     return status;
   }
 
@@ -7592,17 +7642,6 @@ class _MeowClientState extends ConsumerState<MeowClient>
     return status;
   }
 
-  Future<RussiaRouteDataStatus> _refreshRoutingRuleBundle(
-    RussiaRouteBundle bundle,
-  ) async {
-    final status = await _russiaRouteDataService.ensureUpdated(
-      force: true,
-      bundles: {bundle},
-    );
-    await _applyTrafficRuleDataStatus(status);
-    return status;
-  }
-
   Future<void> _applyTrafficRuleDataStatus(RussiaRouteDataStatus status) async {
     if (!mounted) return;
     final previous = _russiaRouteDataStatus;
@@ -7628,13 +7667,21 @@ class _MeowClientState extends ConsumerState<MeowClient>
       ref.read(russiaRouteDataStatusProvider.notifier).update(status);
     });
     if (activeRulesChanged) {
-      await _configCoordinator.emitCurrentConfigLogAsync(
+      final result = await _configCoordinator.emitCurrentConfigLogAsync(
         'traffic rule data prepared',
         restartRuntime: true,
         applyWhenNativeRunning: true,
-        forceFullServiceRestart: true,
         refreshCachedConfig: true,
       );
+      if (mounted &&
+          result.status == SingboxConfigApplyStatus.failed &&
+          identical(_russiaRouteDataStatus, status)) {
+        setState(() {
+          _russiaRouteDataStatus = previous;
+          ref.read(russiaRouteDataStatusProvider.notifier).update(previous);
+        });
+        throw StateError('Could not apply routing data to the VPN');
+      }
     }
   }
 
@@ -7700,11 +7747,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
       _lastAppliedSettingsState = _currentSettingsState();
       return true;
     }
-    _settingsConfigApplyTimer?.cancel();
-    _settingsConfigApplyTimer = null;
-    _configCoordinator.cancelPendingWork(reason: 'split routing apply');
-    final generation = ++_settingsConfigApplyGeneration;
-    _pendingSettingsConfigApplyGeneration = generation;
+    final generation = _beginSettingsConfigTransaction(change);
     final applied = await _runSettingsConfigTransaction(
       change: change,
       previousState: previous,
@@ -9070,6 +9113,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
 
   SingboxConfigCoordinatorSnapshot _currentSingboxConfigSnapshot() {
     final routeData = _russiaRouteDataStatus;
+    final adBlockStatus = ref.read(adBlockStatusProvider);
     return SingboxConfigCoordinatorSnapshot(
       connected: _connected,
       runtimeTransitionInProgress: _runtimeTransitionInProgress,
@@ -9100,8 +9144,8 @@ class _MeowClientState extends ConsumerState<MeowClient>
           _urlTestUnavailableCheckIntervalSeconds,
       blockLeaks: _blockLeaks,
       adBlockEnabled: _adBlockEnabled,
-      adBlockBlockRuleSetPath: _adBlockStatus.blockRuleSetPath,
-      adBlockAllowRuleSetPath: _adBlockStatus.allowRuleSetPath,
+      adBlockBlockRuleSetPath: adBlockStatus.blockRuleSetPath,
+      adBlockAllowRuleSetPath: adBlockStatus.allowRuleSetPath,
       useRussiaRouteData: _useRussiaRouteData,
       routeDataAvailable: routeData.available,
       routeDataSourceKind: routeData.sourceKind,

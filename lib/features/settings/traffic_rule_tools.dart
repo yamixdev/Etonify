@@ -58,25 +58,52 @@ class _TrafficRuleOverridesPageState extends State<TrafficRuleOverridesPage> {
     });
   }
 
+  void _deleteRule(int index) {
+    final rule = _rules[index];
+    setState(() => _rules.removeAt(index));
+    final messenger = ScaffoldMessenger.of(context);
+    final l10n = AppLocalizations.of(context);
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(l10n.trafficRuleDeleted),
+          action: SnackBarAction(
+            label: l10n.trafficRuleUndo,
+            onPressed: () {
+              if (!mounted ||
+                  _rules.any(
+                    (existing) =>
+                        existing.matchType == rule.matchType &&
+                        existing.value == rule.value,
+                  )) {
+                return;
+              }
+              setState(
+                () => _rules.insert(index.clamp(0, _rules.length), rule),
+              );
+            },
+          ),
+        ),
+      );
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final theme = Theme.of(context);
-    return ProgressiveBlurScaffold(
+    return Scaffold(
       appBar: AppBar(
         toolbarHeight: 68,
-        title: Text(
-          l10n.trafficRuleOverridesTitle,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: theme.textTheme.titleLarge,
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, List.of(_rules)),
-            child: Text(l10n.saveAction),
+        title: FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: AlignmentDirectional.centerStart,
+          child: Text(
+            l10n.trafficRuleOverridesTitle,
+            maxLines: 1,
+            style: theme.textTheme.titleLarge,
           ),
-        ],
+        ),
       ),
       body: ReorderableListView.builder(
         buildDefaultDragHandles: false,
@@ -84,7 +111,7 @@ class _TrafficRuleOverridesPageState extends State<TrafficRuleOverridesPage> {
           settingsScreenPadding.left,
           progressiveHeaderTopPadding(context, settingsScreenPadding.top),
           settingsScreenPadding.right,
-          appBottomSafePadding(context, settingsScreenPadding.bottom),
+          settingsScreenPadding.bottom,
         ),
         header: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -100,12 +127,6 @@ class _TrafficRuleOverridesPageState extends State<TrafficRuleOverridesPage> {
               _SplitRoutingRuleScope(mode: widget.splitRoutingMode),
             ],
             const Gap(12),
-            FilledButton.tonalIcon(
-              onPressed: _edit,
-              icon: const Icon(Icons.add_rounded),
-              label: Text(l10n.add),
-            ),
-            const Gap(8),
           ],
         ),
         itemCount: _rules.length,
@@ -114,7 +135,6 @@ class _TrafficRuleOverridesPageState extends State<TrafficRuleOverridesPage> {
         }),
         itemBuilder: (context, index) {
           final rule = _rules[index];
-          final colors = theme.colorScheme;
           return Card(
             key: ObjectKey(rule),
             margin: const EdgeInsets.only(bottom: 6),
@@ -128,7 +148,11 @@ class _TrafficRuleOverridesPageState extends State<TrafficRuleOverridesPage> {
                   child: Icon(Icons.drag_handle_rounded),
                 ),
               ),
-              title: Text(rule.value),
+              title: Text(
+                rule.value,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
               subtitle: Text(
                 '${_matchLabel(l10n, rule.matchType)} • '
                 '${_routeLabel(l10n, rule.action)}',
@@ -137,21 +161,63 @@ class _TrafficRuleOverridesPageState extends State<TrafficRuleOverridesPage> {
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  IconButton(
-                    tooltip: l10n.trafficRuleEdit,
-                    onPressed: () => _edit(index),
-                    icon: Icon(Icons.edit_outlined, color: colors.primary),
+                  Tooltip(
+                    message: l10n.trafficRuleEnabled,
+                    child: Checkbox(
+                      value: rule.enabled,
+                      onChanged: (value) => setState(() {
+                        _rules[index] = rule.withEnabled(value ?? false);
+                      }),
+                      semanticLabel: l10n.trafficRuleEnabled,
+                    ),
                   ),
-                  IconButton(
-                    tooltip: l10n.delete,
-                    onPressed: () => setState(() => _rules.removeAt(index)),
-                    icon: const Icon(Icons.delete_outline_rounded),
+                  PopupMenuButton<bool>(
+                    itemBuilder: (context) => [
+                      PopupMenuItem(
+                        value: false,
+                        child: Text(l10n.trafficRuleEdit),
+                      ),
+                      PopupMenuItem(value: true, child: Text(l10n.delete)),
+                    ],
+                    onSelected: (remove) {
+                      if (remove) {
+                        _deleteRule(index);
+                      } else {
+                        _edit(index);
+                      }
+                    },
                   ),
                 ],
               ),
             ),
           );
         },
+      ),
+      bottomNavigationBar: Material(
+        color: theme.colorScheme.surfaceContainer,
+        child: SafeArea(
+          top: false,
+          minimum: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+          child: OverflowBar(
+            alignment: MainAxisAlignment.spaceBetween,
+            overflowAlignment: OverflowBarAlignment.end,
+            spacing: 8,
+            overflowSpacing: 8,
+            children: [
+              FilledButton.tonalIcon(
+                onPressed: _edit,
+                icon: const Icon(Icons.add_rounded),
+                label: Text(l10n.add),
+              ),
+              FilledButton.icon(
+                key: const ValueKey('traffic-rules-save-list'),
+                onPressed: () => Navigator.pop(context, List.of(_rules)),
+                icon: const Icon(Icons.check_rounded),
+                label: Text(l10n.saveAction),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -165,9 +231,11 @@ String _matchLabel(AppLocalizations l10n, TrafficRuleMatchType type) =>
     };
 
 String _routeLabel(AppLocalizations l10n, TrafficRuleAction action) =>
-    action == TrafficRuleAction.vpn
-    ? l10n.trafficRuleViaVpn
-    : l10n.trafficRuleDirect;
+    switch (action) {
+      TrafficRuleAction.vpn => l10n.trafficRuleViaVpn,
+      TrafficRuleAction.direct => l10n.trafficRuleDirect,
+      TrafficRuleAction.block => l10n.trafficRuleBlock,
+    };
 
 class _SplitRoutingRuleScope extends StatelessWidget {
   const _SplitRoutingRuleScope({required this.mode});
@@ -253,6 +321,7 @@ class _TrafficRuleEditorState extends State<_TrafficRuleEditor> {
       matchType: _type,
       value: _value.text,
       action: _action,
+      enabled: widget.initial?.enabled ?? true,
     );
     if (result == null || widget.isDuplicate(result)) {
       setState(() {
@@ -348,6 +417,7 @@ class _TrafficRuleEditorState extends State<_TrafficRuleEditor> {
                   for (final action in const [
                     TrafficRuleAction.vpn,
                     TrafficRuleAction.direct,
+                    TrafficRuleAction.block,
                   ])
                     ChoiceChip(
                       label: Text(_routeLabel(l10n, action)),
@@ -367,6 +437,7 @@ class _TrafficRuleEditorState extends State<_TrafficRuleEditor> {
               ],
               const Gap(16),
               FilledButton(
+                key: const ValueKey('traffic-rules-save-rule'),
                 onPressed: () => _submit(l10n),
                 child: Text(l10n.saveAction),
               ),

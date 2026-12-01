@@ -11,6 +11,7 @@ import 'package:meow_client/data/backup/etonify_backup_service.dart';
 import 'package:meow_client/data/subscription/subscription_fetcher.dart';
 import 'package:meow_client/data/subscription/subscription_parser.dart';
 import 'package:meow_client/data/subscription/subscription_store.dart';
+import 'package:meow_client/features/settings/settings_documentation_page.dart';
 import 'package:meow_client/features/subscriptions/subscriptions_page.dart';
 import 'package:meow_client/l10n/app_localizations.dart';
 import 'package:meow_client/models/subscription.dart';
@@ -1081,15 +1082,27 @@ void main() {
         locale: const Locale('ru'),
       );
       final qr = find.byIcon(Icons.qr_code_scanner_rounded);
-      final card = find.ancestor(of: qr, matching: find.byType(Card)).first;
-      expect(tester.getSize(card).height, greaterThanOrEqualTo(144));
+      final action = find.ancestor(of: qr, matching: find.byType(FilledButton));
+      expect(tester.getSize(action).height, inInclusiveRange(48, 96));
+      expect(
+        tester.getTopLeft(qr).dy,
+        tester.getTopLeft(find.byIcon(Icons.content_paste_rounded)).dy,
+      );
+      final sheet = find.byKey(const ValueKey('subscriptions_sheet_clip'));
+      expect(tester.getSize(sheet).height, lessThan(290));
       final heading = find.text(
         AppLocalizations.of(tester.element(qr)).addSubscriptionQuickTitle,
       );
       expect(
-        tester.getTopLeft(card).dy - tester.getBottomLeft(heading).dy,
-        lessThan(65),
+        tester.getTopLeft(action).dy - tester.getBottomLeft(heading).dy,
+        lessThan(35),
       );
+      await tester.tap(find.text('Помощь'));
+      await _pumpUi(tester);
+      expect(find.text('Импорт профиля'), findsOneWidget);
+      await tester.tap(find.byType(BackButton));
+      await _pumpUi(tester);
+      expect(qr.hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
@@ -1102,6 +1115,7 @@ void main() {
         openAddOnStart: true,
         locale: const Locale('ru'),
         textScale: 2,
+        surfaceSize: const Size(320, 680),
       );
       expect(
         find.byIcon(Icons.qr_code_scanner_rounded).hitTestable(),
@@ -1111,9 +1125,43 @@ void main() {
         find.byIcon(Icons.content_paste_rounded).hitTestable(),
         findsOneWidget,
       );
+      await tester.ensureVisible(find.text('Помощь'));
+      await tester.tap(find.text('Помощь'));
+      await _pumpUi(tester);
+      expect(find.text('Импорт профиля').hitTestable(), findsOneWidget);
+      expect(find.text('Ссылка или файл'), findsOneWidget);
+      expect(find.text('Серверы в «Прокси»'), findsOneWidget);
+      final article = AppLocalizations.of(
+        tester.element(find.text('Импорт профиля')),
+      );
+      final end = find.text(article.documentationImportAuthBody);
+      final list = find.descendant(
+        of: find.byType(SettingsDocumentationPage),
+        matching: find.byType(Scrollable),
+      );
+      await tester.scrollUntilVisible(end, 250, scrollable: list);
+      final position = tester.state<ScrollableState>(list).position;
+      expect(position.maxScrollExtent, greaterThan(0));
+      position.jumpTo(position.maxScrollExtent);
+      await tester.pump();
+      expect(tester.getBottomLeft(end).dy, lessThan(680));
+      await tester.tap(find.byType(BackButton));
+      await _pumpUi(tester);
       await tester.tap(find.byIcon(Icons.add_rounded));
       await _pumpUi(tester);
-      expect(find.byType(TextField), findsWidgets);
+      final label = find.text('Ссылка или конфигурация');
+      final field = find.byType(TextField).first;
+      expect(label.hitTestable(), findsOneWidget);
+      expect(
+        tester.getBottomLeft(label).dy,
+        lessThan(tester.getTopLeft(field).dy),
+      );
+      final input = tester.widget<TextField>(field);
+      expect(input.textAlignVertical, TextAlignVertical.top);
+      expect(input.textAlign, TextAlign.start);
+      expect(input.decoration?.hintText, contains('vless://'));
+      await tester.enterText(field, 'https://example.org/subscription');
+      expect(input.controller?.text, 'https://example.org/subscription');
       expect(tester.takeException(), isNull);
     },
   );
@@ -1148,7 +1196,7 @@ void main() {
       await tester.tap(find.text('Manual'));
       await _pumpUi(tester, const Duration(milliseconds: 420));
 
-      expect(find.text('URL or content'), findsOneWidget);
+      expect(find.text('Link or configuration'), findsOneWidget);
       expect(find.byType(BottomSheet), findsOneWidget);
       final manualHeader = find.text('Manual').hitTestable();
       final headerTop = tester.getTopLeft(manualHeader).dy;
@@ -1756,9 +1804,10 @@ Future<void> _openSheet(
   String? targetProfileId,
   Locale locale = const Locale('en'),
   double textScale = 1,
+  Size surfaceSize = const Size(420, 860),
   ScrollBehavior? scrollBehavior,
 }) async {
-  await tester.binding.setSurfaceSize(const Size(420, 860));
+  await tester.binding.setSurfaceSize(surfaceSize);
   addTearDown(() => tester.binding.setSurfaceSize(null));
   await tester.pumpWidget(
     MaterialApp(

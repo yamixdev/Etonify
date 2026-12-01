@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:meow_client/data/subscription/outbound_support.dart';
+import 'package:meow_client/data/subscription/subscription_parser.dart';
 import 'package:meow_client/core/proxy_selection_catalog.dart';
 import 'package:meow_client/models/subscription.dart';
 import 'package:meow_client/models/xray_provider_profile.dart';
@@ -297,7 +298,9 @@ class SubscriptionServerCatalog {
         )
         .firstOrNull;
     final raw = source?.snapshot.rawContent ?? _subscription.rawContent;
-    final document = jsonDecode(raw);
+    final text = SubscriptionParser.jsonDocumentText(raw);
+    if (text == null) throw const SubscriptionServerExportException();
+    final document = jsonDecode(text);
     final entry = document is List && index < document.length
         ? document[index]
         : document is Map && index == 0

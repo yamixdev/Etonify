@@ -2,14 +2,23 @@ import 'dart:io';
 
 enum TrafficRuleMatchType { domain, domainSuffix, ipCidr }
 
-enum TrafficRuleAction { direct, vpn }
+enum TrafficRuleAction { direct, vpn, block }
 
 class TrafficRuleOverride {
-  const TrafficRuleOverride._(this.matchType, this.value, this.action);
+  const TrafficRuleOverride._(
+    this.matchType,
+    this.value,
+    this.action,
+    this.enabled,
+  );
 
   final TrafficRuleMatchType matchType;
   final String value;
   final TrafficRuleAction action;
+  final bool enabled;
+
+  TrafficRuleOverride withEnabled(bool value) =>
+      TrafficRuleOverride._(matchType, this.value, action, value);
 
   static final _domainLabel = RegExp(r'^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$');
   static final _ipLiteral = RegExp(r'^[a-fA-F0-9:.]+$');
@@ -19,6 +28,7 @@ class TrafficRuleOverride {
     required TrafficRuleMatchType matchType,
     required String value,
     required TrafficRuleAction action,
+    bool enabled = true,
   }) {
     final normalized = switch (matchType) {
       TrafficRuleMatchType.domain => _normalizeDomain(value),
@@ -30,7 +40,7 @@ class TrafficRuleOverride {
     };
     return normalized == null
         ? null
-        : TrafficRuleOverride._(matchType, normalized, action);
+        : TrafficRuleOverride._(matchType, normalized, action, enabled);
   }
 
   static TrafficRuleOverride? tryFromJson(Object? json) {
@@ -48,19 +58,26 @@ class TrafficRuleOverride {
       final route = switch (action) {
         'direct' => TrafficRuleAction.direct,
         'vpn' => TrafficRuleAction.vpn,
+        'block' => TrafficRuleAction.block,
         _ => null,
       };
       if (matchType != null && route != null) {
-        return tryParse(matchType: matchType, value: value, action: route);
+        return tryParse(
+          matchType: matchType,
+          value: value,
+          action: route,
+          enabled: (json as Map)['enabled'] != false,
+        );
       }
     }
     return null;
   }
 
-  Map<String, String> toJson() => {
+  Map<String, Object> toJson() => {
     'matchType': matchType.name,
     'value': value,
     'action': action.name,
+    if (!enabled) 'enabled': false,
   };
 
   static String? _normalizeDomain(String value, {bool suffix = false}) {
@@ -107,8 +124,9 @@ class TrafficRuleOverride {
       other is TrafficRuleOverride &&
       other.matchType == matchType &&
       other.value == value &&
-      other.action == action;
+      other.action == action &&
+      other.enabled == enabled;
 
   @override
-  int get hashCode => Object.hash(matchType, value, action);
+  int get hashCode => Object.hash(matchType, value, action, enabled);
 }

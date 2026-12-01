@@ -9,6 +9,7 @@ import 'package:hive_ce_flutter/hive_flutter.dart';
 import 'package:meow_client/core/network/vpn_aware_remote_download.dart';
 import 'package:meow_client/data/local/app_settings_store.dart';
 import 'package:meow_client/data/local/hive_storage_diagnostics.dart';
+import 'package:meow_client/data/update/app_changelog_service.dart';
 import 'package:meow_client/data/update/app_update_channel.dart';
 import 'package:meow_client/logging/app_log_store.dart';
 import 'package:meow_client/singbox/singbox_runtime.dart';
@@ -411,6 +412,7 @@ class AppUpdateService {
   static const repositoryOwner = 'yamixdev';
   static const repositoryName = 'Etonify';
   static const _metadataBoxName = 'app_update_state';
+  static const _changelogCacheKey = 'changelog';
   static const _latestReleaseUrl =
       'https://api.github.com/repos/$repositoryOwner/$repositoryName/releases/latest';
   static const _releasesUrl =
@@ -427,6 +429,16 @@ class AppUpdateService {
   Future<void>? _automaticSubscriptionApply;
   Future<void>? _installerLaunch;
   Future<int>? _installerCacheDeletion;
+
+  late final AppChangelogService changelog = AppChangelogService(
+    source: Uri.https(
+      'raw.githubusercontent.com',
+      '/$repositoryOwner/$repositoryName/master/CHANGELOG.md',
+    ),
+    readCache: () async => (await _openBox()).get(_changelogCacheKey),
+    writeCache: (cache) async =>
+        (await _openBox()).put(_changelogCacheKey, cache),
+  );
 
   AppUpdateDownloadOperation? get activeDownload => _activeDownload;
 
@@ -481,6 +493,21 @@ class AppUpdateService {
   Future<AppUpdateMetadata> loadMetadata() async {
     final box = await _openBox();
     return AppUpdateMetadata.fromMap(box.toMap());
+  }
+
+  Future<void> refreshChangelogAfterCheck(
+    AppUpdateCheckResult result, {
+    required AppUpdateChannel channel,
+    bool manual = false,
+  }) async {
+    if (result.status == AppUpdateStatus.downloading ||
+        (!manual && (result.fromCache || result.error != null))) {
+      return;
+    }
+    await changelog.refresh(
+      channel: channel.name,
+      releaseTag: result.info?.tagName,
+    );
   }
 
   Future<void> _saveMetadata(AppUpdateMetadata metadata) async {

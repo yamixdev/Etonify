@@ -291,7 +291,9 @@ class XrayConfigParser {
     final pingConfig = _map(burst['pingConfig']);
     final burstDestination = _s(pingConfig['destination']);
     final burstInterval = _durationSeconds(pingConfig['interval']);
-    final probeDestination = _s(observation['probeURL']);
+    final probeDestination = _s(
+      observation['probeURL'] ?? observation['probeUrl'],
+    );
     final probeInterval = _durationSeconds(observation['probeInterval']);
     final matchingBalancers = <String>{};
     final invalidBalancers = <String>{};
@@ -331,17 +333,19 @@ class XrayConfigParser {
       final settings = strategyType == 'leastload'
           ? _map(strategy['settings'])
           : const <String, dynamic>{};
+      final normalizedSettings = _leastLoadOptions(settings);
       if (!const {
             'leastping',
             'leastload',
             'random',
             'roundrobin',
           }.contains(strategyType) ||
-          _list(settings['costs']).isNotEmpty ||
-          !_supportedBalancerSettings(settings)) {
+          normalizedSettings == null) {
         invalidBalancers.add(sourceTag);
       }
-      final useBurst = strategyType == 'leastload' || observation.isEmpty;
+      final useBurst =
+          burst.isNotEmpty &&
+          (strategyType == 'leastload' || observation.isEmpty);
       final observer = useBurst ? burst : observation;
       final subjects = _list(observer['subjectSelector']).whereType<String>();
       final observedMembers =
@@ -389,16 +393,15 @@ class XrayConfigParser {
           if (invalidBalancers.contains(sourceTag))
             xrayProfileUnsupportedKey: 'unsupported balancer strategy options',
           xrayProfileBalancerOptionsKey: {
-            if (settings['expected'] is int) 'expected': settings['expected'],
-            if (settings['maxRTT'] is String) 'max_rtt': settings['maxRTT'],
-            if (settings['tolerance'] is num)
-              'tolerance': settings['tolerance'],
-            if (settings['baselines'] is List)
-              'baselines': settings['baselines'],
+            ...?normalizedSettings,
             if (useBurst)
               if (pingConfig['sampling'] case final int sampling
                   when sampling >= 1 && sampling <= 64)
                 'sampling': sampling,
+            if (!useBurst &&
+                strategyType == 'leastload' &&
+                observation.isNotEmpty)
+              'sampling': 1,
             if (useBurst && _validGoDuration(pingConfig['timeout']))
               'timeout': pingConfig['timeout'],
             if (_validGoDuration(interval)) 'interval': interval,
@@ -430,7 +433,13 @@ class XrayConfigParser {
           _map(outbound['streamSettings']).isEmpty &&
           _s(outbound['sendThrough']).isEmpty &&
           settings.keys.every((key) => key == 'domainStrategy') &&
-          const {'', 'AsIs'}.contains(_s(settings['domainStrategy']))) {
+          const {
+            '',
+            'AsIs',
+            'UseIP',
+            'UseIPv4',
+            'UseIPv6',
+          }.contains(_s(settings['domainStrategy']))) {
         directSourceTags.add(tag);
         serviceOutbounds[tag] = {'type': 'block'};
       } else if (protocol == 'blackhole' &&
@@ -456,8 +465,7 @@ class XrayConfigParser {
         .toSet();
     String? unsupported;
     try {
-      for (final rawRule in rules) {
-        final rule = Map<String, dynamic>.of(_map(rawRule));
+      for (final rule in _effectiveProviderRules(rules)) {
         final outboundTag = _s(rule['outboundTag']);
         final balancerTag = _s(rule['balancerTag']);
         // The app's own routing rules govern direct forwarding. Provider
@@ -553,6 +561,50 @@ class XrayConfigParser {
     });
   }
 
+  static Iterable<Map<String, dynamic>> _effectiveProviderRules(
+    List<dynamic> rules,
+  ) {
+    final effective = <Map<String, dynamic>>[];
+    (String, bool)? coveringTarget;
+    for (final rawRule in rules.reversed) {
+      final rule = Map<String, dynamic>.of(_map(rawRule));
+      final outbound = _s(rule['outboundTag']);
+      final target = outbound.isNotEmpty
+          ? (outbound, false)
+          : (_s(rule['balancerTag']), true);
+      // Consecutive rules leading to the same target are redundant when the
+      // last rule already covers every TCP and UDP connection.
+      if (target == coveringTarget) continue;
+      final catchAll =
+          target.$1.isNotEmpty &&
+          rule.entries.every(
+            (entry) =>
+                entry.value == null ||
+                const {
+                  'type',
+                  'ruleTag',
+                  'outboundTag',
+                  'balancerTag',
+                }.contains(entry.key) ||
+                entry.key == 'network' &&
+                    switch (entry.value) {
+                      final String value => const {
+                        'tcp,udp',
+                        'udp,tcp',
+                      }.contains(value),
+                      final List<dynamic> values =>
+                        values.contains('tcp') &&
+                            values.contains('udp') &&
+                            values.every(const {'tcp', 'udp'}.contains),
+                      _ => false,
+                    },
+          );
+      coveringTarget = catchAll ? target : null;
+      effective.add(rule);
+    }
+    return effective.reversed;
+  }
+
   static Map<String, dynamic> _providerRuleConditions(
     Map<String, dynamic> rule,
   ) {
@@ -583,7 +635,9 @@ class XrayConfigParser {
       if (!network.every(const {'tcp', 'udp'}.contains)) {
         throw const FormatException('unsupported routing network');
       }
-      match['network'] = network;
+      if (!network.contains('tcp') || !network.contains('udp')) {
+        match['network'] = network;
+      }
     }
     final protocol = _ruleStrings(rule['protocol']);
     if (protocol.isNotEmpty) {
@@ -626,15 +680,20 @@ class XrayConfigParser {
     for (final value in _ruleStrings(rule['domains'] ?? rule['domain'])) {
       final colon = value.indexOf(':');
       final family = colon < 0 ? '' : value.substring(0, colon);
-      final pattern = colon < 0 ? value : value.substring(colon + 1);
+      var pattern = colon < 0 ? value : value.substring(colon + 1);
       final key = switch (family) {
         '' || 'plain' || 'keyword' => 'domain_keyword',
         'full' => 'domain',
         'domain' => 'domain_suffix',
-        'regexp' => 'domain_regex',
+        'regexp' || 'dotless' => 'domain_regex',
         _ => throw const FormatException('unsupported domain route data'),
       };
-      if (pattern.isEmpty) {
+      if (family == 'dotless') {
+        if (pattern.contains('.')) {
+          throw const FormatException('invalid dotless routing domain');
+        }
+        pattern = pattern.isEmpty ? r'^[^.]*$' : '^[^.]*$pattern[^.]*\$';
+      } else if (pattern.isEmpty) {
         throw const FormatException('empty routing domain');
       }
       domainMatch
@@ -690,45 +749,91 @@ class XrayConfigParser {
     return '${address.address}/$prefix';
   }
 
-  static bool _supportedBalancerSettings(Map<String, dynamic> settings) {
+  static Map<String, dynamic>? _leastLoadOptions(
+    Map<String, dynamic> settings,
+  ) {
     final expected = settings['expected'];
     final maxRtt = settings['maxRTT'];
     final tolerance = settings['tolerance'];
     final baselines = settings['baselines'];
+    final rawCosts = settings['costs'];
+    final rttSeconds = _goDurationSeconds(maxRtt);
+    if ((expected != null && (expected is! int || expected > 0x7fffffff)) ||
+        (maxRtt != null && rttSeconds == null) ||
+        (tolerance != null && tolerance is! num) ||
+        (rawCosts != null && rawCosts is! List<dynamic>)) {
+      return null;
+    }
+    final costs = <Map<String, dynamic>>[];
+    for (final rawCost in _list(rawCosts)) {
+      final cost = _map(rawCost);
+      final match = cost['match'];
+      final regexp = cost['regexp'];
+      final value = cost['value'];
+      if (match is! String ||
+          (regexp != null && regexp is! bool) ||
+          (value != null &&
+              (value is! num ||
+                  !value.isFinite ||
+                  value.abs() > 3.4028234663852886e38))) {
+        return null;
+      }
+      // An empty match never selects a weight in Xray.
+      if (match.isEmpty) continue;
+      costs.add({
+        'match': match,
+        'regexp': regexp ?? false,
+        'value': value ?? 0,
+      });
+    }
+    final positiveBaselines = <String>[];
     if (baselines != null) {
-      if (baselines is! List<dynamic>) return false;
+      if (baselines is! List<dynamic>) return null;
       var last = 0.0;
       for (final value in baselines) {
         final current = _goDurationSeconds(value);
-        if (current == null || current <= 0 || current < last) return false;
+        if (current == null) return null;
+        // Xray skips nonpositive baselines. Lower later values cannot select
+        // any candidates beyond those already covered by an earlier baseline.
+        if (current <= last) continue;
+        positiveBaselines.add(value as String);
         last = current;
       }
     }
-    return (expected == null || expected is int && expected >= 0) &&
-        (maxRtt == null || _validGoDuration(maxRtt)) &&
-        (tolerance == null ||
-            tolerance is num && tolerance >= 0 && tolerance <= 1);
+    return {
+      if (expected is int) 'expected': expected.clamp(0, 0x7fffffff),
+      if (maxRtt is String) 'max_rtt': rttSeconds! < 0 ? '0s' : maxRtt,
+      if (tolerance is num) 'tolerance': tolerance.clamp(0.0, 1.0),
+      if (baselines != null) 'baselines': positiveBaselines,
+      if (costs.isNotEmpty) 'costs': costs,
+    };
   }
 
   static final _goDurationSegment = RegExp(
-    r'(\d+(?:\.\d+)?)(ns|us|µs|ms|s|m|h)',
+    r'(\d+(?:\.\d*)?|\.\d+)(ns|us|µs|μs|ms|s|m|h)',
   );
 
   static bool _validGoDuration(Object? value) =>
-      _goDurationSeconds(value) != null;
+      (_goDurationSeconds(value) ?? -1) >= 0;
 
   static double? _goDurationSeconds(Object? value) {
     if (value is! String || value.isEmpty) return null;
-    if (value == '0') return 0;
+    final negative = value.startsWith('-');
+    final duration = negative || value.startsWith('+')
+        ? value.substring(1)
+        : value;
+    if (duration == '0') return 0;
+    if (duration.isEmpty) return null;
     var position = 0;
     var seconds = 0.0;
-    for (final segment in _goDurationSegment.allMatches(value)) {
+    for (final segment in _goDurationSegment.allMatches(duration)) {
       if (segment.start != position) return null;
       position = segment.end;
       const units = {
         'ns': 1e-9,
         'us': 1e-6,
         'µs': 1e-6,
+        'μs': 1e-6,
         'ms': 1e-3,
         's': 1.0,
         'm': 60.0,
@@ -736,8 +841,8 @@ class XrayConfigParser {
       };
       seconds += double.parse(segment[1]!) * units[segment[2]]!;
     }
-    return position == value.length && seconds < 9223372036.854776
-        ? seconds
+    return position == duration.length && seconds < 9223372036.854776
+        ? (negative ? -seconds : seconds)
         : null;
   }
 
@@ -853,20 +958,37 @@ class XrayConfigParser {
         'Unsupported Xray transport: ${_safeOption(network)}',
       );
     }
+    Map<String, dynamic>? obfs;
+    String? bbrProfile;
     for (final entry in stream.entries) {
       if (entry.key.toLowerCase() != 'finalmask' || entry.value == null) {
         continue;
       }
       final mask = entry.value;
-      if (mask is! Map ||
-          mask.entries.any(
-            (option) => switch (option.key.toString().toLowerCase()) {
-              'tcp' || 'udp' => !_isEmptyMaskList(option.value),
-              'quicparams' => option.value != null,
-              _ => false,
-            },
-          )) {
+      if (mask is! Map) {
         throw const FormatException('Xray finalmask is unsupported');
+      }
+      for (final option in mask.entries) {
+        final key = option.key.toString().toLowerCase();
+        if (key == 'udp' && !_isEmptyMaskList(option.value)) {
+          if (protocol == 'hysteria' && network == 'hysteria' && obfs == null) {
+            obfs = _hysteriaSalamanderMask(option.value);
+            if (obfs != null) continue;
+          }
+          throw const FormatException('Xray finalmask is unsupported');
+        }
+        if (key == 'quicparams' && option.value != null) {
+          if (protocol == 'hysteria' &&
+              network == 'hysteria' &&
+              bbrProfile == null) {
+            bbrProfile = _hysteriaBbrProfile(option.value);
+            if (bbrProfile != null) continue;
+          }
+          throw const FormatException('Xray finalmask is unsupported');
+        }
+        if (key == 'tcp' && !_isEmptyMaskList(option.value)) {
+          throw const FormatException('Xray finalmask is unsupported');
+        }
       }
     }
     if ((protocol == 'shadowsocks' || protocol == 'socks') &&
@@ -885,7 +1007,13 @@ class XrayConfigParser {
       case 'trojan':
         return _convertTrojan(tag, settings, stream);
       case 'hysteria':
-        return _convertHysteria(tag, settings, stream);
+        return _convertHysteria(
+          tag,
+          settings,
+          stream,
+          obfs: obfs,
+          bbrProfile: bbrProfile,
+        );
       case 'shadowsocks':
         return _convertShadowsocks(tag, settings, stream);
       case 'socks':
@@ -895,6 +1023,36 @@ class XrayConfigParser {
       default:
         return null;
     }
+  }
+
+  static String? _hysteriaBbrProfile(Object? value) {
+    final quic = _map(value);
+    if (_s(quic['congestion']).toLowerCase() != 'bbr' ||
+        (quic['debug'] != null && quic['debug'] != false) ||
+        quic.keys.any(
+          (key) => !const {'congestion', 'bbrProfile', 'debug'}.contains(key),
+        )) {
+      return null;
+    }
+    final profile = quic['bbrProfile'] ?? 'standard';
+    return const {'standard', 'conservative', 'aggressive'}.contains(profile)
+        ? profile as String
+        : null;
+  }
+
+  static Map<String, dynamic>? _hysteriaSalamanderMask(Object? value) {
+    if (value is! List || value.length != 1) return null;
+    final mask = _map(value.single);
+    final settings = _map(mask['settings']);
+    final password = settings['password'];
+    // A packet-sized Salamander mask changes the wire format.
+    if (mask['type'] != 'salamander' ||
+        password is! String ||
+        password.trim().isEmpty ||
+        settings.keys.any((key) => key != 'password')) {
+      return null;
+    }
+    return {'type': 'salamander', 'password': password};
   }
 
   // ━━━━━━━━━━━━━━━━━━ VMess ━━━━━━━━━━━━━━━━━━
@@ -1086,8 +1244,10 @@ class XrayConfigParser {
   static Map<String, dynamic>? _convertHysteria(
     String tag,
     Map<String, dynamic> settings,
-    Map<String, dynamic> stream,
-  ) {
+    Map<String, dynamic> stream, {
+    Map<String, dynamic>? obfs,
+    String? bbrProfile,
+  }) {
     final hysteria = _map(stream['hysteriaSettings']);
     final version = _i(settings['version'], _i(hysteria['version'], 2));
     if (version != 2) {
@@ -1102,6 +1262,8 @@ class XrayConfigParser {
       'server': _s(settings['address']),
       'server_port': _i(settings['port']),
       'tls': tls,
+      'obfs': ?obfs,
+      'bbr_profile': ?bbrProfile,
     };
 
     final password = _s(hysteria['auth'], _s(settings['auth']));

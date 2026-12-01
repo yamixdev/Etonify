@@ -646,7 +646,9 @@ AppProxySummary _buildHomeDisplayProxy(
     final child = selectedGroupChild(group);
     final childName = child?.protocolLabel;
     final childCountry = child?.countryCode ?? '';
-    final count = groupLeafTags(group.tag).length;
+    final leaves = groupLeafTags(group.tag);
+    final count = leaves.length;
+    final soleMember = count == 1 ? outboundByTag[leaves.single] : null;
     return AppProxySummary(
       tag: group.tag,
       displayName: group.name.trim().isEmpty ? group.tag : group.name,
@@ -673,7 +675,15 @@ AppProxySummary _buildHomeDisplayProxy(
           : 'URLTest · $childName',
       endpointLabel: child?.endpointLabel ?? '',
       isGroup: true,
-      membersSelectable: false,
+      membersSelectable:
+          count > 0 &&
+          !_isSelfNamedProxyGroup(
+            group,
+            soleMember?.tag,
+            soleMember == null
+                ? null
+                : summaryForOutbound(soleMember).displayName,
+          ),
       childCount: count,
       selectedChildTag: child?.tag,
       selectedChildName: child?.displayName,
@@ -1553,7 +1563,13 @@ AppProxySummary _buildGroupProxySummary(
         : 'URLTest · ${leafTags.length} outbounds',
     endpointLabel: selectedChild?.endpointLabel ?? '',
     isGroup: true,
-    membersSelectable: visibleChildTags.isNotEmpty,
+    membersSelectable:
+        visibleChildTags.isNotEmpty &&
+        !_isSelfNamedProxyGroup(
+          group,
+          leafTags.singleOrNull,
+          childSummariesByTag[leafTags.singleOrNull]?.displayName,
+        ),
     childTags: visibleChildTags,
     childCount: leafTags.length,
     selectedChildTag: selectedChildTag,
@@ -1563,6 +1579,24 @@ AppProxySummary _buildGroupProxySummary(
         leafTags.contains(input.selectedProxyTag) ||
         (runtimeLowestTag != null && leafTags.contains(runtimeLowestTag)),
   );
+}
+
+bool _isSelfNamedProxyGroup(
+  SubscriptionGroup group,
+  String? memberTag,
+  String? memberName,
+) {
+  if (memberTag == null || memberName == null) return false;
+  final references = group.config['outbounds'];
+  final children = references is List
+      ? references.whereType<String>().toSet()
+      : group.outboundTags.toSet();
+  final name = group.name.trim().toLowerCase();
+  return children.length == 1 &&
+      children.contains(memberTag) &&
+      group.fallbackOutboundTags.every((tag) => tag == memberTag) &&
+      name.isNotEmpty &&
+      name == memberName.trim().toLowerCase();
 }
 
 AppProxySummary _withParentGroup(

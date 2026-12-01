@@ -7,8 +7,80 @@ import 'package:flutter_test/flutter_test.dart';
 import 'support/windows_storage_fixture.dart';
 import 'package:meow_client/data/routing/russia_route_data_service.dart';
 
+final _routeZipFixture = base64Decode(
+  'UEsDBBQAAAAIAAAAHl2jVcmtCAAAABAAAAAnAAAAcnVsZS1zZXQtZ2Vvc2l0ZS9nZW9zaXRlLXJ1LWJsb2NrZWQuc3JzCw4KZmRAAgBQSwMEFAAAAAgAAAAeXctE2EQHAAAAEAAAADUAAABydWxlLXNldC1nZW9zaXRlL2dlb3NpdGUtcnUtYXZhaWxhYmxlLW9ubHktaW5zaWRlLnNycwsOCmZEBgBQSwMEFAAAAAgAAAAeXTJxmqQIAAAAEAAAACgAAABydWxlLXNldC1nZW9zaXRlL2dlb3NpdGUtY2F0ZWdvcnktcnUuc3JzCw4KZmRCAgBQSwMEFAAAAAgAAAAeXVpgi00IAAAAEAAAACMAAABydWxlLXNldC1nZW9pcC9nZW9pcC1ydS1ibG9ja2VkLnNycwsOCmZkRgIAUEsDBBQAAAAIAAAAHl2BHG+/CAAAABAAAAAlAAAAcnVsZS1zZXQtZ2VvaXAvZ2VvaXAtcnUtd2hpdGVsaXN0LnNycwsOCmZkQQIAUEsDBBQAAAAIAAAAHl3pDX5WCAAAABAAAAAbAAAAcnVsZS1zZXQtZ2VvaXAvZ2VvaXAtcnUuc3JzCw4KZmRFAgBQSwECFAAUAAAACAAAAB5do1XJrQgAAAAQAAAAJwAAAAAAAAAAAAAAgAEAAAAAcnVsZS1zZXQtZ2Vvc2l0ZS9nZW9zaXRlLXJ1LWJsb2NrZWQuc3JzUEsBAhQAFAAAAAgAAAAeXctE2EQHAAAAEAAAADUAAAAAAAAAAAAAAIABTQAAAHJ1bGUtc2V0LWdlb3NpdGUvZ2Vvc2l0ZS1ydS1hdmFpbGFibGUtb25seS1pbnNpZGUuc3JzUEsBAhQAFAAAAAgAAAAeXTJxmqQIAAAAEAAAACgAAAAAAAAAAAAAAIABpwAAAHJ1bGUtc2V0LWdlb3NpdGUvZ2Vvc2l0ZS1jYXRlZ29yeS1ydS5zcnNQSwECFAAUAAAACAAAAB5dWmCLTQgAAAAQAAAAIwAAAAAAAAAAAAAAgAH1AAAAcnVsZS1zZXQtZ2VvaXAvZ2VvaXAtcnUtYmxvY2tlZC5zcnNQSwECFAAUAAAACAAAAB5dgRxvvwgAAAAQAAAAJQAAAAAAAAAAAAAAgAE+AQAAcnVsZS1zZXQtZ2VvaXAvZ2VvaXAtcnUtd2hpdGVsaXN0LnNyc1BLAQIUABQAAAAIAAAAHl3pDX5WCAAAABAAAAAbAAAAAAAAAAAAAACAAYkBAABydWxlLXNldC1nZW9pcC9nZW9pcC1ydS5zcnNQSwUGAAAAAAYABgD7AQAAygEAAAAA',
+);
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'checks the release and updates all bundles as a single operation',
+    () async {
+      await _withIsolatedRouteStorage(() async {
+        final service = RussiaRouteDataService.instance;
+        final requests = <Uri>[];
+        final bundled = await service.ensureBundledInstalled();
+        await HttpOverrides.runZoned(
+          () async {
+            final check = await service.checkForUpdate();
+            expect(check.updateAvailable, isTrue);
+            expect(check.status.versionTag, bundled.versionTag);
+            expect(check.status.latestReleaseTag, '202611211010');
+            expect(
+              check.status.latestReleasePublishedAt,
+              DateTime.utc(2026, 11, 21, 10, 10),
+            );
+            expect(requests.map((uri) => uri.host), ['api.github.com']);
+
+            final status = await service.ensureUpdated(force: true);
+            expect(status.releaseTag, check.latestTag);
+            for (final bundle in RussiaRouteBundle.values) {
+              expect(
+                status.bundleStatus(bundle).available,
+                isTrue,
+                reason: bundle.name,
+              );
+              expect(status.bundleStatus(bundle).updateFailed, isFalse);
+            }
+            expect(await service.listInstalledFiles(), hasLength(9));
+            expect(
+              requests.where((uri) => uri.host == 'fixture.invalid'),
+              hasLength(1),
+            );
+          },
+          createHttpClient: (_) => _RouteFixtureHttpClient(
+            {'vk': 'direct.fixture'},
+            requests: requests,
+            runetArchiveBytes: _routeZipFixture,
+          ),
+        );
+
+        final second = await HttpOverrides.runZoned(
+          () => service.ensureUpdated(force: true),
+          createHttpClient: (_) => _RouteFixtureHttpClient(
+            {},
+            requests: requests,
+            runetArchiveBytes: _routeZipFixture,
+            notModified: true,
+          ),
+        );
+        expect(second.curatedDirectServicesPath, isNotNull);
+        expect(
+          second.bundles.values.every((bundle) => !bundle.updateFailed),
+          isTrue,
+        );
+        expect(
+          requests.where((uri) => uri.host == 'fixture.invalid'),
+          hasLength(1),
+        );
+        expect(
+          (await service.loadStatus()).latestReleaseTag,
+          second.releaseTag,
+        );
+      });
+    },
+  );
 
   test(
     'generation cleanup preserves runtime pins and rollback, not newest two alone',
@@ -600,9 +672,7 @@ other.fixture @other
   });
 
   test('release archive is extracted in a background isolate', () async {
-    final archive = base64Decode(
-      'UEsDBBQAAAAIAAAAHl2jVcmtCAAAABAAAAAnAAAAcnVsZS1zZXQtZ2Vvc2l0ZS9nZW9zaXRlLXJ1LWJsb2NrZWQuc3JzCw4KZmRAAgBQSwMEFAAAAAgAAAAeXctE2EQHAAAAEAAAADUAAABydWxlLXNldC1nZW9zaXRlL2dlb3NpdGUtcnUtYXZhaWxhYmxlLW9ubHktaW5zaWRlLnNycwsOCmZEBgBQSwMEFAAAAAgAAAAeXTJxmqQIAAAAEAAAACgAAABydWxlLXNldC1nZW9zaXRlL2dlb3NpdGUtY2F0ZWdvcnktcnUuc3JzCw4KZmRCAgBQSwMEFAAAAAgAAAAeXVpgi00IAAAAEAAAACMAAABydWxlLXNldC1nZW9pcC9nZW9pcC1ydS1ibG9ja2VkLnNycwsOCmZkRgIAUEsDBBQAAAAIAAAAHl2BHG+/CAAAABAAAAAlAAAAcnVsZS1zZXQtZ2VvaXAvZ2VvaXAtcnUtd2hpdGVsaXN0LnNycwsOCmZkQQIAUEsDBBQAAAAIAAAAHl3pDX5WCAAAABAAAAAbAAAAcnVsZS1zZXQtZ2VvaXAvZ2VvaXAtcnUuc3JzCw4KZmRFAgBQSwECFAAUAAAACAAAAB5do1XJrQgAAAAQAAAAJwAAAAAAAAAAAAAAgAEAAAAAcnVsZS1zZXQtZ2Vvc2l0ZS9nZW9zaXRlLXJ1LWJsb2NrZWQuc3JzUEsBAhQAFAAAAAgAAAAeXctE2EQHAAAAEAAAADUAAAAAAAAAAAAAAIABTQAAAHJ1bGUtc2V0LWdlb3NpdGUvZ2Vvc2l0ZS1ydS1hdmFpbGFibGUtb25seS1pbnNpZGUuc3JzUEsBAhQAFAAAAAgAAAAeXTJxmqQIAAAAEAAAACgAAAAAAAAAAAAAAIABpwAAAHJ1bGUtc2V0LWdlb3NpdGUvZ2Vvc2l0ZS1jYXRlZ29yeS1ydS5zcnNQSwECFAAUAAAACAAAAB5dWmCLTQgAAAAQAAAAIwAAAAAAAAAAAAAAgAH1AAAAcnVsZS1zZXQtZ2VvaXAvZ2VvaXAtcnUtYmxvY2tlZC5zcnNQSwECFAAUAAAACAAAAB5dgRxvvwgAAAAQAAAAJQAAAAAAAAAAAAAAgAE+AQAAcnVsZS1zZXQtZ2VvaXAvZ2VvaXAtcnUtd2hpdGVsaXN0LnNyc1BLAQIUABQAAAAIAAAAHl3pDX5WCAAAABAAAAAbAAAAAAAAAAAAAACAAYkBAABydWxlLXNldC1nZW9pcC9nZW9pcC1ydS5zcnNQSwUGAAAAAAYABgD7AQAAygEAAAAA',
-    );
+    final archive = _routeZipFixture;
 
     final extracted = await extractRussiaRouteArchiveForTest(archive);
 
@@ -766,29 +836,34 @@ class _RouteFixtureHttpClient implements HttpClient {
     this.requests,
     this.unavailableCategories = const {},
     this.runetArchive,
+    this.runetArchiveBytes,
   });
   final Map<String, String> categories;
   final bool notModified;
   final List<Uri>? requests;
   final Set<String> unavailableCategories;
   final String? runetArchive;
+  final List<int>? runetArchiveBytes;
 
   @override
   Future<HttpClientRequest> getUrl(Uri url) async {
     requests?.add(url);
-    final archive = runetArchive;
+    final archive =
+        runetArchiveBytes ??
+        (runetArchive == null ? null : utf8.encode(runetArchive!));
     if (url.host == 'api.github.com') {
       return archive == null
           ? _RouteFixtureRequest('', HttpStatus.notFound)
           : _RouteFixtureRequest(
               jsonEncode({
                 'tag_name': '202611211010',
+                'published_at': '2026-11-21T10:10:00Z',
                 'assets': [
                   {
                     'name': 'sing-box.zip',
                     'browser_download_url':
                         'https://fixture.invalid/sing-box.zip',
-                    'size': utf8.encode(archive).length,
+                    'size': archive.length,
                   },
                 ],
               }),
@@ -796,7 +871,7 @@ class _RouteFixtureHttpClient implements HttpClient {
             );
     }
     if (url.host == 'fixture.invalid' && archive != null) {
-      return _RouteFixtureRequest(archive, HttpStatus.ok);
+      return _RouteFixtureRequest('', HttpStatus.ok, bytes: archive);
     }
     if (url.host != 'raw.githubusercontent.com' ||
         !url.path.startsWith('/v2fly/domain-list-community/master/data/')) {
@@ -822,9 +897,10 @@ class _RouteFixtureHttpClient implements HttpClient {
 }
 
 class _RouteFixtureRequest implements HttpClientRequest {
-  _RouteFixtureRequest(this.content, this.status);
+  _RouteFixtureRequest(this.content, this.status, {this.bytes});
   final String content;
   final int status;
+  final List<int>? bytes;
   @override
   final _RouteFixtureHeaders headers = _RouteFixtureHeaders();
   @override
@@ -836,7 +912,7 @@ class _RouteFixtureRequest implements HttpClientRequest {
       throw StateError('304 fixture requires a conditional request');
     }
     return _RouteFixtureResponse(
-      status == HttpStatus.notModified ? [] : utf8.encode(content),
+      status == HttpStatus.notModified ? [] : bytes ?? utf8.encode(content),
       status,
     );
   }

@@ -366,7 +366,7 @@ class _ProxyTileIdentity extends StatelessWidget {
                     ),
                   ),
                 )
-              else
+              else if (!proxy.isGroup)
                 Padding(
                   padding: const EdgeInsets.only(left: 4, top: 3),
                   child: subtitle,

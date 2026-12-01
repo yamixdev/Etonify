@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:gap/gap.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:meow_client/features/settings/settings_documentation_page.dart';
 import 'package:meow_client/app/bounded_task_runner.dart';
 import 'package:meow_client/app/subscription_profile_import_controller.dart';
 import 'package:meow_client/core/formatting.dart';
@@ -51,41 +52,15 @@ const _kSubscriptionProxyPreviewLimit = 5;
 const _kSubscriptionOperationSoftWarningDelay = Duration(seconds: 15);
 const _kSubscriptionOperationTimeout = Duration(seconds: 30);
 const _kSubscriptionSheetListExtent = .38;
-const _kSubscriptionSheetAddQuickExtent = .44;
 const _kSubscriptionSheetAddManualExtent = .92;
 const _kSubscriptionSheetMaxExtent = .92;
 const _kSubscriptionSheetHeaderHeight = 104.0;
-const _kAddSubscriptionSheetHeaderHeight = 104.0;
 const _kSubscriptionCardHeight = 116.0;
 const _kSubscriptionCardGap = 10.0;
 const _kSubscriptionSheetDragThreshold = appBottomSheetDragThreshold;
-const _kAddSubscriptionSecondaryRowHeight = 48.0;
 const _kSubscriptionSheetAnimationDuration = appBottomSheetAnimationDuration;
 const _kSubscriptionSummaryHydrationDelay = Duration(milliseconds: 420);
 const _kAutoRefreshOptions = <int>[0, 60, 180, 360, 720, 1440];
-
-double _addSubscriptionQuickButtonHeight(
-  double availableWidth, {
-  double textExtra = 0,
-}) {
-  return ((availableWidth - 18 * 2 - 10 * 2) / 3).clamp(148.0, 164.0) +
-      textExtra;
-}
-
-double _addSubscriptionQuickContentHeight({
-  required double availableWidth,
-  required double bottomPadding,
-  double textExtra = 0,
-}) {
-  return _kAddSubscriptionSheetHeaderHeight +
-      textExtra +
-      8 +
-      _addSubscriptionQuickButtonHeight(availableWidth, textExtra: textExtra) +
-      16 +
-      _kAddSubscriptionSecondaryRowHeight +
-      18 +
-      bottomPadding;
-}
 
 String _subscriptionLastUpdatedText(BuildContext context, int milliseconds) {
   final locale = Localizations.localeOf(context);
@@ -1175,7 +1150,10 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
         14;
   }
 
-  double _targetSheetHeight(BuildContext context) {
+  double _targetSheetHeight(
+    BuildContext context,
+    _AddSubscriptionLayout addLayout,
+  ) {
     final mediaQuery = MediaQuery.of(context);
     final availableHeight = mediaQuery.size.height;
     final maxHeight = availableHeight * _kSubscriptionSheetMaxExtent;
@@ -1183,14 +1161,8 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
       if (_addSheetMode == _AddSubscriptionSheetMode.manual) {
         return availableHeight * _kSubscriptionSheetAddManualExtent;
       }
-      final requiredHeight = _addSubscriptionQuickContentHeight(
-        availableWidth: mediaQuery.size.width,
-        bottomPadding: mediaQuery.padding.bottom,
-        textExtra: (mediaQuery.textScaler.scale(52) - 52).clamp(0, 160),
-      );
-      return requiredHeight
-          .clamp(availableHeight * _kSubscriptionSheetAddQuickExtent, maxHeight)
-          .toDouble();
+      final requiredHeight = addLayout.quickHeight(mediaQuery.padding.bottom);
+      return requiredHeight.clamp(0, maxHeight).toDouble();
     }
     if (_subscriptions.isEmpty) {
       return availableHeight * .40;
@@ -1211,12 +1183,22 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) => _buildSheet(
+      context,
+      _AddSubscriptionLayout(
+        constraints.maxWidth,
+        MediaQuery.textScalerOf(context),
+      ),
+    ),
+  );
+
+  Widget _buildSheet(BuildContext context, _AddSubscriptionLayout addLayout) {
     final l10n = AppLocalizations.of(context);
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final bottomPadding = MediaQuery.paddingOf(context).bottom;
-    final sheetHeight = _targetSheetHeight(context);
+    final sheetHeight = _targetSheetHeight(context, addLayout);
     final listCanScroll = _subscriptionListCanScroll(context, sheetHeight);
 
     return AnimatedContainer(
@@ -1241,6 +1223,7 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
               ),
               child: _sheetMode == _SubscriptionsSheetMode.add
                   ? _AddSubscriptionSheet(
+                      layout: addLayout,
                       addingSource:
                           widget.targetProfileId != null && !_addingToLocalList,
                       addingToLocalList: _addingToLocalList,
