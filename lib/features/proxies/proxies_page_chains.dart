@@ -449,10 +449,14 @@ class _AddProxyChainSheetState extends State<_AddProxyChainSheet> {
                             ),
                             title: Text(
                               _localizedProxyTitle(l10n, proxy),
+                              style: theme.textTheme.titleSmall,
+                              maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                             ),
                             subtitle: Text(
                               _localizedProxyDetail(l10n, proxy),
+                              style: theme.textTheme.bodySmall,
+                              maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                             ),
                             trailing: Row(

@@ -152,6 +152,8 @@ void main() {
       final row = tester.getRect(find.byKey(ValueKey('proxy-select-$tag')));
       await tester.longPressAt(Offset(row.left + 38, row.center.dy));
       await tester.pumpAndSettle();
+      expect(find.text('Server actions'), findsOneWidget);
+      expect(find.byType(DraggableScrollableSheet), findsOneWidget);
       await tester.tap(find.text(action));
       await tester.pumpAndSettle();
     }

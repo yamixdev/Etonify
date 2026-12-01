@@ -635,6 +635,12 @@ class AppLocalizationsRu extends AppLocalizations {
   String get shareProxyTitle => 'Поделиться';
 
   @override
+  String get proxyActionsTitle => 'Действия с сервером';
+
+  @override
+  String get shareGroupActiveServer => 'Данные активного сервера';
+
+  @override
   String get proxyPin => 'Закрепить сервер';
 
   @override
@@ -2103,6 +2109,17 @@ class AppLocalizationsRu extends AppLocalizations {
   String get dnsResolverTitle => 'DNS-сервер';
 
   @override
+  String get dnsResolverHelpTooltip => 'Для чего нужен этот DNS-сервер?';
+
+  @override
+  String get dnsDirectResolverHelp =>
+      'Находит IP-адреса сайтов, к которым приложение подключается напрямую. По умолчанию эти DNS-запросы тоже идут напрямую.';
+
+  @override
+  String get dnsProxyResolverHelp =>
+      'Находит IP-адреса сайтов, которые открываются через прокси. Запросы идут через выбранный прокси.';
+
+  @override
   String get dnsDirectPresetSubtitle => 'Рекомендуется udp://1.1.1.1';
 
   @override
@@ -2949,7 +2966,7 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String russiaRoutesItemsProcessed(int completed) {
-    return 'Обработано списков: $completed.';
+    return 'Проверено категорий: $completed.';
   }
 
   @override

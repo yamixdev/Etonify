@@ -67,6 +67,9 @@ class SettingsDnsPage extends ConsumerWidget {
       showDragHandle: true,
       builder: (context) => _DnsResolverSheet(
         title: direct ? l10n.dnsDirectTitle : l10n.dnsProxyTitle,
+        helpText: direct
+            ? l10n.dnsDirectResolverHelp
+            : l10n.dnsProxyResolverHelp,
         resolver: current,
         secureOnly: secureOnly,
         allowSystem: allowSystem,
@@ -237,6 +240,7 @@ class _DnsPreset {
 class _DnsResolverSheet extends StatefulWidget {
   const _DnsResolverSheet({
     required this.title,
+    required this.helpText,
     required this.resolver,
     required this.secureOnly,
     required this.allowSystem,
@@ -244,6 +248,7 @@ class _DnsResolverSheet extends StatefulWidget {
   });
 
   final String title;
+  final String helpText;
   final String resolver;
   final bool secureOnly;
   final bool allowSystem;
@@ -258,6 +263,7 @@ class _DnsResolverSheetState extends State<_DnsResolverSheet> {
     text: dnsResolverFieldText(widget.resolver),
   );
   String? _error;
+  bool _showHelp = false;
 
   @override
   void dispose() {
@@ -312,7 +318,37 @@ class _DnsResolverSheetState extends State<_DnsResolverSheet> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(widget.title, style: theme.textTheme.titleLarge),
+              Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      widget.title,
+                      style: theme.textTheme.titleLarge,
+                    ),
+                  ),
+                  IconButton(
+                    isSelected: _showHelp,
+                    tooltip: l10n.dnsResolverHelpTooltip,
+                    icon: const Icon(Icons.help_outline_rounded, size: 20),
+                    selectedIcon: const Icon(Icons.help_rounded, size: 20),
+                    onPressed: () => setState(() => _showHelp = !_showHelp),
+                  ),
+                ],
+              ),
+              if (_showHelp)
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.surfaceContainerHigh,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Text(
+                      widget.helpText,
+                      style: theme.textTheme.bodyMedium,
+                    ),
+                  ),
+                ),
               const Gap(16),
               TextField(
                 key: const ValueKey('dns-resolver-input'),

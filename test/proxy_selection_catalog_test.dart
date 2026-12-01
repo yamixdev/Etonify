@@ -4,6 +4,62 @@ import 'package:meow_client/models/subscription.dart';
 
 void main() {
   test(
+    'chain exits hide auto members but retain standalone and single nodes',
+    () {
+      Outbound node(String tag) => Outbound(
+        tag: tag,
+        name: tag,
+        config: {
+          'type': 'shadowsocks',
+          'server': '$tag.example',
+          'server_port': 443,
+          'method': 'aes-128-gcm',
+          'password': 'test-only',
+        },
+      );
+
+      final subscription = Subscription(
+        id: 'test',
+        name: 'Test subscription',
+        url: '',
+        outbounds: [
+          'standalone',
+          'member-a',
+          'member-b',
+          'only',
+        ].map(node).toList(),
+        groups: const [
+          SubscriptionGroup(
+            tag: 'auto',
+            name: 'Auto',
+            outboundTags: ['member-a', 'member-b'],
+          ),
+          SubscriptionGroup(
+            tag: 'single',
+            name: 'Single server',
+            outboundTags: ['only'],
+            fallbackOutboundTags: ['only'],
+          ),
+        ],
+      );
+
+      expect(
+        {
+          for (final choice in proxyChainExitChoices(subscription))
+            choice.outbound.tag: choice.name,
+        },
+        {'standalone': 'standalone', 'only': 'Single server'},
+      );
+      expect(
+        proxyChainExitChoices(
+          subscription.copyWith(showGroupMembers: true),
+        ).map((choice) => choice.name),
+        ['standalone', 'member-a', 'member-b', 'only'],
+      );
+    },
+  );
+
+  test(
     'fallback ownership survives serialization without becoming a member',
     () {
       final saved = SubscriptionGroup.fromMap(

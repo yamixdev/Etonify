@@ -66,8 +66,6 @@ Duration _runtimeResortInterval(int proxyCount) {
 
 enum _ProxyChainAction { edit, rename, remove }
 
-enum _ProxyGroupAction { members, latency, share, pin }
-
 String _proxySortLabel(AppLocalizations l10n, ProxySort sort) => switch (sort) {
   ProxySort.source => l10n.sortByDefault,
   ProxySort.latency => l10n.sortByLatency,
@@ -1348,28 +1346,6 @@ class _ProxiesPageState extends State<ProxiesPage> {
     }
   }
 
-  Future<void> _openProxyShareSheet(
-    AppProxySummary proxy, {
-    required Outbound? outbound,
-    Future<bool> Function()? onTogglePin,
-  }) async {
-    if (outbound == null) {
-      return;
-    }
-    if (widget.hapticEnabled) {
-      unawaited(HapticFeedback.selectionClick());
-    }
-    await showProxyShareSheet(
-      context,
-      proxy: proxy,
-      outbound: outbound,
-      sourceProfileId: widget.profileId,
-      onLocalListChanged: widget.onLocalListChanged,
-      pinned: widget.pinnedProxyTags.contains(proxy.tag),
-      onTogglePin: onTogglePin,
-    );
-  }
-
   Future<bool> Function()? _pinAction(
     AppProxySummary proxy, {
     bool allowNestedPin = false,
@@ -1415,137 +1391,60 @@ class _ProxiesPageState extends State<ProxiesPage> {
       await _openProxyChainActionSheet(proxy);
       return;
     }
-    if (!proxy.isGroup) {
-      final togglePin = _pinAction(proxy, allowNestedPin: allowNestedPin);
-      final outbound = widget.outboundForTag?.call(proxy.tag);
-      if (outbound != null) {
-        await _openProxyShareSheet(
-          proxy,
-          outbound: outbound,
-          onTogglePin: togglePin,
-        );
-        return;
-      }
-      if (togglePin == null) return;
-      final profileId = widget.profileId;
-      final pinned = widget.pinnedProxyTags.contains(proxy.tag);
-      final confirmed = await showModalBottomSheet<bool>(
-        context: context,
-        showDragHandle: true,
-        builder: (context) {
-          final l10n = AppLocalizations.of(context);
-          return SafeArea(
-            child: ListTile(
-              leading: Icon(
-                pinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
-              ),
-              title: Text(pinned ? l10n.proxyUnpin : l10n.proxyPin),
-              subtitle: Text(_localizedProxyTitle(l10n, proxy)),
-              onTap: () => Navigator.pop(context, true),
-            ),
-          );
-        },
-      );
-      if (confirmed == true && mounted && profileId == widget.profileId) {
-        await togglePin();
-      }
-      return;
-    }
     final profileId = widget.profileId;
-    final checkLatency = widget.onProxyUrlTest;
     final togglePin = _pinAction(proxy, allowNestedPin: allowNestedPin);
-    final pinned = widget.pinnedProxyTags.contains(proxy.tag);
-    final effective =
+    final presentation =
         widget.runtimeStates?.valueFor(proxy.tag)?.presentation ?? proxy;
-    final members = _groupChildren(proxy);
-    final selected = members
-        .where((member) => member.tag == effective.selectedChildTag)
-        .firstOrNull;
-    final selectedOutbound = selected == null || selected.isGroup
-        ? null
-        : widget.outboundForTag?.call(selected.tag);
     final canOpenMembers =
         widget.showGroupMembers &&
+        proxy.isGroup &&
         proxy.membersSelectable &&
-        members.isNotEmpty &&
+        _groupChildren(proxy).isNotEmpty &&
         (!allowNestedPin || openMembers != null);
-    if (!canOpenMembers &&
-        checkLatency == null &&
-        selectedOutbound == null &&
-        togglePin == null) {
-      return;
-    }
+    final endpoint = _proxyForSharing(presentation);
+    final outbound = endpoint == null
+        ? null
+        : widget.outboundForTag?.call(endpoint.tag);
+    if (outbound == null && togglePin == null && !canOpenMembers) return;
     if (widget.hapticEnabled) {
       unawaited(HapticFeedback.selectionClick());
     }
-    final action = await showModalBottomSheet<_ProxyGroupAction>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      builder: (sheetContext) {
-        final l10n = AppLocalizations.of(sheetContext);
-        Widget option(_ProxyGroupAction action, IconData icon, String label) =>
-            ListTile(
-              leading: Icon(icon),
-              title: Text(label),
-              onTap: () => Navigator.of(sheetContext).pop(action),
-            );
-        return SafeArea(
-          top: false,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _ProxyShareSummary(proxy: effective),
-                if (canOpenMembers)
-                  option(
-                    _ProxyGroupAction.members,
-                    Icons.list_rounded,
-                    l10n.proxyGroupOpenMembers,
-                  ),
-                if (checkLatency != null)
-                  option(
-                    _ProxyGroupAction.latency,
-                    Icons.bolt_rounded,
-                    l10n.refreshLatency,
-                  ),
-                if (selectedOutbound != null)
-                  option(
-                    _ProxyGroupAction.share,
-                    Icons.share_outlined,
-                    l10n.shareProxyTitle,
-                  ),
-                if (togglePin != null)
-                  option(
-                    _ProxyGroupAction.pin,
-                    pinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
-                    pinned ? l10n.proxyUnpin : l10n.proxyPin,
-                  ),
-              ],
-            ),
-          ),
-        );
-      },
+    await showProxyShareSheet(
+      context,
+      proxy: presentation,
+      outbound: outbound,
+      sourceProfileId: profileId,
+      onLocalListChanged: widget.onLocalListChanged,
+      pinned: widget.pinnedProxyTags.contains(proxy.tag),
+      onTogglePin: togglePin,
+      onOpenMembers: canOpenMembers
+          ? () {
+              if (!mounted || profileId != widget.profileId) return;
+              if (openMembers != null) {
+                openMembers();
+              } else {
+                unawaited(_openGroupOutbounds(proxy, Rect.zero));
+              }
+            }
+          : null,
     );
-    if (!mounted || profileId != widget.profileId) return;
-    switch (action) {
-      case _ProxyGroupAction.members:
-        if (openMembers != null) {
-          openMembers();
-        } else {
-          await _openGroupOutbounds(proxy, Rect.zero);
-        }
-      case _ProxyGroupAction.latency:
-        await checkLatency!(proxy.tag);
-      case _ProxyGroupAction.share:
-        await _openProxyShareSheet(selected!, outbound: selectedOutbound);
-      case _ProxyGroupAction.pin:
-        await togglePin!();
-      case null:
-        break;
+  }
+
+  AppProxySummary? _proxyForSharing(AppProxySummary proxy) {
+    final visited = <String>{};
+    var current = proxy;
+    while (current.isGroup) {
+      if (!visited.add(current.tag)) return null;
+      final members = _groupChildren(current);
+      final selected = current.selectedChildTag;
+      final child = selected == null || selected.isEmpty
+          ? members.singleOrNull
+          : members.where((member) => member.tag == selected).firstOrNull;
+      if (child == null) return null;
+      current =
+          widget.runtimeStates?.valueFor(child.tag)?.presentation ?? child;
     }
+    return current;
   }
 
   void _sortItems(List<AppProxySummary> items, {bool keepLowestFirst = true}) {

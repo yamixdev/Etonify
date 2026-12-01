@@ -52,6 +52,55 @@ final _directTile = find.byKey(const ValueKey('dns-edit-direct'));
 final _proxyTile = find.byKey(const ValueKey('dns-edit-proxy'));
 
 void main() {
+  testWidgets('resolver help opens inline without changing the draft', (
+    tester,
+  ) async {
+    final container = ProviderContainer(
+      overrides: [
+        appSettingsControllerProvider.overrideWithValue(
+          AppSettingsController(),
+        ),
+        appSettingsCommandsProvider.overrideWithValue(AppSettingsCommands()),
+      ],
+    );
+    addTearDown(container.dispose);
+    await tester.pumpWidget(
+      _dnsSettingsApp(
+        harnessKey: GlobalKey<_DnsSettingsHarnessState>(),
+        container: container,
+      ),
+    );
+    final help = find.byTooltip('What is this DNS server for?');
+    final directHelp = find.textContaining('sites that connect directly');
+    final proxyHelp = find.textContaining('sites that use the proxy');
+
+    await tester.tap(_directTile);
+    await tester.pumpAndSettle();
+    expect(directHelp, findsNothing);
+    await tester.enterText(_directResolverField(), 'https://dns.example/query');
+    await tester.tap(help);
+    await tester.pumpAndSettle();
+    expect(directHelp, findsOneWidget);
+    expect(proxyHelp, findsNothing);
+    expect(
+      tester.widget<TextField>(_directResolverField()).controller!.text,
+      'https://dns.example/query',
+    );
+    await tester.tap(help);
+    await tester.pumpAndSettle();
+    expect(directHelp, findsNothing);
+    tester.state<NavigatorState>(find.byType(Navigator)).pop();
+    await tester.pumpAndSettle();
+
+    await tester.tap(_proxyTile);
+    await tester.pumpAndSettle();
+    await tester.tap(help);
+    await tester.pumpAndSettle();
+    expect(directHelp, findsNothing);
+    expect(proxyHelp, findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Fake IP is available in DNS with compatibility guard', (
     tester,
   ) async {

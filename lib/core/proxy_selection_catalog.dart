@@ -122,6 +122,45 @@ class ProxySelectionCatalog {
   }
 }
 
+/// A chain exit must be a concrete proxy whose outbound can take a detour.
+List<({Outbound outbound, String name})> proxyChainExitChoices(
+  Subscription subscription,
+) {
+  final concrete = {
+    for (final outbound in subscription.outbounds)
+      if (isConcreteSubscriptionServer(outbound) &&
+          outbound.config['_group_only'] != true)
+        outbound.tag: outbound,
+  };
+  final names = <String, String>{};
+  if (!subscription.showGroupMembers) {
+    final catalog = ProxySelectionCatalog(
+      subscription.outbounds,
+      subscription.groups,
+    );
+    for (final outbound in catalog.standaloneOutbounds) {
+      names[outbound.tag] = outbound.name;
+    }
+    for (final group in catalog.groups) {
+      final members = {
+        ...group.outboundTags,
+        ...group.fallbackOutboundTags,
+      }.where(concrete.containsKey).take(2).toList();
+      if (members.length == 1) {
+        names.putIfAbsent(members.single, () => group.name);
+      }
+    }
+  }
+  return [
+    for (final outbound in concrete.values)
+      if (subscription.showGroupMembers || names.containsKey(outbound.tag))
+        (
+          outbound: outbound,
+          name: (names[outbound.tag] ?? outbound.name).trim(),
+        ),
+  ];
+}
+
 /// Legacy provider-balancer tags resolve to their enclosing profile, unless
 /// more than one profile claims the same tag.
 Map<String, String> proxySelectionAliases(Iterable<SubscriptionGroup> groups) {

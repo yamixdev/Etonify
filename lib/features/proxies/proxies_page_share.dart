@@ -4,14 +4,15 @@ part of 'proxies_page.dart';
 Future<void> showProxyShareSheet(
   BuildContext context, {
   required AppProxySummary proxy,
-  required Outbound outbound,
+  required Outbound? outbound,
   Map<String, dynamic>? singboxConfig,
   String? sourceProfileId,
   ValueChanged<String>? onLocalListChanged,
   bool pinned = false,
   Future<bool> Function()? onTogglePin,
-}) {
-  return showModalBottomSheet<void>(
+  VoidCallback? onOpenMembers,
+}) async {
+  final openMembers = await showModalBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
     useSafeArea: false,
@@ -24,8 +25,10 @@ Future<void> showProxyShareSheet(
       onLocalListChanged: onLocalListChanged,
       pinned: pinned,
       onTogglePin: onTogglePin,
+      canOpenMembers: onOpenMembers != null,
     ),
   );
+  if (openMembers == true && context.mounted) onOpenMembers?.call();
 }
 
 String _prettyJson(Map<String, dynamic> value) {
@@ -576,15 +579,17 @@ class _ProxyShareSheet extends StatefulWidget {
     this.onLocalListChanged,
     this.pinned = false,
     this.onTogglePin,
+    this.canOpenMembers = false,
   });
 
   final AppProxySummary proxy;
-  final Outbound outbound;
+  final Outbound? outbound;
   final Map<String, dynamic>? singboxConfig;
   final String? sourceProfileId;
   final ValueChanged<String>? onLocalListChanged;
   final bool pinned;
   final Future<bool> Function()? onTogglePin;
+  final bool canOpenMembers;
 
   @override
   State<_ProxyShareSheet> createState() => _ProxyShareSheetState();
@@ -592,20 +597,21 @@ class _ProxyShareSheet extends StatefulWidget {
 
 class _ProxyShareSheetState extends State<_ProxyShareSheet> {
   late final Future<List<Subscription>>? _localLists =
-      isConcreteSubscriptionServer(widget.outbound)
+      widget.outbound != null && isConcreteSubscriptionServer(widget.outbound!)
       ? SubscriptionStore.getQuickAddLocalLists()
       : null;
   bool _adding = false;
 
   Future<void> _addToLocalList(String? id) async {
-    if (id == null || _adding) return;
+    final outbound = widget.outbound;
+    if (id == null || outbound == null || _adding) return;
     setState(() => _adding = true);
     final onChanged = widget.onLocalListChanged;
     LocalListAddResult result;
     try {
       result = await SubscriptionStore.addProxyToLocalList(
         id,
-        widget.outbound,
+        outbound,
         sourceProfileId: widget.sourceProfileId,
       );
     } catch (error) {
@@ -672,19 +678,31 @@ class _ProxyShareSheetState extends State<_ProxyShareSheet> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final bottomInset = appSystemNavigationBarInset(context);
-    final shareLink = _outboundShareLink(widget.outbound);
+    final outbound = widget.outbound;
+    final shareLink = outbound == null ? null : _outboundShareLink(outbound);
     final l10n = AppLocalizations.of(context);
     final config =
-        widget.singboxConfig ?? _singboxOutboundJson(widget.outbound);
-    final configJson = _prettyJson(config);
-    final firstOutbound = (config['outbounds'] as List?)?.firstOrNull;
+        widget.singboxConfig ??
+        (outbound == null ? null : _singboxOutboundJson(outbound));
+    final configJson = config == null ? null : _prettyJson(config);
+    final firstOutbound = (config?['outbounds'] as List?)?.firstOrNull;
     final configLabel =
         firstOutbound is Map && firstOutbound.containsKey('protocol')
         ? 'Xray JSON'
         : l10n.shareSingboxOutboundLabel;
     return DraggableScrollableSheet(
       expand: false,
-      initialChildSize: widget.onTogglePin == null ? .46 : .52,
+      initialChildSize: switch ((
+        configJson != null,
+        widget.onTogglePin != null,
+        widget.canOpenMembers,
+      )) {
+        (false, true, true) => .46,
+        (false, _, _) => .38,
+        (true, true, true) => .58,
+        (true, false, false) => .46,
+        _ => .52,
+      },
       minChildSize: .22,
       maxChildSize: .74,
       builder: (context, scrollController) {
@@ -715,67 +733,97 @@ class _ProxyShareSheetState extends State<_ProxyShareSheet> {
                     ),
                     const SizedBox(height: 18),
                     Text(
-                      l10n.shareProxyTitle,
+                      configJson == null
+                          ? l10n.proxyActionsTitle
+                          : l10n.shareProxyTitle,
                       style: theme.textTheme.titleLarge,
                     ),
                     const SizedBox(height: 8),
                     _ProxyShareSummary(proxy: widget.proxy),
                     const SizedBox(height: 12),
-                    Material(
-                      color: theme.colorScheme.surfaceContainerLow,
-                      borderRadius: BorderRadius.circular(18),
-                      clipBehavior: Clip.antiAlias,
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          _ProxyShareActionTile(
-                            label: l10n.shareProxyLinkLabel,
-                            icon: FluentIcons.clipboard_link_24_regular,
-                            enabled: shareLink != null,
-                            onTap: shareLink == null
-                                ? null
-                                : () => _copy(
-                                    context,
-                                    value: shareLink,
-                                    label: l10n.shareProxyLinkLabel,
-                                  ),
-                          ),
-                          Divider(
-                            height: 1,
-                            indent: 56,
-                            color: theme.colorScheme.outlineVariant.withValues(
-                              alpha: .28,
-                            ),
-                          ),
-                          _ProxyShareActionTile(
-                            label: configLabel,
-                            icon: FluentIcons.clipboard_code_24_regular,
-                            onTap: () => _copy(
-                              context,
-                              value: configJson,
-                              label: configLabel,
-                            ),
-                          ),
-                        ],
+                    if (configJson != null && widget.proxy.isGroup) ...[
+                      Text(
+                        l10n.shareGroupActiveServer,
+                        style: theme.textTheme.labelLarge,
                       ),
-                    ),
-                    if (widget.onTogglePin != null)
+                      const SizedBox(height: 8),
+                    ],
+                    if (configJson != null)
+                      Material(
+                        color: theme.colorScheme.surfaceContainerLow,
+                        borderRadius: BorderRadius.circular(18),
+                        clipBehavior: Clip.antiAlias,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            _ProxyShareActionTile(
+                              label: l10n.shareProxyLinkLabel,
+                              icon: FluentIcons.clipboard_link_24_regular,
+                              enabled: shareLink != null,
+                              onTap: shareLink == null
+                                  ? null
+                                  : () => _copy(
+                                      context,
+                                      value: shareLink,
+                                      label: l10n.shareProxyLinkLabel,
+                                    ),
+                            ),
+                            Divider(
+                              height: 1,
+                              indent: 56,
+                              color: theme.colorScheme.outlineVariant
+                                  .withValues(alpha: .28),
+                            ),
+                            _ProxyShareActionTile(
+                              label: configLabel,
+                              icon: FluentIcons.clipboard_code_24_regular,
+                              onTap: () => _copy(
+                                context,
+                                value: configJson,
+                                label: configLabel,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    if (widget.onTogglePin != null || widget.canOpenMembers)
                       Padding(
-                        padding: const EdgeInsets.only(top: 12),
+                        padding: EdgeInsets.only(
+                          top: configJson == null ? 0 : 12,
+                        ),
                         child: Material(
                           color: theme.colorScheme.surfaceContainerLow,
                           borderRadius: BorderRadius.circular(18),
                           clipBehavior: Clip.antiAlias,
-                          child: ListTile(
-                            leading: Icon(
-                              widget.pinned
-                                  ? Icons.push_pin_rounded
-                                  : Icons.push_pin_outlined,
-                            ),
-                            title: Text(
-                              widget.pinned ? l10n.proxyUnpin : l10n.proxyPin,
-                            ),
-                            onTap: _adding ? null : _togglePin,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (widget.onTogglePin != null)
+                                ListTile(
+                                  leading: Icon(
+                                    widget.pinned
+                                        ? Icons.push_pin_rounded
+                                        : Icons.push_pin_outlined,
+                                  ),
+                                  title: Text(
+                                    widget.pinned
+                                        ? l10n.proxyUnpin
+                                        : l10n.proxyPin,
+                                  ),
+                                  onTap: _adding ? null : _togglePin,
+                                ),
+                              if (widget.canOpenMembers) ...[
+                                if (widget.onTogglePin != null)
+                                  const Divider(height: 1, indent: 56),
+                                ListTile(
+                                  leading: const Icon(Icons.list_rounded),
+                                  title: Text(l10n.proxyGroupOpenMembers),
+                                  onTap: _adding
+                                      ? null
+                                      : () => Navigator.of(context).pop(true),
+                                ),
+                              ],
+                            ],
                           ),
                         ),
                       ),

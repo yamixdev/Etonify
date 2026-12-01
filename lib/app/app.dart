@@ -331,7 +331,15 @@ class _MeowClientState extends ConsumerState<MeowClient>
   int _latencyDependencyChildGeneration = -1;
   LatencyDependencyIndex? _latencyDependencyIndex;
   Set<String> _lowestLatencyGroupTags = const {};
-  final Map<String, List<AppProxySummary>> _proxyChainTargetSourceCache = {};
+  final Map<
+    String,
+    ({
+      bool showGroupMembers,
+      String payloadRevision,
+      List<AppProxySummary> targets,
+    })
+  >
+  _proxyChainTargetSourceCache = {};
   String? _lastQuickSettingsTileLabel;
   ColorScheme? _dynamicLightScheme;
   ColorScheme? _dynamicDarkScheme;
@@ -1520,67 +1528,54 @@ class _MeowClientState extends ConsumerState<MeowClient>
           .toList(growable: false);
     }
 
+    final metadata = _subscriptions
+        .where((subscription) => subscription.id == normalizedId)
+        .firstOrNull;
+    if (metadata == null) return const [];
     final cached = _proxyChainTargetSourceCache.remove(normalizedId);
-    if (cached != null) {
+    if (cached != null &&
+        cached.showGroupMembers == metadata.showGroupMembers &&
+        cached.payloadRevision == metadata.payloadRevision) {
       _proxyChainTargetSourceCache[normalizedId] = cached;
-      return availableTargets(cached);
+      return availableTargets(cached.targets);
     }
-    Subscription? subscription;
-    for (final metadata in _subscriptions) {
-      if (metadata.id != normalizedId) {
-        continue;
-      }
-      subscription = metadata.outbounds.isNotEmpty
-          ? metadata
-          : await SubscriptionStore.withPayloadInBackground(metadata);
-      break;
-    }
-    if (subscription == null) {
-      return const [];
-    }
-    final targets = subscription.outbounds
-        .where((outbound) => !outbound.info.deleted)
-        .where((outbound) => !_isGroupOnlyOutbound(outbound))
+    final subscription = metadata.outbounds.isNotEmpty
+        ? metadata
+        : await SubscriptionStore.withPayloadInBackground(metadata);
+    final targets = proxyChainExitChoices(subscription)
         .map(
-          (outbound) => _proxyChainTargetSummary(
-            subscription: subscription!,
-            outbound: outbound,
+          (choice) => _proxyChainTargetSummary(
+            subscriptionId: normalizedId,
+            outbound: choice.outbound,
+            name: choice.name,
           ),
         )
         .toList(growable: false);
-    _cacheProxyChainTargetSource(normalizedId, targets);
-    return availableTargets(targets);
-  }
-
-  void _cacheProxyChainTargetSource(
-    String subscriptionId,
-    List<AppProxySummary> targets,
-  ) {
-    _proxyChainTargetSourceCache.remove(subscriptionId);
-    _proxyChainTargetSourceCache[subscriptionId] = targets;
+    _proxyChainTargetSourceCache.remove(normalizedId);
+    _proxyChainTargetSourceCache[normalizedId] = (
+      showGroupMembers: subscription.showGroupMembers,
+      payloadRevision: subscription.payloadRevision,
+      targets: targets,
+    );
     while (_proxyChainTargetSourceCache.length >
         _proxyChainTargetSourceCacheMaximumEntries) {
       _proxyChainTargetSourceCache.remove(
         _proxyChainTargetSourceCache.keys.first,
       );
     }
+    return availableTargets(targets);
   }
 
   AppProxySummary _proxyChainTargetSummary({
-    required Subscription subscription,
+    required String subscriptionId,
     required Outbound outbound,
+    required String name,
   }) {
     final protocolLabel = _protocolLabel(outbound.config, outbound.type);
     final endpointLabel = _endpointLabel(outbound);
-    final outboundName = outbound.name.trim().isEmpty
-        ? outbound.tag
-        : outbound.name.trim();
-    final subscriptionName = subscription.name.trim();
     return AppProxySummary(
-      tag: proxyChainTargetRef(subscription.id, outbound.tag),
-      displayName: subscriptionName.isEmpty
-          ? outboundName
-          : '$subscriptionName · $outboundName',
+      tag: proxyChainTargetRef(subscriptionId, outbound.tag),
+      displayName: name.isEmpty ? outbound.tag : name,
       countryCode: outboundDisplayCountryCode(
         outbound,
         markAllServersRussia: false,
@@ -1600,41 +1595,35 @@ class _MeowClientState extends ConsumerState<MeowClient>
     );
   }
 
-  Future<({Subscription subscription, Outbound outbound})?>
+  Future<({String subscriptionId, Outbound outbound, String name})?>
   _resolveProxyChainTarget(String targetRef) async {
     final normalized = targetRef.trim();
     if (normalized.isEmpty) {
       return null;
     }
-    final parts = normalized.split('\n');
-    if (parts.length >= 2) {
-      final subscriptionId = parts.first.trim();
-      final outboundTag = parts.sublist(1).join('\n').trim();
-      for (final metadata in _subscriptions) {
-        if (metadata.id != subscriptionId) {
-          continue;
-        }
-        final subscription = metadata.outbounds.isNotEmpty
-            ? metadata
-            : await SubscriptionStore.getInBackground(metadata.id);
-        if (subscription == null) {
-          return null;
-        }
-        for (final outbound in subscription.outbounds) {
-          if (outbound.tag == outboundTag && !outbound.info.deleted) {
-            return (subscription: subscription, outbound: outbound);
-          }
-        }
+    final separator = normalized.indexOf('\n');
+    final subscriptionId = separator < 0
+        ? _activeProfileId
+        : normalized.substring(0, separator).trim();
+    final outboundTag = normalized.substring(separator + 1).trim();
+    final metadata = _subscriptions
+        .where((subscription) => subscription.id == subscriptionId)
+        .firstOrNull;
+    if (metadata == null) return null;
+    final subscription = metadata.outbounds.isNotEmpty
+        ? metadata
+        : await SubscriptionStore.getInBackground(metadata.id);
+    if (subscription == null) return null;
+    for (final choice in proxyChainExitChoices(subscription)) {
+      if (choice.outbound.tag == outboundTag) {
+        return (
+          subscriptionId: subscriptionId,
+          outbound: choice.outbound,
+          name: choice.name.isEmpty ? outboundTag : choice.name,
+        );
       }
-      return null;
     }
-    _ensureActiveLookupCaches();
-    final outbound = _activeOutboundByTagLookup[normalized];
-    final subscription = _activeSubscription;
-    if (subscription == null || outbound == null) {
-      return null;
-    }
-    return (subscription: subscription, outbound: outbound);
+    return null;
   }
 
   SubscriptionProxyChain? _proxyChainForTag(String tag) {
@@ -2714,7 +2703,11 @@ class _MeowClientState extends ConsumerState<MeowClient>
       ensureActiveSubscriptionHydrated:
           _ensureActiveSubscriptionHydratedForRuntime,
       ensureConfigDataReady: () async {
-        if (_adBlockEnabled) await _ensureAdBlockStatusLoaded();
+        await Future.wait([
+          if (_adBlockEnabled) _ensureAdBlockStatusLoaded(),
+          if (_useRussiaRouteData && _russiaRouteDataStatus.needsBundledInstall)
+            _ensureBundledRussiaRules(),
+        ]);
       },
       runtimeLifecycle: _runtimeLifecycle,
       applyStartupValidationResult: _applyStartupValidationResult,
@@ -3764,10 +3757,11 @@ class _MeowClientState extends ConsumerState<MeowClient>
   }) async {
     if (includeAdBlock) unawaited(_ensureAdBlockStatusLoaded());
     if (!includeRussiaRouteData) return;
+    final previous = _russiaRouteDataStatus;
     final statuses = await _bootstrapController.loadDeferredStatuses(
       includeAdBlock: false,
     );
-    if (!mounted) {
+    if (!mounted || !identical(previous, _russiaRouteDataStatus)) {
       return;
     }
     setState(() {
@@ -3776,6 +3770,9 @@ class _MeowClientState extends ConsumerState<MeowClient>
           .read(russiaRouteDataStatusProvider.notifier)
           .update(statuses.russiaRouteDataStatus);
     });
+    if (_useRussiaRouteData && _russiaRouteDataStatus.needsBundledInstall) {
+      await _ensureBundledRussiaRules();
+    }
   }
 
   Future<void> _ensureAdBlockStatusLoaded() =>
@@ -6115,15 +6112,13 @@ class _MeowClientState extends ConsumerState<MeowClient>
       return;
     }
     final tag = _newProxyChainTag(subscription);
-    final targetName = target.name.trim().isEmpty
-        ? target.tag
-        : target.name.trim();
+    final targetName = resolvedTarget.name;
     final chain = SubscriptionProxyChain(
       tag: tag,
       name: 'chain · $targetName',
       targetTag: target.tag,
       detourTag: detour,
-      targetSubscriptionId: resolvedTarget.subscription.id,
+      targetSubscriptionId: resolvedTarget.subscriptionId,
       targetName: targetName,
       targetCountry: _normalizeCountryCode(target.info.country),
       targetConfig: Map<String, dynamic>.from(target.config),
@@ -7638,6 +7633,26 @@ class _MeowClientState extends ConsumerState<MeowClient>
     final status = await _russiaRouteDataService.ensureUpdated(force: true);
     await _applyTrafficRuleDataStatus(status);
     return status;
+  }
+
+  Future<void> _ensureBundledRussiaRules() async {
+    try {
+      final status = await _russiaRouteDataService.ensureBundledInstalled();
+      if (!mounted ||
+          !_russiaRouteDataStatus.needsBundledInstall ||
+          !status.available) {
+        return;
+      }
+      setState(() {
+        _russiaRouteDataStatus = status;
+        ref.read(russiaRouteDataStatusProvider.notifier).update(status);
+      });
+    } catch (error) {
+      AppLogStore.warning(
+        'routing',
+        'Bundled route data preparation failed: ${error.runtimeType}',
+      );
+    }
   }
 
   Future<RussiaRouteDataStatus> _prepareTrafficRuleData(

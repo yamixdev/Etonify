@@ -3,6 +3,7 @@ import 'package:meow_client/platform/windows/windows_storage_bootstrap.dart';
 import 'package:meow_client/data/adblock/ad_block_rule_set_service.dart';
 import 'package:meow_client/data/local/app_settings_store.dart';
 import 'package:meow_client/data/routing/russia_route_data_service.dart';
+import 'package:meow_client/data/routing/traffic_rule_preset.dart';
 import 'package:meow_client/data/subscription/subscription_fetcher.dart';
 import 'package:meow_client/data/subscription/subscription_store.dart';
 import 'package:meow_client/logging/app_log_store.dart';
@@ -328,7 +329,8 @@ class AppBootstrapController {
       locationLookupConcurrency: 2,
       blockLeaks: false,
       adBlockEnabled: false,
-      useRussiaRouteData: false,
+      useRussiaRouteData: true,
+      trafficRulePreset: TrafficRulePreset.russianServicesDirect,
       bypassLocalNetwork: true,
       splitRoutingMode: SplitRoutingMode.disabled,
       splitRoutingPackages: <String>[],

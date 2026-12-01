@@ -1226,6 +1226,18 @@ abstract class AppLocalizations {
   /// **'Share'**
   String get shareProxyTitle;
 
+  /// No description provided for @proxyActionsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Server actions'**
+  String get proxyActionsTitle;
+
+  /// No description provided for @shareGroupActiveServer.
+  ///
+  /// In en, this message translates to:
+  /// **'Sharing the active server'**
+  String get shareGroupActiveServer;
+
   /// No description provided for @proxyPin.
   ///
   /// In en, this message translates to:
@@ -3815,6 +3827,24 @@ abstract class AppLocalizations {
   /// **'Resolver'**
   String get dnsResolverTitle;
 
+  /// No description provided for @dnsResolverHelpTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'What is this DNS server for?'**
+  String get dnsResolverHelpTooltip;
+
+  /// No description provided for @dnsDirectResolverHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Looks up IP addresses for sites that connect directly. By default, these DNS queries also go directly.'**
+  String get dnsDirectResolverHelp;
+
+  /// No description provided for @dnsProxyResolverHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Looks up IP addresses for sites that use the proxy. The queries go through your selected proxy.'**
+  String get dnsProxyResolverHelp;
+
   /// No description provided for @dnsDirectPresetSubtitle.
   ///
   /// In en, this message translates to:
@@ -5270,7 +5300,7 @@ abstract class AppLocalizations {
   /// No description provided for @russiaRoutesItemsProcessed.
   ///
   /// In en, this message translates to:
-  /// **'Processed lists: {completed}.'**
+  /// **'Checked categories: {completed}.'**
   String russiaRoutesItemsProcessed(int completed);
 
   /// No description provided for @russiaRoutesMissingStatus.

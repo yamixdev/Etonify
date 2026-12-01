@@ -511,6 +511,28 @@ void main() {
     );
   });
 
+  test(
+    'defaults to direct Russian services when no routing choice is stored',
+    () {
+      final store = _TestSettingsStore();
+      final fresh = store.mapState(const {});
+      expect(fresh.trafficRulePreset, TrafficRulePreset.russianServicesDirect);
+      expect(fresh.useRussiaRouteData, isTrue);
+
+      final disabled = store.mapState(const {
+        'traffic_rule_preset': 'none',
+        'use_russia_route_data': '1',
+      });
+      expect(disabled.trafficRulePreset, TrafficRulePreset.none);
+      expect(disabled.useRussiaRouteData, isFalse);
+
+      final legacyDisabled = store.mergeSafeImportMap(fresh, const {
+        'use_russia_route_data': '0',
+      });
+      expect(legacyDisabled.trafficRulePreset, TrafficRulePreset.none);
+    },
+  );
+
   test('persists and bounds notification traffic refresh seconds', () {
     final store = _TestSettingsStore();
     final state = store.mapState(const <String, dynamic>{

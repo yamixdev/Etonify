@@ -118,6 +118,7 @@ void main() {
   ) async {
     final server = _proxy('server');
     final fastest = _proxy('lowest', children: [server.tag]);
+    final pins = <(String, bool)>[];
     await tester.pumpWidget(
       _app(
         Scaffold(
@@ -135,6 +136,10 @@ void main() {
             onSelected: (_) {},
             onUrlTest: () async {},
             onProxyUrlTest: (_) async {},
+            onProxyPinChanged: (tag, pinned) async {
+              pins.add((tag, pinned));
+              return true;
+            },
             outboundForTag: (tag) => Outbound(
               tag: tag,
               name: tag,
@@ -153,13 +158,24 @@ void main() {
     await tester.longPress(find.byKey(const ValueKey('proxy-current-choice')));
     await tester.pumpAndSettle();
     expect(find.text('Share link'), findsOneWidget);
-    Navigator.of(tester.element(find.text('Share link'))).pop();
+    expect(find.text('Pin server'), findsOneWidget);
+    await tester.ensureVisible(find.text('Pin server'));
+    await tester.tap(find.text('Pin server'));
     await tester.pumpAndSettle();
+    expect(pins, [(server.tag, true)]);
 
     await tester.longPress(find.byKey(const ValueKey('proxy-select-lowest')));
     await tester.pumpAndSettle();
+    expect(find.text('Sharing the active server'), findsOneWidget);
+    expect(find.text('Share link'), findsOneWidget);
     expect(find.text('Show servers'), findsOneWidget);
-    expect(find.text('Refresh latency'), findsWidgets);
+    expect(
+      find.descendant(
+        of: find.byType(DraggableScrollableSheet),
+        matching: find.text('Refresh latency'),
+      ),
+      findsNothing,
+    );
   });
 
   testWidgets('filtered group still opens and hidden members can be restored', (

@@ -63,7 +63,7 @@ class _RoutingRuleFilesPageState extends State<RoutingRuleFilesPage> {
     _progress = service.progress.value;
     service.progress.addListener(_handleProgress);
     unawaited(_loadFiles());
-    if (!_status.available && !_busy) {
+    if (_status.needsBundledInstall && !_busy) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
           unawaited(_refresh(initialPreparation: true));

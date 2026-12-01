@@ -34,9 +34,36 @@ void main() {
             );
             expect(requests.map((uri) => uri.host), ['api.github.com']);
 
-            final status = await service.ensureUpdated(force: true);
+            final progress = <RussiaRouteUpdateProgress>[];
+            void recordProgress() {
+              if (service.progress.value case final next?) progress.add(next);
+            }
+
+            service.progress.addListener(recordProgress);
+            final status = await service
+                .ensureUpdated(force: true)
+                .whenComplete(
+                  () => service.progress.removeListener(recordProgress),
+                );
             expect(status.releaseTag, check.latestTag);
             expect(status.lastCompleteUpdateAt, isNotNull);
+            final categoryCounts = progress
+                .where(
+                  (event) =>
+                      event.stage ==
+                      RussiaRouteUpdateStage.downloadingCategories,
+                )
+                .map((event) => event.completedItems)
+                .toList();
+            expect(categoryCounts.first, 0);
+            expect(categoryCounts.last, greaterThan(0));
+            expect(categoryCounts, [...categoryCounts]..sort());
+            expect(
+              progress.where(
+                (event) => event.stage == RussiaRouteUpdateStage.activating,
+              ),
+              hasLength(1),
+            );
             for (final bundle in RussiaRouteBundle.values) {
               expect(
                 status.bundleStatus(bundle).available,
@@ -69,6 +96,9 @@ void main() {
         );
         expect(second.curatedDirectServicesPath, isNotNull);
         expect(second.lastCompleteUpdateAt, isNotNull);
+        final stillLive = await service.ensureBundledInstalled();
+        expect(stillLive.sourceKind, RussiaRouteDataService.sourceKindLive);
+        expect(stillLive.geoipRuPath, second.geoipRuPath);
         expect(
           second.bundles.values.every((bundle) => !bundle.updateFailed),
           isTrue,
@@ -773,6 +803,83 @@ other.fixture @other
     });
   });
 
+  test('an app upgrade replaces an old bundled generation offline', () async {
+    await _withIsolatedRouteStorage(() async {
+      final service = RussiaRouteDataService.instance;
+      final old = await service.ensureBundledInstalled();
+      final generation = File(old.geoipRuPath!).parent.parent;
+      final manifest = _manifestFile(old);
+      final metadata = jsonDecode(await manifest.readAsString()) as Map;
+      for (final section in ['rule-set-geoip', 'rule-set-geosite']) {
+        final legacy = await Directory(
+          '${manifest.parent.path}/$section',
+        ).create();
+        await for (final entry in Directory(
+          '${generation.path}/$section',
+        ).list()) {
+          if (entry is File)
+            await entry.copy('${legacy.path}/${entry.uri.pathSegments.last}');
+        }
+      }
+      (metadata['bundles']['runetFreedom'] as Map).remove('directory');
+      metadata['versionTag'] = 'bundled-202608291020';
+      await manifest.writeAsString(jsonEncode(metadata));
+
+      final stale = await service.loadStatus();
+      final oldFile = File(
+        '${manifest.parent.path}/rule-set-geoip/geoip-ru.srs',
+      );
+      expect(stale.available, isTrue);
+      expect(stale.geoipRuPath, oldFile.path);
+      expect(stale.needsBundledInstall, isTrue);
+      final refreshed = await HttpOverrides.runZoned(
+        service.ensureBundledInstalled,
+        createHttpClient: (_) => throw StateError('Expected offline install'),
+      );
+      expect(refreshed.versionTag, RussiaRouteDataService.bundledTag);
+      expect(refreshed.geoipRuPath, isNot(oldFile.path));
+      expect(oldFile.existsSync(), isTrue);
+      expect(refreshed.needsBundledInstall, isFalse);
+      expect(
+        (await service.ensureBundledInstalled()).geoipRuPath,
+        refreshed.geoipRuPath,
+      );
+    });
+  });
+
+  test(
+    'matching bundled archive is checked without downloading again',
+    () async {
+      await _withIsolatedRouteStorage(() async {
+        final service = RussiaRouteDataService.instance;
+        final requests = <Uri>[];
+        final bundled = await service.ensureBundledInstalled();
+        expect(bundled.packageSha256, isNotNull);
+        await HttpOverrides.runZoned(
+          () async {
+            expect((await service.checkForUpdate()).updateAvailable, isFalse);
+            final status = await service.ensureUpdated(
+              force: true,
+              bundles: const {RussiaRouteBundle.runetFreedom},
+            );
+            expect(status.geoipRuPath, bundled.geoipRuPath);
+            expect(requests.map((uri) => uri.host), [
+              'api.github.com',
+              'api.github.com',
+            ]);
+          },
+          createHttpClient: (_) => _RouteFixtureHttpClient(
+            {},
+            requests: requests,
+            runetArchiveBytes: _routeZipFixture,
+            runetTag: bundled.versionTag.substring('bundled-'.length),
+            runetSha256: bundled.packageSha256,
+          ),
+        );
+      });
+    },
+  );
+
   test('corrupt bundled SRS is rejected on the next status load', () async {
     await _withIsolatedRouteStorage(() async {
       final installed = await RussiaRouteDataService.instance
@@ -841,7 +948,7 @@ other.fixture @other
 }
 
 File _manifestFile(RussiaRouteDataStatus status) => File(
-  '${File(status.geositeRuBlockedPath!).parent.parent.path}/manifest.json',
+  '${File(status.geositeRuBlockedPath!).parent.parent.parent.path}/manifest.json',
 );
 
 Future<RussiaRouteDataStatus> _updateFixture(
@@ -863,6 +970,8 @@ class _RouteFixtureHttpClient implements HttpClient {
     this.unavailableCategories = const {},
     this.runetArchive,
     this.runetArchiveBytes,
+    this.runetTag = '202611211010',
+    this.runetSha256,
   });
   final Map<String, String> categories;
   final bool notModified;
@@ -870,6 +979,8 @@ class _RouteFixtureHttpClient implements HttpClient {
   final Set<String> unavailableCategories;
   final String? runetArchive;
   final List<int>? runetArchiveBytes;
+  final String runetTag;
+  final String? runetSha256;
 
   @override
   Future<HttpClientRequest> getUrl(Uri url) async {
@@ -882,7 +993,7 @@ class _RouteFixtureHttpClient implements HttpClient {
           ? _RouteFixtureRequest('', HttpStatus.notFound)
           : _RouteFixtureRequest(
               jsonEncode({
-                'tag_name': '202611211010',
+                'tag_name': runetTag,
                 'published_at': '2026-11-21T10:10:00Z',
                 'assets': [
                   {
@@ -890,6 +1001,7 @@ class _RouteFixtureHttpClient implements HttpClient {
                     'browser_download_url':
                         'https://fixture.invalid/sing-box.zip',
                     'size': archive.length,
+                    if (runetSha256 != null) 'digest': 'sha256:$runetSha256',
                   },
                 ],
               }),

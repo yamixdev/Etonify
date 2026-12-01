@@ -773,6 +773,10 @@ abstract class AppSettingsStore {
       sanitized[_urlTestTimeoutDefaultMigratedKey] = '0';
     }
     final merged = {...currentMap, ...sanitized};
+    if (sanitized.containsKey(_useRussiaRouteDataKey) &&
+        !sanitized.containsKey(_trafficRulePresetKey)) {
+      merged.remove(_trafficRulePresetKey);
+    }
     final mode = merged[_splitRoutingModeKey]?.toString();
     final bank = mode == 'proxy_selected'
         ? _splitRoutingIncludedKey
@@ -814,6 +818,13 @@ abstract class AppSettingsStore {
     final trafficRuleOverrides = _decodeTrafficRuleOverrides(
       map[_trafficRuleOverridesKey],
     );
+    final storedPreset = map[_trafficRulePresetKey];
+    final legacyRussiaRules = map[_useRussiaRouteDataKey]?.toString();
+    final trafficRulePreset = storedPreset != null
+        ? TrafficRulePreset.fromStorage(storedPreset)
+        : legacyRussiaRules == null || legacyRussiaRules == '1'
+        ? TrafficRulePreset.russianServicesDirect
+        : TrafficRulePreset.none;
     Map<String, Object?> stringMap(Object? raw) {
       if (raw is String) {
         try {
@@ -1106,13 +1117,9 @@ abstract class AppSettingsStore {
           : locationLookupConcurrency,
       blockLeaks: boolValue(_blockLeaksKey, defaultValue: false),
       adBlockEnabled: boolValue(_adBlockEnabledKey, defaultValue: false),
-      useRussiaRouteData: boolValue(
-        _useRussiaRouteDataKey,
-        defaultValue: false,
-      ),
-      trafficRulePreset: TrafficRulePreset.fromStorage(
-        map[_trafficRulePresetKey],
-      ),
+      useRussiaRouteData:
+          trafficRulePreset == TrafficRulePreset.russianServicesDirect,
+      trafficRulePreset: trafficRulePreset,
       trafficRuleOverrides: trafficRuleOverrides,
       bypassLocalNetwork: boolValue(_bypassLocalNetworkKey, defaultValue: true),
       splitRoutingMode: switch (map[_splitRoutingModeKey]) {
