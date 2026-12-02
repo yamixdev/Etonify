@@ -3,7 +3,11 @@ gradle.beforeSettings { settings ->
     if (settings.settingsDir.name == 'gradle' &&
         settings.settingsDir.parentFile.name == 'flutter_tools') {
         settings.pluginManagement.repositories {
-            mavenCentral()
+            // These plugin markers and their implementation are published on
+            // the portal. A Maven Central error must not block their lookup.
+            mavenCentral {
+                content { excludeGroupByRegex('org[.]gradle[.]kotlin([.].*)?') }
+            }
             gradlePluginPortal()
         }
     }
