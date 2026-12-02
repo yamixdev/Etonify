@@ -171,12 +171,24 @@ class MeowBoxService(
             var updated = false
             for (boxService in activeServices) {
                 updated = boxService.foregroundNotification.updatePresentation(arguments) || updated
+                boxService.syncStatusSampling()
             }
             if (!updated) {
                 MeowForegroundNotification.savePresentation(MeowApplication.application, arguments)
                 updated = true
             }
             return updated
+        }
+
+        internal fun syncStatusSamplingForAll() {
+            for (boxService in activeServices) boxService.syncStatusSampling()
+        }
+
+        private val setStatusSamplingPaused by lazy {
+            // Bundled libbox versions without this binding continue to sample.
+            runCatching {
+                CommandServer::class.java.getMethod("setStatusSamplingPaused", Boolean::class.javaPrimitiveType)
+            }.getOrNull()
         }
 
         fun publishNotificationTraffic(
@@ -335,6 +347,19 @@ class MeowBoxService(
 
     @Volatile
     private var commandServer: CommandServer? = null
+    private val statusSamplingLock = Any()
+
+    private fun syncStatusSampling() {
+        val setter = setStatusSamplingPaused ?: return
+        synchronized(statusSamplingLock) {
+            val server = commandServer ?: return
+            val paused = !SingboxController.hasVisibleFlutterUi() &&
+                !foregroundNotification.requiresTrafficSamples() && !RuntimeMeasurement.isRunning
+            runCatching { setter.invoke(server, paused) }.onFailure {
+                MeowDiagnostics.log(TAG, "status sampling update failed", it)
+            }
+        }
+    }
 
     // Written on the service executor; other service instances read it to
     // prevent a new Android Service from replacing a still-closing runtime.
@@ -395,6 +420,7 @@ class MeowBoxService(
                 Intent.ACTION_SCREEN_OFF -> {
                     screenOffAt = SystemClock.elapsedRealtime()
                     foregroundNotification.setScreenInteractive(false)
+                    syncStatusSampling()
                 }
                 Intent.ACTION_SCREEN_ON -> onScreenOn()
                 Intent.ACTION_USER_PRESENT -> requestRuntimeRecovery("user_present")
@@ -590,6 +616,7 @@ class MeowBoxService(
         val probeAfterIdle = deviceWasIdle || (offAt != null && now - offAt >= MIN_SCREEN_OFF_BEFORE_PROBE_MS)
         deviceWasIdle = false
         requestRuntimeRecovery("screen_on", wakeAt = now.takeIf { probeAfterIdle })
+        syncStatusSampling()
     }
 
     fun requestRuntimeRecovery(source: String, wakeAt: Long? = null) {
@@ -1803,6 +1830,7 @@ class MeowBoxService(
             MeowDiagnostics.log(TAG, "creating new command server")
             server.start()
             commandServer = server
+            syncStatusSampling()
             return server
         } catch (error: Throwable) {
             MeowDiagnostics.log(TAG, "command server start failed after allocation; closing", error)
@@ -1921,6 +1949,7 @@ class MeowBoxService(
                 } else status,
             )
             service.startForeground(NOTIFICATION_ID, notification)
+            syncStatusSampling()
             true
         }
 
@@ -2075,6 +2104,7 @@ class MeowBoxService(
             val powerManager = service.getSystemService(Context.POWER_SERVICE) as PowerManager
             screenOffAt = SystemClock.elapsedRealtime().takeUnless { powerManager.isInteractive }
             foregroundNotification.setScreenInteractive(powerManager.isInteractive)
+            syncStatusSampling()
             deviceWasIdle = powerManager.isDeviceIdleMode
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 service.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)

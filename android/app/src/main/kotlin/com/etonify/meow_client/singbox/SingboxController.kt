@@ -166,12 +166,15 @@ object SingboxController {
         get() = eventSinkRegistry.current()
     @Volatile
     private var uiForeground = true
+    internal fun hasVisibleFlutterUi(): Boolean = uiForeground && eventSink != null
+
     @Volatile
     private var latestStatusPayload: Map<String, Any?>? = null
     private data class GroupsSnapshot(
         val revision: Long,
         val runtime: Long,
         val network: Long,
+        val compact: Boolean,
         val groups: List<Map<String, Any?>>,
         val latencyHistory: List<Map<String, Any?>>,
     ) {
@@ -184,6 +187,15 @@ object SingboxController {
     }
     private val groupsRevision = AtomicLong()
     private val latestGroupsSnapshot = AtomicReference<GroupsSnapshot?>()
+    private val groupSnapshotModeLock = Any()
+    private val setCompactGroupSnapshots by lazy {
+        runCatching {
+            CommandClient::class.java.getMethod("setCompactGroupSnapshots", Boolean::class.javaPrimitiveType)
+        }.getOrNull()
+    }
+    private val isCompactGroupSnapshot by lazy {
+        runCatching { OutboundGroupIterator::class.java.getMethod("compact") }.getOrNull()
+    }
     @Volatile
     private var lastEmittedStatusPayload: Map<String, Any?>? = null
     @Volatile
@@ -278,6 +290,8 @@ object SingboxController {
         override fun writeGroups(message: OutboundGroupIterator?) {
             if (message == null || !commandClientLifecycle.acceptsEvents(epoch)) return
             val now = SystemClock.uptimeMillis()
+            val compact = runCatching { isCompactGroupSnapshot?.invoke(message) == true }.getOrDefault(false)
+            val collectDiagnostics = now - lastGroupsDiagnosticLogUptimeMs >= GROUPS_DIAGNOSTIC_LOG_THROTTLE_MS
             // Capture before iterating: large provider groups can take long
             // enough for a handover to happen while this snapshot is encoded.
             val eventNetworkGeneration = networkGeneration.get()
@@ -296,7 +310,7 @@ object SingboxController {
             while (message.hasNext()) {
                 val group = message.next()
                 val selected = group.selected
-                if (!selected.isNullOrBlank()) {
+                if (collectDiagnostics && selectedGroups.size < 6 && !selected.isNullOrBlank()) {
                     selectedGroups += "${group.tag}=$selected"
                 }
                 val items = mutableListOf<Map<String, Any?>>()
@@ -367,14 +381,14 @@ object SingboxController {
                 )
             }
             groupResults.retain(uniqueItemTags)
-            if (itemCount > 0 && now - lastGroupsDiagnosticLogUptimeMs >= GROUPS_DIAGNOSTIC_LOG_THROTTLE_MS) {
+            if (itemCount > 0 && collectDiagnostics) {
                 lastGroupsDiagnosticLogUptimeMs = now
                 val summary =
                     "urltest_groups_event groups=${groups.size} memberships=$itemCount " +
                         "uniqueTags=${uniqueItemTags.size} " +
                         "available=$availableCount unavailable=$unavailableCount " +
                         "maxDelayMs=$maxDelay maxDelayTag=$maxDelayTag " +
-                        "selected=${selectedGroups.take(6).joinToString(",")}"
+                        "selected=${selectedGroups.joinToString(",")}"
                 MeowDiagnostics.log(TAG, summary)
                 if (maxDelay >= 1000L) {
                     log("warning", "urltest_high_delay $summary")
@@ -386,7 +400,7 @@ object SingboxController {
             emitCoalescedGroups(
                 GroupsSnapshot(
                     eventGroupsRevision, eventRuntimeGeneration, eventNetworkGeneration,
-                    groups, notificationResults,
+                    compact, groups, notificationResults,
                 ),
             )
         }
@@ -521,7 +535,7 @@ object SingboxController {
                 downlinkTotal = downlinkTotal,
                 trafficAvailable = trafficAvailable,
             )
-            if (!uiForeground || eventSink == null) return
+            if (!hasVisibleFlutterUi()) return
             emitCoalescedStatus(
                 mapOf(
                     "type" to runtimeEventStatus,
@@ -541,17 +555,26 @@ object SingboxController {
 
     fun registerEventSink(sink: EventChannel.EventSink): Long {
         val registration = eventSinkRegistry.register(sink)
+        latestStatusPayload = null
+        mainHandler.post {
+            if (eventSinkRegistry.canControl(registration)) {
+                lastEmittedGroupsPayload = null
+                lastEmittedStatusPayload = null
+            }
+        }
         // A fresh Flutter subscription is authoritative evidence that a UI
         // engine has been attached. The previous engine may have left this
         // flag false when its task was removed.
         uiForeground = true
+        syncGroupSnapshotMode()
+        MeowBoxService.syncStatusSamplingForAll()
         MeowDiagnostics.log(
             TAG,
             "runtime event sink attached registration=$registration running=$running",
         )
         if (running) emitCurrentNetwork()
         emitCurrentState()
-        emitCurrentStatus()
+        emitCurrentStatus(includeRates = false)
         emitCurrentGroups()
         if (running) {
             // Always enqueue reconciliation. CommandClientLifecycle suppresses
@@ -572,10 +595,10 @@ object SingboxController {
             return
         }
         MeowDiagnostics.log(TAG, "runtime event sink detached registration=$registration")
+        syncGroupSnapshotMode()
+        MeowBoxService.syncStatusSamplingForAll()
         // The command stream is also the source of native foreground-service
-        // telemetry. Do not stop it just because Flutter is detached: the VPN
-        // notification must continue receiving traffic totals and a refresh
-        // action must still be able to receive its URLTest result.
+        // telemetry and latency results for notification actions.
         if (running) {
             connectClient()
         } else {
@@ -627,15 +650,18 @@ object SingboxController {
             return
         }
         val changed = uiForeground != value
+        if (changed) latestStatusPayload = null
         uiForeground = value
+        syncGroupSnapshotMode()
+        MeowBoxService.syncStatusSamplingForAll()
         MeowDiagnostics.log(
             TAG,
             "ui foreground=$value changed=$changed registration=$registration running=$running",
         )
-        if (value && running && eventSink != null) {
+        if (running && hasVisibleFlutterUi()) {
             emitCurrentNetwork()
             emitCurrentState()
-            emitCurrentStatus()
+            emitCurrentStatus(includeRates = !changed)
             emitCurrentGroups()
         }
         if (running) {
@@ -763,10 +789,19 @@ object SingboxController {
         emit(mapOf("type" to runtimeEventNativeLog, "level" to level, "message" to message))
     }
 
-    // CommandStatus is consumed by the native foreground-service notification,
-    // not only by Flutter. Its lifetime therefore follows the VPN runtime,
-    // rather than Activity visibility or the EventChannel subscription.
+    // Keep diagnostics, selection and URLTest callbacks connected for the
+    // native foreground service even when status sampling is suspended.
     private fun shouldCommandClientBeConnected(): Boolean = running
+
+    private fun syncGroupSnapshotMode() {
+        synchronized(groupSnapshotModeLock) {
+            val client = commandClient ?: return
+            val compact = !hasVisibleFlutterUi()
+            if (compact) mainHandler.post { lastEmittedGroupsPayload = null }
+            runCatching { setCompactGroupSnapshots?.invoke(client, compact) }
+                .onFailure { MeowDiagnostics.log(TAG, "could not change proxy group snapshot mode", it) }
+        }
+    }
 
     private fun handleCommandClientConnected(epoch: Long) {
         if (!commandClientLifecycle.onConnected(epoch)) {
@@ -917,6 +952,7 @@ object SingboxController {
                 }
                 client = Libbox.newCommandClient(createCommandClientHandler(epoch), options)
                 commandClient = client
+                syncGroupSnapshotMode()
                 client.connect()
             } catch (error: Throwable) {
                 if (commandClientLifecycle.isCurrent(epoch) && commandClient === client) {
@@ -1411,6 +1447,7 @@ object SingboxController {
         }
         if (latest !== snapshot) return
         publishNotificationGroups(snapshot)
+        if (snapshot.compact || !hasVisibleFlutterUi()) return
         if (!groupsEventScheduled.compareAndSet(false, true)) {
             return
         }
@@ -1418,7 +1455,7 @@ object SingboxController {
     }
 
     private fun drainStatusEvent() {
-        if (!uiForeground || eventSink == null) {
+        if (!hasVisibleFlutterUi()) {
             statusEventScheduled.set(false)
             return
         }
@@ -1441,7 +1478,7 @@ object SingboxController {
 
     private fun drainGroupsEvent() {
         val snapshot = latestGroupsSnapshot.get()
-        val payload = snapshot?.takeIf(::isCurrentGroupsSnapshot)?.payload
+        val payload = snapshot?.takeIf { !it.compact && hasVisibleFlutterUi() && isCurrentGroupsSnapshot(it) }?.payload
         if (payload == null || payload == lastEmittedGroupsPayload) {
             finishGroupsEvent(snapshot)
             return
@@ -1464,7 +1501,8 @@ object SingboxController {
     private fun finishGroupsEvent(snapshot: GroupsSnapshot?) {
         groupsEventScheduled.set(false)
         val latest = latestGroupsSnapshot.get()
-        if (latest !== snapshot && latest != null && isCurrentGroupsSnapshot(latest) &&
+        if (latest !== snapshot && latest != null && !latest.compact &&
+            hasVisibleFlutterUi() && isCurrentGroupsSnapshot(latest) &&
             groupsEventScheduled.compareAndSet(false, true)
         ) {
             mainHandler.post { drainGroupsEvent() }
@@ -1487,12 +1525,12 @@ object SingboxController {
         )
     }
 
-    private fun emitCurrentStatus() {
+    private fun emitCurrentStatus(includeRates: Boolean = true) {
         emit(
             mapOf(
                 "type" to runtimeEventStatus,
-                "uplink" to uplink,
-                "downlink" to downlink,
+                "uplink" to if (includeRates) uplink else 0L,
+                "downlink" to if (includeRates) downlink else 0L,
                 "uplinkTotal" to uplinkTotal,
                 "downlinkTotal" to downlinkTotal,
                 "trafficAvailable" to trafficAvailable,
@@ -1502,7 +1540,9 @@ object SingboxController {
 
     private fun emitCurrentGroups() {
         mainHandler.post {
-            latestGroupsSnapshot.get()?.takeIf(::isCurrentGroupsSnapshot)?.let { eventSink?.success(it.payload) }
+            latestGroupsSnapshot.get()
+                ?.takeIf { !it.compact && hasVisibleFlutterUi() && isCurrentGroupsSnapshot(it) }
+                ?.let { eventSink?.success(it.payload) }
         }
     }
 

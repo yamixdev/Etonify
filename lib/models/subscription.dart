@@ -716,6 +716,7 @@ class Subscription {
     this.cachedVisibleProxyCount = -1,
     this.hasRawPayload = false,
     this.payloadRevision = '',
+    this.payloadGeneration = '',
     this.rawContent = '',
     this.outbounds = const [],
     this.groups = const [],
@@ -744,6 +745,7 @@ class Subscription {
   final int cachedVisibleProxyCount; // -1 = summary not cached yet
   final bool hasRawPayload;
   final String payloadRevision;
+  final String payloadGeneration;
   final String rawContent; // raw response body
   final List<Outbound> outbounds;
   final List<SubscriptionGroup> groups;
@@ -840,6 +842,31 @@ class Subscription {
 
   Map<String, dynamic> toMap() => {...toMetadataMap(), ...toPayloadMap()};
 
+  /// Combines current metadata with content from the same payload revision.
+  Subscription withHydratedPayload(Subscription payload) {
+    final sourcePayloads = {
+      for (final source in payload.sources) source.id: source.snapshot,
+    };
+    return copyWith(
+      rawContent: payload.rawContent,
+      outbounds: payload.outbounds,
+      groups: payload.groups,
+      sources: [
+        for (final source in sources)
+          if (sourcePayloads[source.id] case final hydrated?)
+            source.copyWith(
+              snapshot: source.snapshot.copyWith(
+                rawContent: hydrated.rawContent,
+                outbounds: hydrated.outbounds,
+                groups: hydrated.groups,
+              ),
+            )
+          else
+            source,
+      ],
+    );
+  }
+
   /// Returns the hydrated runtime representation without retaining the raw
   /// subscription response in the Dart heap.
   ///
@@ -893,6 +920,7 @@ class Subscription {
           : -1,
       hasRawPayload: map['has_raw_payload'] == true,
       payloadRevision: map['payload_revision'] as String? ?? '',
+      payloadGeneration: map['payload_generation'] as String? ?? '',
       proxyPins: switch (map['proxy_pins']) {
         final Map<Object?, Object?> pins => {
           for (final entry in pins.entries)
@@ -995,6 +1023,7 @@ class Subscription {
     int? cachedVisibleProxyCount,
     bool? hasRawPayload,
     String? payloadRevision,
+    String? payloadGeneration,
     String? rawContent,
     List<Outbound>? outbounds,
     List<SubscriptionGroup>? groups,
@@ -1026,6 +1055,7 @@ class Subscription {
           cachedVisibleProxyCount ?? this.cachedVisibleProxyCount,
       hasRawPayload: hasRawPayload ?? this.hasRawPayload,
       payloadRevision: payloadRevision ?? this.payloadRevision,
+      payloadGeneration: payloadGeneration ?? this.payloadGeneration,
       rawContent: rawContent ?? this.rawContent,
       outbounds: outbounds ?? this.outbounds,
       groups: groups ?? this.groups,

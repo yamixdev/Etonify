@@ -166,6 +166,54 @@ void main() {
   });
 
   test(
+    'profile snapshot reuses hydrated sources by ID after metadata edits',
+    () async {
+      final first = _largeProfile().copyWith(id: 'first-source');
+      final second = first.copyWith(
+        id: 'second-source',
+        rawContent: 'second raw',
+      );
+      final original = first.copyWith(
+        id: 'profile-with-sources',
+        sources: [
+          SubscriptionSource(id: first.id, snapshot: first),
+          SubscriptionSource(id: second.id, snapshot: second),
+        ],
+      );
+      await SubscriptionStore.save(original);
+      final cached = (await SubscriptionStore.loadProfileSnapshotInBackground(
+        original.id,
+      ))!;
+      final metadata = SubscriptionStore.getMetadata(original.id)!;
+      await SubscriptionStore.saveMetadata(
+        metadata.copyWith(
+          sources: [
+            metadata.sources.last.copyWith(enabled: false),
+            metadata.sources.first.copyWith(lastError: 'Refresh failed'),
+          ],
+        ),
+      );
+
+      final fresh = (await SubscriptionStore.loadProfileSnapshotInBackground(
+        original.id,
+        cachedPayload: cached,
+      ))!;
+      expect(fresh.sources.first.id, second.id);
+      expect(fresh.sources.first.enabled, isFalse);
+      expect(fresh.sources.first.snapshot.rawContent, 'second raw');
+      expect(fresh.sources.last.lastError, 'Refresh failed');
+      expect(
+        fresh.sources.first.snapshot.outbounds,
+        same(cached.sources.last.snapshot.outbounds),
+      );
+      expect(
+        fresh.sources.last.snapshot.groups,
+        same(cached.sources.first.snapshot.groups),
+      );
+    },
+  );
+
+  test(
     'profile snapshot rejects a missing payload even when its count is unknown',
     () async {
       await SubscriptionStore.save(_largeProfile());

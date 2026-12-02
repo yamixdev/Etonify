@@ -47,6 +47,12 @@ typedef _RefreshedSourceContent = ({
   List<SubscriptionGroup> groups,
 });
 
+class _ProfileRuntimeState {
+  Object snapshotVersion = Object();
+}
+
+typedef _PayloadWithPings = ({Object payload, Map<dynamic, dynamic> pings});
+
 /// Hive-based persistent store for subscriptions.
 ///
 /// Subscription metadata and heavy payload are stored separately so list UIs
@@ -60,6 +66,7 @@ class SubscriptionStore {
 
   static const _metaBoxName = 'subscriptions_secure_v1';
   static const _payloadBoxName = 'subscription_payloads_secure_v1';
+  static const _latestPingsBoxName = 'subscription_latest_pings_secure_v1';
   static const _payloadJournalBoxName = 'subscription_write_journal_secure_v1';
   static const _legacyMetaBoxName = 'subscriptions';
   static const _legacyPayloadBoxName = 'subscription_payloads';
@@ -71,9 +78,11 @@ class SubscriptionStore {
   static const _localFileImportScheme = 'meow-file';
   static Box<dynamic>? _metaBox;
   static LazyBox<dynamic>? _payloadBox;
+  static LazyBox<dynamic>? _latestPingsBox;
   static LazyBox<dynamic>? _payloadJournalBox;
   static final Map<String, Map<dynamic, dynamic>> _pendingPayloadRecovery = {};
   static Future<void>? _payloadInitialization;
+  static Future<LazyBox<dynamic>>? _latestPingsInitialization;
   static bool _payloadMigrationRequired = false;
   static final Map<String, Future<void>> _subscriptionWriteLocks =
       <String, Future<void>>{};
@@ -86,6 +95,8 @@ class SubscriptionStore {
   _refreshesInFlight = {};
   static final Map<String, int> _refreshGenerations = {};
   static int _nextRefreshGeneration = 0;
+  static final _profileRuntimeStates = <String, _ProfileRuntimeState>{};
+  static final _profileSnapshotVersions = Expando<Object>();
 
   // ─────────────────── Lifecycle ───────────────────
 
@@ -141,6 +152,7 @@ class SubscriptionStore {
         _metaBox = null;
         await _openMetadataBox();
       }
+      await _tryOpenLatestPingsStore();
       if (_payloadBox?.isOpen == true) {
         for (final id in <String>{
           ..._payloadJournal.keys.cast<String>(),
@@ -216,6 +228,14 @@ class SubscriptionStore {
       await _payloadBox!.close();
     }
     _payloadBox = null;
+    try {
+      final openingPings = _latestPingsInitialization;
+      if (openingPings != null) await openingPings;
+      if (_latestPingsBox?.isOpen == true) await _latestPingsBox!.close();
+    } catch (error) {
+      _logLatestPingsError(error);
+    }
+    _latestPingsBox = null;
     if (_payloadJournalBox?.isOpen == true) {
       await _payloadJournalBox!.close();
     }
@@ -229,6 +249,7 @@ class SubscriptionStore {
     _subscriptionWriteLocks.clear();
     _refreshesInFlight.clear();
     _refreshGenerations.clear();
+    _profileRuntimeStates.clear();
   }
 
   static Future<void> _openMetadataBox() async {
@@ -343,6 +364,42 @@ class SubscriptionStore {
     }
     return _payloadBox!;
   }
+
+  static Future<LazyBox<dynamic>> _openLatestPingsStore() async {
+    final opened = _latestPingsBox;
+    if (opened?.isOpen == true) return opened!;
+    final pending = _latestPingsInitialization;
+    if (pending != null) return pending;
+    final opening = Hive.openLazyBox<dynamic>(
+      _latestPingsBoxName,
+      encryptionCipher: SecureHiveStorage.cipher,
+      crashRecovery: !Platform.isWindows,
+    );
+    _latestPingsInitialization = opening;
+    try {
+      final box = await opening;
+      _latestPingsBox = box;
+      for (final state in _profileRuntimeStates.values) {
+        state.snapshotVersion = Object();
+      }
+      return box;
+    } finally {
+      _latestPingsInitialization = null;
+    }
+  }
+
+  static Future<void> _tryOpenLatestPingsStore() async {
+    try {
+      await _openLatestPingsStore();
+    } catch (error) {
+      _logLatestPingsError(error);
+    }
+  }
+
+  static void _logLatestPingsError(Object error) => AppLogStore.warning(
+    'subscription storage',
+    'Latest proxy measurements storage is unavailable: ${error.runtimeType}',
+  );
 
   static LazyBox<dynamic> get _payloadJournal {
     if (_payloadJournalBox?.isOpen != true) {
@@ -497,7 +554,7 @@ class SubscriptionStore {
       final snapshot = await _storedSnapshot(entry.id);
       final metadata = snapshot.metadata;
       if (metadata != null) {
-        metadataSnapshot.add(jsonEncode(metadata.toMetadataMap()));
+        metadataSnapshot.add(_encodeStoredMetadata(metadata));
         if (snapshot.raw != null) payloadSnapshot[metadata.id] = snapshot.raw;
       }
     }
@@ -580,7 +637,7 @@ class SubscriptionStore {
   static Future<Subscription?> _getUnlocked(String id) async {
     final metadata = getMetadata(id);
     if (metadata == null) return null;
-    final raw = await _payloadStore.get(id);
+    final raw = await _payloadWithLatestPings(metadata);
     return raw == null ? metadata : _withPayloadFromRaw(metadata, raw);
   }
 
@@ -592,9 +649,43 @@ class SubscriptionStore {
     final metadata = getMetadata(id);
     return (
       metadata: metadata,
-      raw: metadata == null ? null : await _payloadStore.get(id),
+      raw: metadata == null ? null : await _payloadWithLatestPings(metadata),
     );
   });
+
+  static Future<dynamic> _payloadWithLatestPings(Subscription metadata) async {
+    final raw = await _payloadStore.get(metadata.id);
+    if (raw == null) return null;
+    final pings = await _latestPingMeasurements(metadata);
+    return pings.isEmpty ? raw : (payload: raw as Object, pings: pings);
+  }
+
+  static Future<Map<dynamic, dynamic>> _latestPingMeasurements(
+    Subscription metadata,
+  ) async {
+    final store = _latestPingsBox;
+    if (store?.isOpen != true || !store!.containsKey(metadata.id)) {
+      return const {};
+    }
+    try {
+      final stored = await store.get(metadata.id);
+      if (stored is Map &&
+          stored['payloadRevision'] == metadata.payloadRevision &&
+          stored['payloadGeneration'] == metadata.payloadGeneration &&
+          stored['measurements'] is Map) {
+        return stored['measurements'] as Map;
+      }
+    } catch (error) {
+      _logLatestPingsError(error);
+    }
+    return const {};
+  }
+
+  static bool _isLargePayload(dynamic raw) => switch (_basePayload(raw)) {
+    List<int> bytes => bytes.length >= 32 * 1024,
+    String str => str.length >= 32 * 1024,
+    _ => false,
+  };
 
   /// Gets metadata only for a single subscription by ID synchronously.
   static Subscription? getMetadata(String id) {
@@ -620,14 +711,9 @@ class SubscriptionStore {
     await ensurePayloadReady();
     final snapshot = await _storedSnapshot(id);
     if (snapshot.metadata == null) return null;
-    final metadataRaw = jsonEncode(snapshot.metadata!.toMetadataMap());
+    final metadataRaw = _encodeStoredMetadata(snapshot.metadata!);
     final payloadRaw = snapshot.raw;
-    final isLargePayload = switch (payloadRaw) {
-      List<int> bytes => bytes.length >= 32 * 1024,
-      String str => str.length >= 32 * 1024,
-      _ => false,
-    };
-    if (!isLargePayload) {
+    if (!_isLargePayload(payloadRaw)) {
       try {
         final metadata = Subscription.fromMetadataMap(
           jsonDecode(metadataRaw) as Map<String, dynamic>,
@@ -665,58 +751,55 @@ class SubscriptionStore {
     final snapshot = await _withSubscriptionWriteLock(id, () async {
       final metadata = getMetadata(id);
       if (metadata == null) return null;
+      final version = _runtimeStateFor(id).snapshotVersion;
       if (cachedPayload != null &&
           cachedPayload.id == id &&
-          cachedPayload.payloadRevision == metadata.payloadRevision) {
-        return (metadata: metadata, raw: null, cached: cachedPayload);
+          cachedPayload.payloadRevision == metadata.payloadRevision &&
+          cachedPayload.payloadGeneration == metadata.payloadGeneration &&
+          identical(_profileSnapshotVersions[cachedPayload], version)) {
+        return (
+          metadata: metadata,
+          raw: null,
+          cached: cachedPayload,
+          version: version,
+        );
       }
-      final raw = await _payloadStore.get(id);
+      final raw = await _payloadWithLatestPings(metadata);
       if (raw == null &&
           (metadata.payloadRevision.isNotEmpty ||
               metadata.hasRawPayload ||
               metadata.cachedVisibleProxyCount > 0)) {
         throw StateError('Subscription payload is unavailable');
       }
-      return (metadata: metadata, raw: raw, cached: null);
+      return (metadata: metadata, raw: raw, cached: null, version: version);
     });
     if (snapshot == null) return null;
     final metadata = snapshot.metadata;
-    final cached = snapshot.cached;
-    if (cached != null) {
-      return _migrateProviderProfiles(
-        metadata.copyWith(
-          rawContent: cached.rawContent,
-          outbounds: cached.outbounds,
-          groups: cached.groups,
-          sources: Subscription.fromMap({
-            ...metadata.toMetadataMap(),
-            ...cached.toPayloadMap(),
-          }).sources,
-        ),
-      );
-    }
     final raw = snapshot.raw;
-    if (raw == null) return metadata;
-    final large = switch (raw) {
-      List<int> bytes => bytes.length >= 32 * 1024,
-      String value => value.length >= 32 * 1024,
-      _ => false,
-    };
-    if (!large) {
-      return _migrateProviderProfiles(
-        _withPayloadFromRaw(metadata, raw, strict: true),
+    final cached = snapshot.cached;
+    final Subscription loaded;
+    if (cached != null) {
+      loaded = metadata.withHydratedPayload(cached);
+    } else if (raw == null) {
+      loaded = metadata;
+    } else if (!_isLargePayload(raw)) {
+      loaded = _withPayloadFromRaw(metadata, raw, strict: true);
+    } else {
+      final metadataMap = _storedMetadataMap(metadata);
+      loaded = await Isolate.run(
+        () => _withPayloadFromRaw(
+          Subscription.fromMetadataMap(metadataMap),
+          raw,
+          strict: true,
+        ),
+        debugName: 'meow-profile-snapshot',
       );
     }
-    final metadataMap = metadata.toMetadataMap();
-    final loaded = await Isolate.run(
-      () => _withPayloadFromRaw(
-        Subscription.fromMetadataMap(metadataMap),
-        raw,
-        strict: true,
-      ),
-      debugName: 'meow-profile-snapshot',
-    );
-    return _migrateProviderProfiles(loaded);
+    final migrated = raw == null && cached == null
+        ? loaded
+        : await _migrateProviderProfiles(loaded);
+    _profileSnapshotVersions[migrated] = snapshot.version;
+    return migrated;
   }
 
   /// Hydrates raw content/outbounds for a metadata-only subscription.
@@ -730,13 +813,16 @@ class SubscriptionStore {
       return null;
     }
     try {
+      if (snapshot is _PayloadWithPings) {
+        return jsonEncode(_decodePayloadMap(snapshot));
+      }
       return _decodeStoredPayload(snapshot);
     } catch (_) {
       return null;
     }
   }
 
-  /// Returns the stored payload representation without decompression.
+  /// Returns the stored payload and any saved measurements without decompression.
   ///
   /// Pass this snapshot to a worker isolate and hydrate it there. Calling
   /// [payloadJsonFor] for a multi-megabyte profile on the UI isolate would
@@ -763,15 +849,10 @@ class SubscriptionStore {
     if (raw == null) {
       return metadata;
     }
-    final isLargePayload = switch (raw) {
-      List<int> bytes => bytes.length >= 32 * 1024,
-      String str => str.length >= 32 * 1024,
-      _ => false,
-    };
-    if (!isLargePayload) {
+    if (!_isLargePayload(raw)) {
       return hydratePayloadJson(metadata, raw);
     }
-    final metadataMap = metadata.toMetadataMap();
+    final metadataMap = _storedMetadataMap(metadata);
     return Isolate.run(
       () => hydratePayloadJson(Subscription.fromMetadataMap(metadataMap), raw),
       debugName: 'meow-subscription-payload',
@@ -797,13 +878,18 @@ class SubscriptionStore {
   static Future<void> saveImportedProfile(Subscription sub) async {
     await ensurePayloadReady();
     await _withSubscriptionWriteLock(sub.id, () async {
-      await _saveUnlocked(sub, replaceEmptyPayload: sub.isLocalList);
+      await _saveUnlocked(
+        sub,
+        replaceEmptyPayload: sub.isLocalList,
+        replaceRuntimeState: true,
+      );
     });
   }
 
   static Future<Subscription> _saveUnlocked(
     Subscription sub, {
     bool replaceEmptyPayload = false,
+    bool replaceRuntimeState = false,
   }) async {
     final totalStopwatch = Stopwatch()..start();
     final payloadReadStopwatch = Stopwatch()..start();
@@ -820,6 +906,7 @@ class SubscriptionStore {
       await _saveMetadataUnlocked(sub);
       return sub;
     }
+    final previousMetadata = getMetadata(sub.id);
     final encodeStopwatch = Stopwatch()..start();
     final payloadResult = await Isolate.run(() {
       final payloadBytes = _encodeStoredPayload(jsonEncode(sub.toPayloadMap()));
@@ -837,18 +924,25 @@ class SubscriptionStore {
       };
       final metadata = sub.copyWith(
         payloadRevision: revision,
+        payloadGeneration:
+            !replaceRuntimeState &&
+                previousMetadata?.payloadRevision == revision
+            ? previousMetadata!.payloadGeneration
+            : _newPayloadGeneration(),
         proxyPins: retainedPins,
       );
       return (
         payload: payloadBytes,
         revision: revision,
+        generation: metadata.payloadGeneration,
         pins: retainedPins,
-        metadataJson: jsonEncode(metadata.toMetadataMap()),
+        metadataJson: _encodeStoredMetadata(metadata),
       );
     }, debugName: 'meow-encode-subscription-payload');
     encodeStopwatch.stop();
     final updatedSub = sub.copyWith(
       payloadRevision: payloadResult.revision,
+      payloadGeneration: payloadResult.generation,
       proxyPins: payloadResult.pins,
     );
     final metadataWriteStopwatch = Stopwatch();
@@ -875,6 +969,9 @@ class SubscriptionStore {
       metadataWriteStopwatch.start();
       await _metaStore.put(updatedSub.id, payloadResult.metadataJson);
       await _metaStore.flush();
+      if (previousMetadata?.payloadGeneration != updatedSub.payloadGeneration) {
+        _profileRuntimeStates.remove(sub.id);
+      }
       metadataWriteStopwatch.stop();
     } catch (error, stackTrace) {
       if (!payloadUnchanged) {
@@ -1076,6 +1173,12 @@ class SubscriptionStore {
     bool flush = false,
   }) async {
     final previous = getMetadata(sub.id);
+    if (previous != null) {
+      sub = sub.copyWith(
+        payloadRevision: previous.payloadRevision,
+        payloadGeneration: previous.payloadGeneration,
+      );
+    }
     if (sub.sources.isNotEmpty &&
         previous != null &&
         (sub.url != previous.url ||
@@ -1094,20 +1197,119 @@ class SubscriptionStore {
         ],
       );
     }
-    await _metaStore.put(sub.id, jsonEncode(sub.toMetadataMap()));
+    await _metaStore.put(sub.id, _encodeStoredMetadata(sub));
     if (flush) await _metaStore.flush();
   }
+
+  static String _newPayloadGeneration() {
+    final random = Random.secure();
+    return base64Url.encode(List.generate(16, (_) => random.nextInt(256)));
+  }
+
+  // The generation belongs to this installation. Backups keep portable data
+  // and a restored profile receives a fresh generation if its ID was deleted.
+  static String _encodeStoredMetadata(Subscription metadata) =>
+      jsonEncode(_storedMetadataMap(metadata));
+
+  static Map<String, dynamic> _storedMetadataMap(Subscription metadata) => {
+    ...metadata.toMetadataMap(),
+    if (metadata.payloadGeneration.isNotEmpty)
+      'payload_generation': metadata.payloadGeneration,
+  };
 
   static Future<bool> saveLatestPingsInBackground(
     String id,
     Map<String, int> latestPings, {
     required Map<String, String> expectedOutboundKeys,
+    Object? expectedProfileToken,
   }) async {
-    return saveOutboundRuntimeInfoInBackground(
-      id,
-      latestPings: latestPings,
-      expectedOutboundKeys: expectedOutboundKeys,
-    );
+    final token = expectedProfileToken ?? latestPingWriteToken(id);
+    await ensurePayloadReady();
+    return _withSubscriptionWriteLock(id, () async {
+      if (!isCurrentLatestPingWriteToken(id, token)) return false;
+      final metadata = getMetadata(id);
+      if (metadata == null) return false;
+      return _saveLatestPingsUnlocked(
+        metadata,
+        latestPings,
+        expectedOutboundKeys,
+      );
+    });
+  }
+
+  static _ProfileRuntimeState _runtimeStateFor(String id) =>
+      _profileRuntimeStates.putIfAbsent(id, _ProfileRuntimeState.new);
+
+  /// Captures the profile incarnation before a measurement enters a queue.
+  static Object latestPingWriteToken(String id) => _runtimeStateFor(id);
+
+  static bool isCurrentLatestPingWriteToken(String id, Object token) =>
+      identical(_profileRuntimeStates[id], token);
+
+  static Future<bool> _saveLatestPingsUnlocked(
+    Subscription metadata,
+    Map<String, int> latestPings,
+    Map<String, String> expectedOutboundKeys,
+  ) async {
+    final candidates = <String, ({String identity, int ping})>{};
+    for (final entry in latestPings.entries) {
+      final tag = entry.key.trim();
+      final key = expectedOutboundKeys[tag];
+      if (tag.isEmpty || entry.value <= 0 || key == null) continue;
+      candidates[tag] = (
+        identity: _outboundIdentityDigest(key),
+        ping: entry.value,
+      );
+    }
+    if (candidates.isEmpty) return false;
+    final id = metadata.id;
+    if (!_payloadStore.containsKey(id)) return false;
+    final store = await _openLatestPingsStore();
+    final stored = await _latestPingMeasurements(metadata);
+    final updates = <String, List<Object>>{};
+    final unverified = <String, ({String identity, int ping})>{};
+    for (final entry in candidates.entries) {
+      final measurement = stored[entry.key];
+      if (measurement is List &&
+          measurement.length == 2 &&
+          measurement[0] == entry.value.identity) {
+        if (measurement[1] != entry.value.ping) {
+          updates[entry.key] = [entry.value.identity, entry.value.ping];
+        }
+      } else {
+        unverified[entry.key] = entry.value;
+      }
+    }
+    if (unverified.isNotEmpty) {
+      final raw = await _payloadStore.get(id);
+      if (raw != null) {
+        updates.addAll(
+          await Isolate.run(
+            () => _validateLatestPingUpdates(raw, unverified),
+            debugName: 'meow-validate-latest-pings',
+          ),
+        );
+      }
+    }
+    if (updates.isEmpty) return false;
+    await store.put(id, {
+      'payloadRevision': metadata.payloadRevision,
+      'payloadGeneration': metadata.payloadGeneration,
+      'measurements': {...stored, ...updates},
+    });
+    _runtimeStateFor(id).snapshotVersion = Object();
+    return true;
+  }
+
+  static Future<void> _deleteLatestPings(String id) async {
+    final store = _latestPingsBox;
+    if (store?.isOpen != true || !store!.containsKey(id)) return;
+    try {
+      await store.delete(id);
+      await store.flush();
+    } catch (error) {
+      _logLatestPingsError(error);
+    }
   }
 
   static Future<bool> saveOutboundRuntimeInfoInBackground(
@@ -1117,40 +1319,40 @@ class SubscriptionStore {
     Map<String, Map<String, String?>> externalInfos =
         const <String, Map<String, String?>>{},
   }) async {
+    final token = latestPings.isEmpty ? null : latestPingWriteToken(id);
     await ensurePayloadReady();
-    var saved = false;
-    await _withSubscriptionWriteLock(id, () async {
-      saved = await _saveOutboundRuntimeInfoInBackgroundUnlocked(
+    return _withSubscriptionWriteLock(id, () async {
+      final metadata = getMetadata(id);
+      if (metadata == null) return false;
+      final externalInfoSaved = await _saveOutboundExternalInfoUnlocked(
         id,
-        latestPings: latestPings,
         expectedOutboundKeys: expectedOutboundKeys,
         externalInfos: externalInfos,
       );
+      if (token == null || !isCurrentLatestPingWriteToken(id, token)) {
+        return externalInfoSaved;
+      }
+      try {
+        final pingsSaved = await _saveLatestPingsUnlocked(
+          metadata,
+          latestPings,
+          expectedOutboundKeys,
+        );
+        return pingsSaved || externalInfoSaved;
+      } catch (error) {
+        if (!externalInfoSaved) rethrow;
+        _logLatestPingsError(error);
+        return true;
+      }
     });
-    return saved;
   }
 
-  static Future<bool> _saveOutboundRuntimeInfoInBackgroundUnlocked(
+  static Future<bool> _saveOutboundExternalInfoUnlocked(
     String id, {
-    required Map<String, int> latestPings,
     required Map<String, String> expectedOutboundKeys,
     required Map<String, Map<String, String?>> externalInfos,
   }) async {
-    if (!_metaStore.containsKey(id)) {
-      return false;
-    }
     final updates = <String, Map<String, Object?>>{};
-    for (final entry in latestPings.entries) {
-      final tag = entry.key.trim();
-      final ping = entry.value;
-      final expectedKey = expectedOutboundKeys[tag];
-      if (tag.isEmpty || ping <= 0 || expectedKey == null) {
-        continue;
-      }
-      final update = updates.putIfAbsent(tag, () => <String, Object?>{});
-      update['latest_ping'] = ping;
-      update['expected_outbound_key'] = expectedKey;
-    }
     for (final entry in externalInfos.entries) {
       final tag = entry.key.trim();
       final expectedKey = expectedOutboundKeys[tag];
@@ -1195,6 +1397,7 @@ class SubscriptionStore {
       return false;
     }
     await _payloadStore.put(id, updatedRaw);
+    _runtimeStateFor(id).snapshotVersion = Object();
     return true;
   }
 
@@ -1210,10 +1413,12 @@ class SubscriptionStore {
     _refreshGenerations[id] = ++_nextRefreshGeneration;
     _refreshesInFlight.remove(id);
     _checkedProviderProfileRevisions.remove(id);
+    _profileRuntimeStates.remove(id);
     await _metaStore.delete(id);
     await _metaStore.flush();
     await _payloadStore.delete(id);
     await _payloadStore.flush();
+    await _deleteLatestPings(id);
   }
 
   static Future<void> deleteMany(Iterable<String> ids) async {
@@ -1235,6 +1440,15 @@ class SubscriptionStore {
     await _metaStore.flush();
     await _payloadStore.deleteAll(_payloadStore.keys);
     await _payloadStore.flush();
+    final store = _latestPingsBox;
+    if (store?.isOpen == true) {
+      try {
+        await store!.clear();
+        await store.flush();
+      } catch (error) {
+        _logLatestPingsError(error);
+      }
+    }
   }
 
   // ─────────────────── High-level operations ───────────────────
@@ -2833,7 +3047,7 @@ class SubscriptionStore {
           cachedVisibleProxyCount: entry.value.visibleProxyCount,
           hasRawPayload: entry.value.hasRawPayload,
         );
-        await _metaStore.put(entry.key, jsonEncode(updated.toMetadataMap()));
+        await _metaStore.put(entry.key, _encodeStoredMetadata(updated));
       });
     }
   }
@@ -3781,12 +3995,12 @@ class SubscriptionStore {
     bool strict = false,
   }) {
     try {
-      final map = jsonDecode(_decodeStoredPayload(raw)) as Map<String, dynamic>;
+      final map = _decodePayloadMap(raw);
       if (strict && map['outbounds'] is! List) {
         throw const FormatException('Subscription payload has no server list');
       }
       return Subscription.fromMap({
-        ...metadata.toMetadataMap(),
+        ..._storedMetadataMap(metadata),
         'raw_content': map['raw_content'],
         'outbounds': map['outbounds'],
         'groups': map['groups'],
@@ -3847,6 +4061,9 @@ class SubscriptionStore {
   }
 
   static const List<String> _identityKeys = [
+    'auth',
+    'auth_str',
+    'auth_string',
     'flow',
     'method',
     'multiplex',
@@ -3855,11 +4072,14 @@ class SubscriptionStore {
     'obfs-password',
     'packet_encoding',
     'password',
+    'peers',
     'plugin',
     'plugin_opts',
+    'private_key',
     'security',
     'server',
     'server_port',
+    'server_ports',
     'tls',
     'transport',
     'type',
@@ -4317,6 +4537,70 @@ class SubscriptionStore {
         ..sort((a, b) => b.key.length.compareTo(a.key.length));
 }
 
+Object? _basePayload(dynamic raw) =>
+    raw is _PayloadWithPings ? raw.payload : raw;
+
+String _outboundIdentityDigest(String key) =>
+    sha256.convert(utf8.encode(key)).toString();
+
+String? _payloadOutboundIdentity(Map<dynamic, dynamic> outbound) {
+  final config = outbound['config'];
+  if (config is! Map<String, dynamic>) return null;
+  return _outboundIdentityDigest(SubscriptionStore._outboundKey(config));
+}
+
+Map<String, dynamic> _decodePayloadMap(dynamic raw) {
+  final map =
+      jsonDecode(_decodeStoredPayload(_basePayload(raw)))
+          as Map<String, dynamic>;
+  final outbounds = map['outbounds'];
+  if (raw is _PayloadWithPings && outbounds is List) {
+    for (final outbound in outbounds) {
+      if (outbound is! Map<String, dynamic>) continue;
+      final measurement = raw.pings[outbound['tag']];
+      if (measurement is! List ||
+          measurement.length != 2 ||
+          measurement[1] is! int ||
+          measurement[0] != _payloadOutboundIdentity(outbound)) {
+        continue;
+      }
+      final info = outbound['info'];
+      if (info is Map<String, dynamic>) {
+        info['latest_ping'] = measurement[1];
+      } else {
+        outbound['info'] = {'latest_ping': measurement[1]};
+      }
+    }
+  }
+  return map;
+}
+
+Map<String, List<Object>> _validateLatestPingUpdates(
+  dynamic raw,
+  Map<String, ({String identity, int ping})> candidates,
+) {
+  try {
+    final outbounds = _decodePayloadMap(raw)['outbounds'];
+    if (outbounds is! List) return const {};
+    final verified = <String, List<Object>>{};
+    for (final outbound in outbounds) {
+      if (outbound is! Map) continue;
+      final tag = outbound['tag'];
+      final candidate = candidates[tag];
+      if (candidate == null ||
+          candidate.identity != _payloadOutboundIdentity(outbound)) {
+        continue;
+      }
+      final info = outbound['info'];
+      if (info is Map && info['latest_ping'] == candidate.ping) continue;
+      verified[tag as String] = [candidate.identity, candidate.ping];
+    }
+    return verified;
+  } catch (_) {
+    return const {};
+  }
+}
+
 dynamic _rewriteOutboundRuntimeInfoPayload(
   dynamic raw,
   Map<String, Map<String, Object?>> updatesByTag,
@@ -4352,13 +4636,6 @@ dynamic _rewriteOutboundRuntimeInfoPayload(
                   ) !=
                   expectedKey) {
             return rawOutbound;
-          }
-          final latestPing = update['latest_ping'];
-          if (latestPing is int && latestPing > 0) {
-            if ((info['latest_ping'] as num?)?.toInt() != latestPing) {
-              info['latest_ping'] = latestPing;
-              outboundChanged = true;
-            }
           }
           final externalIp = update['external_ip'];
           if (externalIp is String && externalIp.isNotEmpty) {

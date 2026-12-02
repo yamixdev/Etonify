@@ -54,6 +54,7 @@ class ForegroundNotificationRecoveryTest {
         val main = shadowOf(Looper.getMainLooper())
         val manager = shadowOf(notificationManager)
         notification.updatePresentation(mapOf("detailed" to true, "trafficRefreshSeconds" to 1))
+        assertTrue(notification.requiresTrafficSamples())
         notification.updateTraffic(0L, 0L, 0L, 0L, true)
         main.idle()
         val initial = manager.getNotification(42)
@@ -65,6 +66,7 @@ class ForegroundNotificationRecoveryTest {
         assertSame(initial, manager.getNotification(42))
 
         notification.setScreenInteractive(false)
+        assertFalse(notification.requiresTrafficSamples())
         main.idleFor(Duration.ofSeconds(1))
         notification.updateTraffic(1000L, 0L, 1000L, 0L, true)
         main.idle()
@@ -80,8 +82,17 @@ class ForegroundNotificationRecoveryTest {
         main.idle()
         assertSame(withPing, manager.getNotification(42))
         notification.setScreenInteractive(true)
+        assertTrue(notification.requiresTrafficSamples())
+        notification.updateTraffic(0L, 0L, 10_000L, 0L, true)
+        main.idle()
+        assertSame(withPing, manager.getNotification(42))
+        main.idleFor(Duration.ofSeconds(1))
+        notification.updateTraffic(1000L, 0L, 11_000L, 0L, true)
         main.idle()
         assertNotSame(withPing, manager.getNotification(42))
+
+        notification.updatePresentation(mapOf("detailed" to false))
+        assertFalse(notification.requiresTrafficSamples())
     }
 
     @Test fun `background recovery probes only the chosen outbound in manual mode`() {

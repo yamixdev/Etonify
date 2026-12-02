@@ -126,6 +126,7 @@ import 'package:meow_client/widgets/floating_navigation_insets.dart';
 
 typedef _PendingLatestPing = ({
   String profileId,
+  Object profileToken,
   String tag,
   String outboundKey,
   int ping,
@@ -9777,6 +9778,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
               _dirtyLatestPings.containsKey('$profileId\n${result.tag}'))) {
         _dirtyLatestPings['$profileId\n${result.tag}'] = (
           profileId: profileId,
+          profileToken: SubscriptionStore.latestPingWriteToken(profileId),
           tag: result.tag,
           outboundKey: SubscriptionStore.outboundIdentityKey(outbound.config),
           ping: result.delay,
@@ -9806,6 +9808,12 @@ class _MeowClientState extends ConsumerState<MeowClient>
     _dirtyLatestPings.clear();
     final byProfile = <String, List<_PendingLatestPing>>{};
     for (final entry in pending.values) {
+      if (!SubscriptionStore.isCurrentLatestPingWriteToken(
+        entry.profileId,
+        entry.profileToken,
+      )) {
+        continue;
+      }
       byProfile.putIfAbsent(entry.profileId, () => []).add(entry);
     }
     for (final batch in byProfile.entries) {
@@ -9833,6 +9841,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
       await SubscriptionStore.saveLatestPingsInBackground(
         profileId,
         {for (final entry in entries) entry.tag: entry.ping},
+        expectedProfileToken: entries.first.profileToken,
         expectedOutboundKeys: {
           for (final entry in entries) entry.tag: entry.outboundKey,
         },
@@ -9850,6 +9859,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
         final retries = entry.retries + 1;
         _dirtyLatestPings[key] = (
           profileId: profileId,
+          profileToken: entry.profileToken,
           tag: entry.tag,
           outboundKey: entry.outboundKey,
           ping: entry.ping,

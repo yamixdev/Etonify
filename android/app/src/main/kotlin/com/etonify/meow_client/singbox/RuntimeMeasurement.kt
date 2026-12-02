@@ -29,6 +29,8 @@ internal object RuntimeMeasurement {
     }
     private var ticker: ScheduledFuture<*>? = null
     private var session: Session? = null
+    @Volatile var isRunning = false
+        private set
 
     fun start(context: Context, requestedDurationSeconds: Long): Map<String, Any?> = synchronized(lock) {
         session?.takeIf { it.state == State.RUNNING }?.let(::snapshotLocked)?.let { return it }
@@ -46,6 +48,8 @@ internal object RuntimeMeasurement {
             durationSeconds = durationSeconds,
         )
         session = created
+        isRunning = true
+        MeowBoxService.syncStatusSamplingForAll()
         sampleLocked(created)
         ticker = executor.scheduleWithFixedDelay(
             {
@@ -129,6 +133,8 @@ internal object RuntimeMeasurement {
         active.state = finalState
         active.finishedAtEpochMs = System.currentTimeMillis()
         stopTickerLocked()
+        isRunning = false
+        MeowBoxService.syncStatusSamplingForAll()
         persistReportLocked(active)
     }
 

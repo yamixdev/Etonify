@@ -53,6 +53,7 @@ class _SubscriptionDetailsPageState extends State<_SubscriptionDetailsPage> {
     try {
       Subscription? full;
       Subscription? latest;
+      Subscription? hydrated;
       for (var attempt = 0; attempt < 3; attempt++) {
         full = await _readCurrentPayload();
         if (!mounted) return null;
@@ -61,12 +62,10 @@ class _SubscriptionDetailsPageState extends State<_SubscriptionDetailsPage> {
           full = null;
           break;
         }
-        if (full.payloadRevision == latest.payloadRevision) {
-          full = latest.copyWith(
-            rawContent: full.rawContent,
-            outbounds: full.outbounds,
-            groups: full.groups,
-          );
+        if (full.payloadRevision == latest.payloadRevision &&
+            full.payloadGeneration == latest.payloadGeneration) {
+          hydrated = full;
+          full = latest.withHydratedPayload(full);
           break;
         }
         _hydratedSubscription = null;
@@ -80,7 +79,7 @@ class _SubscriptionDetailsPageState extends State<_SubscriptionDetailsPage> {
               ? null
               : SubscriptionServerCatalog(full);
         }
-        _hydratedSubscription = full;
+        _hydratedSubscription = hydrated;
         _payloadLoading = false;
         _payloadFailed = false;
       });

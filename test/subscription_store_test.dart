@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -9,6 +10,7 @@ import 'package:meow_client/app/subscription_coordinator.dart';
 import 'package:meow_client/app/subscription_runtime_controller.dart';
 import 'package:meow_client/data/backup/etonify_backup_service.dart';
 import 'package:meow_client/core/proxy_selection_catalog.dart';
+import 'package:meow_client/data/local/secure_hive_storage.dart';
 import 'package:meow_client/data/subscription/subscription_parser.dart';
 import 'package:meow_client/data/subscription/subscription_failure.dart';
 import 'package:meow_client/data/subscription/subscription_store.dart';
@@ -1373,6 +1375,319 @@ Endpoint = wg.example.com:51820
     expect(saved.outbounds.single.info.country, 'FI');
     expect(saved.outbounds.single.info.exitCountry, 'DE');
   });
+
+  test(
+    'ping updates survive reopen and appear in hydrated reads without rewriting the profile',
+    () async {
+      const profile = Subscription(
+        id: 'ping-overlay',
+        name: 'Ping overlay',
+        url: 'https://example.com/sub',
+        outbounds: [
+          Outbound(
+            tag: 'measured',
+            name: 'Measured server',
+            config: {'type': 'vless', 'server': 'measured.example'},
+            info: OutboundInfo(latestPing: 61, country: 'FI'),
+          ),
+          Outbound(
+            tag: 'embedded',
+            name: 'Server with an older measurement',
+            config: {'type': 'vless', 'server': 'embedded.example'},
+            info: OutboundInfo(latestPing: 76),
+          ),
+        ],
+      );
+      await SubscriptionStore.save(profile);
+      final box = Hive.lazyBox<dynamic>('subscription_payloads_secure_v1');
+      final original = await box.get(profile.id);
+      final cached = (await SubscriptionStore.loadProfileSnapshotInBackground(
+        profile.id,
+      ))!;
+      final measuredKey = SubscriptionStore.outboundIdentityKey(
+        profile.outbounds.first.config,
+      );
+      expect(
+        await SubscriptionStore.saveLatestPingsInBackground(
+          profile.id,
+          const {'measured': 42},
+          expectedOutboundKeys: {'measured': measuredKey},
+        ),
+        isTrue,
+      );
+      expect(await box.get(profile.id), original);
+      final fresh = await SubscriptionStore.loadProfileSnapshotInBackground(
+        profile.id,
+        cachedPayload: cached,
+      );
+      expect(fresh?.outbounds.first.info.latestPing, 42);
+      expect(fresh?.payloadRevision, cached.payloadRevision);
+      await SubscriptionStore.close();
+      await SubscriptionStore.init();
+
+      final stored = await SubscriptionStore.get(profile.id);
+      expect(stored?.outbounds.first.info.country, 'FI');
+      expect(
+        (await SubscriptionStore.getAllInBackground()).single.id,
+        profile.id,
+      );
+      final payloadJson = (await SubscriptionStore.payloadJsonFor(profile.id))!;
+      final exported = SubscriptionStore.hydratePayloadJson(
+        SubscriptionStore.getMetadata(profile.id)!,
+        payloadJson,
+      );
+      for (final snapshot in [
+        stored,
+        await SubscriptionStore.getInBackground(profile.id),
+        (await SubscriptionStore.getAllInBackground()).single,
+        exported,
+      ]) {
+        expect(snapshot?.outbounds.map((ob) => ob.info.latestPing), [42, 76]);
+      }
+      const backup = EtonifyBackupService();
+      final bytes = await backup.buildProfileExportBytesInBackground(
+        subscriptions: [fresh!],
+        clientVersion: '0.5.31',
+        encryption: EtonifyProfileEncryption.plain,
+      );
+      final restored = backup
+          .parseProfileExport(bytes: bytes, currentClientVersion: '0.5.31')
+          .subscriptions
+          .single;
+      expect(restored.outbounds.map((ob) => ob.info.latestPing), [42, 76]);
+      expect(restored.payloadGeneration, isEmpty);
+    },
+  );
+
+  test(
+    'backup restore with the same profile bytes discards newer pings',
+    () async {
+      final outbound = _outbound(tag: 'leaf', name: 'Leaf', server: '1.2.3.4');
+      final profile = Subscription(
+        id: 'restore-pings',
+        name: 'Restore pings',
+        url: '',
+        outbounds: [outbound],
+      );
+      final expected = {
+        'leaf': SubscriptionStore.outboundIdentityKey(outbound.config),
+      };
+      await SubscriptionStore.save(profile);
+      final token = SubscriptionStore.latestPingWriteToken(profile.id);
+      await SubscriptionStore.saveLatestPingsInBackground(profile.id, const {
+        'leaf': 42,
+      }, expectedOutboundKeys: expected);
+      final cached = await SubscriptionStore.loadProfileSnapshotInBackground(
+        profile.id,
+      );
+
+      await SubscriptionStore.saveImportedProfile(profile);
+      expect(
+        await SubscriptionStore.saveLatestPingsInBackground(
+          profile.id,
+          const {'leaf': 56},
+          expectedOutboundKeys: expected,
+          expectedProfileToken: token,
+        ),
+        isFalse,
+      );
+      final restored = await SubscriptionStore.loadProfileSnapshotInBackground(
+        profile.id,
+        cachedPayload: cached,
+      );
+      expect(restored?.payloadRevision, cached?.payloadRevision);
+      expect(restored?.outbounds.single.info.latestPing, isNull);
+    },
+  );
+
+  test(
+    'pings and queued writes expire across profile deletion and recreation',
+    () async {
+      final outbound = _outbound(tag: 'leaf', name: 'Leaf', server: '1.2.3.4');
+      final profile = Subscription(
+        id: 'delete-pings',
+        name: 'Delete pings',
+        url: '',
+        outbounds: [outbound],
+      );
+      final expected = {
+        'leaf': SubscriptionStore.outboundIdentityKey(outbound.config),
+      };
+      await SubscriptionStore.save(profile);
+      final token = SubscriptionStore.latestPingWriteToken(profile.id);
+      await SubscriptionStore.saveLatestPingsInBackground(profile.id, const {
+        'leaf': 42,
+      }, expectedOutboundKeys: expected);
+      final cached = await SubscriptionStore.loadProfileSnapshotInBackground(
+        profile.id,
+      );
+      await SubscriptionStore.delete(profile.id);
+      await SubscriptionStore.saveImportedProfile(profile);
+      final restored = await SubscriptionStore.loadProfileSnapshotInBackground(
+        profile.id,
+        cachedPayload: cached,
+      );
+      expect(restored?.payloadRevision, cached?.payloadRevision);
+      expect(restored?.outbounds.single.info.latestPing, isNull);
+      expect(
+        await SubscriptionStore.saveLatestPingsInBackground(
+          profile.id,
+          const {'leaf': 56},
+          expectedOutboundKeys: expected,
+          expectedProfileToken: token,
+        ),
+        isFalse,
+      );
+    },
+  );
+
+  test('ping identities distinguish WireGuard peers with the same tag', () {
+    const config = {
+      'type': 'wireguard',
+      'peers': [
+        {'address': 'old.example', 'port': 51820},
+      ],
+    };
+    const changed = {
+      'type': 'wireguard',
+      'peers': [
+        {'port': 51820, 'address': 'new.example'},
+      ],
+    };
+    const reordered = {
+      'peers': [
+        {'port': 51820, 'address': 'old.example'},
+      ],
+      'type': 'wireguard',
+    };
+    final key = SubscriptionStore.outboundIdentityKey(config);
+    expect(SubscriptionStore.outboundIdentityKey(changed), isNot(key));
+    expect(SubscriptionStore.outboundIdentityKey(reordered), key);
+  });
+
+  test(
+    'profile reads work while the encrypted ping store is unavailable',
+    () async {
+      final outbound = _outbound(
+        tag: 'leaf',
+        name: 'Leaf',
+        server: '1.2.3.4',
+        latestPing: 61,
+      );
+      final profile = Subscription(
+        id: 'unavailable-pings',
+        name: 'Unavailable pings',
+        url: '',
+        outbounds: [outbound],
+      );
+      final expected = {
+        'leaf': SubscriptionStore.outboundIdentityKey(outbound.config),
+      };
+      await SubscriptionStore.save(profile);
+      await SubscriptionStore.saveLatestPingsInBackground(profile.id, const {
+        'leaf': 42,
+      }, expectedOutboundKeys: expected);
+      await SubscriptionStore.close();
+
+      // An incompatible open handle makes opening the lazy box fail.
+      final blockingHandle = await Hive.openBox<dynamic>(
+        'subscription_latest_pings_secure_v1',
+        encryptionCipher: SecureHiveStorage.cipher,
+      );
+      try {
+        await SubscriptionStore.init();
+        final fallback =
+            await SubscriptionStore.loadProfileSnapshotInBackground(profile.id);
+        expect(fallback?.outbounds.single.info.latestPing, 61);
+        expect(
+          await SubscriptionStore.saveOutboundRuntimeInfoInBackground(
+            profile.id,
+            latestPings: const {'leaf': 45},
+            expectedOutboundKeys: expected,
+            externalInfos: const {
+              'leaf': {'external_ip': '1.2.3.4'},
+            },
+          ),
+          isTrue,
+        );
+        final edited = await SubscriptionStore.get(profile.id);
+        expect(edited?.outbounds.single.info.externalIp, '1.2.3.4');
+        expect(edited?.outbounds.single.info.latestPing, 61);
+        // Replacing a profile stays available with the sidecar blocked.
+        await SubscriptionStore.saveImportedProfile(profile);
+      } finally {
+        await blockingHandle.close();
+      }
+      expect(
+        await SubscriptionStore.saveLatestPingsInBackground(profile.id, const {
+          'leaf': 61,
+        }, expectedOutboundKeys: expected),
+        isFalse,
+      );
+      final restored = await SubscriptionStore.get(profile.id);
+      expect(restored?.outbounds.single.info.latestPing, 61);
+    },
+  );
+
+  test(
+    'refresh keeps pings written during fetch only for the same endpoint',
+    () async {
+      final refreshStarted = Completer<void>();
+      final finishRefresh = Completer<void>();
+      var fetches = 0;
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(server.close);
+      server.listen((request) async {
+        final refreshing = fetches++ > 0;
+        if (refreshing) {
+          refreshStarted.complete();
+          await finishRefresh.future;
+        }
+        final host = refreshing ? 'replacement.example' : 'old.example';
+        request.response.write(
+          'vless://aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa@same.example:443#Stable\n'
+          'vless://bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb@$host:443#Changed',
+        );
+        await request.response.close();
+      });
+      final imported = await SubscriptionStore.addFromUrl(
+        'http://${server.address.host}:${server.port}/sub',
+      );
+      final original = imported.subscription;
+      final refreshing = SubscriptionStore.refresh(original.id);
+      await refreshStarted.future;
+      try {
+        expect(
+          await SubscriptionStore.saveLatestPingsInBackground(
+            original.id,
+            {for (final ob in original.outbounds) ob.tag: 42},
+            expectedOutboundKeys: {
+              for (final ob in original.outbounds)
+                ob.tag: SubscriptionStore.outboundIdentityKey(ob.config),
+            },
+          ),
+          isTrue,
+        );
+      } finally {
+        finishRefresh.complete();
+      }
+      final refreshed = await refreshing;
+      expect(
+        refreshed.outbounds
+            .singleWhere((ob) => ob.name == 'Stable')
+            .info
+            .latestPing,
+        42,
+      );
+      expect(
+        refreshed.outbounds
+            .singleWhere((ob) => ob.name == 'Changed')
+            .info
+            .latestPing,
+        isNull,
+      );
+    },
+  );
 
   test(
     'delayed latency write cannot attach to a refreshed server with the same tag',

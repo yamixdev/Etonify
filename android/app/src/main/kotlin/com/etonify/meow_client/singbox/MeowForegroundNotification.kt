@@ -224,6 +224,7 @@ internal class MeowForegroundNotification(
     private var displayedUplink = 0L
     private var displayedDownlink = 0L
     private val trafficRateWindow = NotificationTrafficRateWindow()
+    private var lastTotalsRefreshMillis: Long? = null
     private var screenInteractive = true
     private var lastRenderedTrafficText: String? = null
     private var refreshPending = false
@@ -278,6 +279,7 @@ internal class MeowForegroundNotification(
 
     fun buildForForeground(status: String): Notification {
         synchronized(this) {
+            val trafficWasVisible = trafficVisibleLocked()
             if (status != lifecycleStatus && status in setOf("Starting", "Restarting", "Reloading")) {
                 configuredOutbounds = null
                 selectedOutbounds = emptyMap()
@@ -296,11 +298,9 @@ internal class MeowForegroundNotification(
             }
             if (!foregroundStarted) {
                 notificationGeneration++
-                trafficRateWindow.reset()
-                displayedUplink = 0L
-                displayedDownlink = 0L
             }
             foregroundStarted = true
+            if (trafficWasVisible != trafficVisibleLocked()) resetTrafficRateLocked()
             ensureChannel()
             return buildNotification()
         }
@@ -309,6 +309,7 @@ internal class MeowForegroundNotification(
     fun updatePresentation(arguments: Map<*, *>): Boolean {
         synchronized(this) {
             val previous = presentation
+            val trafficWasVisible = trafficVisibleLocked()
             val incoming = Presentation.fromArguments(arguments)
             if (foregroundStarted && lifecycleStatus == "Connected") {
                 val oldTarget = previous.urlTestRequest?.targetOutboundTag.orEmpty()
@@ -335,7 +336,13 @@ internal class MeowForegroundNotification(
                 presentation = incoming
             }
             persistPresentation(presentation)
-            trafficRateWindow.requestImmediateEmission()
+            val changedTrafficMode = previous.trafficDisplayMode != presentation.trafficDisplayMode
+            if (trafficWasVisible != trafficVisibleLocked() || changedTrafficMode) {
+                resetTrafficRateLocked()
+            } else {
+                trafficRateWindow.requestImmediateEmission()
+                lastTotalsRefreshMillis = null
+            }
             refreshLocked()
         }
         return true
@@ -353,12 +360,24 @@ internal class MeowForegroundNotification(
             this.uplinkTotal = uplinkTotal
             this.downlinkTotal = downlinkTotal
             this.trafficAvailable = trafficAvailable
+            if (!trafficVisibleLocked()) return
+
+            val now = SystemClock.elapsedRealtime()
+            val refreshInterval = presentation.trafficRefreshSeconds * 1_000L
+            if (presentation.trafficDisplayMode == notificationTrafficModeTotal) {
+                val lastRefresh = lastTotalsRefreshMillis
+                if (lastRefresh == null || now - lastRefresh >= refreshInterval) {
+                    lastTotalsRefreshMillis = now
+                    refreshTrafficLocked()
+                }
+                return
+            }
             val rate = trafficRateWindow.update(
                 uplinkTotal = uplinkTotal,
                 downlinkTotal = downlinkTotal,
                 trafficAvailable = trafficAvailable,
-                nowMillis = SystemClock.elapsedRealtime(),
-                refreshIntervalMillis = presentation.trafficRefreshSeconds * 1_000L,
+                nowMillis = now,
+                refreshIntervalMillis = refreshInterval,
             )
             if (rate != null) {
                 displayedUplink = rate.uplinkBytesPerSecond
@@ -372,13 +391,25 @@ internal class MeowForegroundNotification(
     fun setScreenInteractive(value: Boolean) {
         if (screenInteractive == value) return
         screenInteractive = value
+        resetTrafficRateLocked()
         refreshTrafficLocked()
     }
 
+    @Synchronized
+    fun requiresTrafficSamples(): Boolean = trafficVisibleLocked()
+
+    private fun trafficVisibleLocked(): Boolean =
+        foregroundStarted && screenInteractive && lifecycleStatus == "Connected" && presentation.detailed
+
+    private fun resetTrafficRateLocked() {
+        trafficRateWindow.reset()
+        lastTotalsRefreshMillis = null
+        displayedUplink = 0L
+        displayedDownlink = 0L
+    }
+
     private fun refreshTrafficLocked() {
-        if (foregroundStarted && screenInteractive && lifecycleStatus == "Connected" &&
-            presentation.detailed && lastRenderedTrafficText != detailedContent()
-        ) refreshLocked()
+        if (trafficVisibleLocked() && lastRenderedTrafficText != detailedContent()) refreshLocked()
     }
 
     fun stopAndClear() {
@@ -413,10 +444,8 @@ internal class MeowForegroundNotification(
         uplinkTotal = 0L
         downlinkTotal = 0L
         trafficAvailable = false
-        displayedUplink = 0L
-        displayedDownlink = 0L
+        resetTrafficRateLocked()
         lastRenderedTrafficText = null
-        trafficRateWindow.reset()
         return pendingTimeout
     }
 
