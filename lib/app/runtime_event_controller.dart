@@ -29,11 +29,13 @@ class RuntimeGroupsEvent {
     required this.groups,
     required this.runtimeGeneration,
     this.networkGeneration = 0,
+    this.incremental = false,
   });
 
   final List<dynamic> groups;
   final int runtimeGeneration;
   final int networkGeneration;
+  final bool incremental;
 }
 
 class RuntimeUrlTestResult {
@@ -141,6 +143,8 @@ typedef RuntimeStateHandler = void Function(RuntimeStateEvent event);
 /// for every event received while the active profile is still hydrating.
 class PendingRuntimeGroups {
   RuntimeGroupsEvent? _latest;
+  Map<Object, Map<Object?, Object?>>? _pendingItems;
+  bool _incrementalBase = false;
 
   void remember(RuntimeGroupsEvent event) {
     if (event.runtimeGeneration <= 0) return;
@@ -152,15 +156,42 @@ class PendingRuntimeGroups {
           latest.networkGeneration > event.networkGeneration) {
         return;
       }
+      if (event.incremental &&
+          event.runtimeGeneration == latest.runtimeGeneration &&
+          event.networkGeneration == latest.networkGeneration) {
+        if (_pendingItems == null) {
+          _pendingItems = {};
+          _incrementalBase = latest.incremental;
+          _rememberMeasurements(latest);
+        }
+        _rememberMeasurements(event);
+      } else {
+        _pendingItems = null;
+      }
     }
     _latest = event;
+  }
+
+  void _rememberMeasurements(RuntimeGroupsEvent event) {
+    final items = _pendingItems!;
+    for (final group in event.groups.whereType<Map<Object?, Object?>>()) {
+      final groupItems = group['items'];
+      if (groupItems is! List<Object?>) continue;
+      for (final item in groupItems.whereType<Map<Object?, Object?>>()) {
+        final tag = item['tag'];
+        if (tag == null) continue;
+        final previousTime = items[tag]?['time'] as num? ?? 0;
+        final time = item['time'] as num? ?? 0;
+        if (time >= previousTime) items[tag] = item;
+      }
+    }
   }
 
   RuntimeGroupsEvent? take(int generation, {int networkGeneration = 0}) {
     final latest = _latest;
     if (latest == null) return null;
     if (latest.runtimeGeneration != generation) {
-      _latest = null;
+      clear();
       return null;
     }
     if (networkGeneration > 0 &&
@@ -173,14 +204,31 @@ class PendingRuntimeGroups {
       }
       // A snapshot from the previous interface must never restore stale
       // latency or selection state after a Wi-Fi/cellular handover.
-      _latest = null;
+      clear();
       return null;
     }
-    _latest = null;
-    return latest;
+    final items = _pendingItems;
+    clear();
+    if (items == null || latest.groups.isEmpty) return latest;
+    return RuntimeGroupsEvent(
+      groups: [
+        for (var index = 0; index < latest.groups.length; index++)
+          if (latest.groups[index] case final Map<Object?, Object?> group)
+            {
+              ...group,
+              'items': index == 0 ? items.values.toList() : const <Object>[],
+            },
+      ],
+      runtimeGeneration: latest.runtimeGeneration,
+      networkGeneration: latest.networkGeneration,
+      incremental: _incrementalBase,
+    );
   }
 
-  void clear() => _latest = null;
+  void clear() {
+    _latest = null;
+    _pendingItems = null;
+  }
 }
 
 typedef RuntimeRawEventHandler = void Function(Map<String, dynamic> event);
@@ -263,6 +311,7 @@ class RuntimeEventController {
                 (event['runtimeGeneration'] as num?)?.toInt() ?? 0,
             networkGeneration:
                 (event['networkGeneration'] as num?)?.toInt() ?? 0,
+            incremental: event['incremental'] == true,
           ),
         );
         break;

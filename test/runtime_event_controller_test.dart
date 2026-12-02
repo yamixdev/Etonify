@@ -111,6 +111,63 @@ void main() {
     expect(pending.take(7, networkGeneration: 13)?.groups, ['future']);
   });
 
+  test(
+    'pending incremental frames retain measurements and latest selection',
+    () {
+      final pending = PendingRuntimeGroups();
+      void remember(
+        String selected,
+        List<Map<String, Object>> items, {
+        int generation = 12,
+        bool incremental = true,
+      }) {
+        pending.remember(
+          RuntimeGroupsEvent(
+            groups: [
+              {'tag': 'select', 'selected': selected, 'items': items},
+            ],
+            runtimeGeneration: 7,
+            networkGeneration: generation,
+            incremental: incremental,
+          ),
+        );
+      }
+
+      remember('a', [
+        {'tag': 'a', 'time': 100, 'delay': 12},
+      ], incremental: false);
+      remember('b', [
+        {'tag': 'b', 'time': 110, 'delay': 34},
+      ]);
+      remember('c', [
+        {'tag': 'b', 'time': 105, 'delay': 50},
+        {'tag': 'c', 'time': 120, 'delay': 45},
+      ]);
+
+      final merged = pending.take(7, networkGeneration: 12);
+      expect(merged?.incremental, isFalse);
+      expect(merged?.groups.single, {
+        'tag': 'select',
+        'selected': 'c',
+        'items': [
+          {'tag': 'a', 'time': 100, 'delay': 12},
+          {'tag': 'b', 'time': 110, 'delay': 34},
+          {'tag': 'c', 'time': 120, 'delay': 45},
+        ],
+      });
+
+      remember('a', [
+        {'tag': 'a', 'time': 200, 'delay': 67},
+      ]);
+      remember('b', [], generation: 13, incremental: false);
+      expect(
+        (pending.take(7, networkGeneration: 13)?.groups.single
+            as Map<Object?, Object?>)['items'],
+        isEmpty,
+      );
+    },
+  );
+
   test('pending snapshots discard a generation from the previous network', () {
     final pending = PendingRuntimeGroups();
     pending.remember(

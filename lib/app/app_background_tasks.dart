@@ -467,6 +467,7 @@ class SingboxConfigBuildResult {
     required this.startableOutboundCount,
     this.inputFingerprint,
     this.fallbackInputFingerprint,
+    this.ruleFileHashes,
     this.selectorDefaultTag,
     this.reusedConfig = false,
   });
@@ -485,6 +486,7 @@ class SingboxConfigBuildResult {
   final int startableOutboundCount;
   final String? inputFingerprint;
   final String? fallbackInputFingerprint;
+  final Map<String, String>? ruleFileHashes;
   final bool reusedConfig;
 
   bool get hasReturnedConfig => plan.config.isNotEmpty;

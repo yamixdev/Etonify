@@ -129,37 +129,9 @@ class SubscriptionRuntimeController {
     final nowMillis = _now().millisecondsSinceEpoch;
     int? nextDueAt;
     for (final subscription in subscriptions) {
-      if (subscription.disableAutoUpdate ||
-          subscription.autoRefreshMinutes <= 0) {
-        continue;
-      }
-      final sourceDueTimes = subscription.sources
-          .where(
-            (s) =>
-                s.enabled &&
-                (s.url.startsWith('https://') || s.url.startsWith('http://')),
-          )
-          .map(
-            (s) => max(
-              s.lastUpdated +
-                  subscription.autoRefreshMinutes *
-                      Duration.millisecondsPerMinute,
-              s.lastError == null ? 0 : s.lastAttempt + 15 * 60000,
-            ),
-          );
-      if (subscription.sources.isNotEmpty && sourceDueTimes.isEmpty) continue;
-      final dueAt = sourceDueTimes.isEmpty
-          ? subscription.lastUpdated +
-                subscription.autoRefreshMinutes * Duration.millisecondsPerMinute
-          : sourceDueTimes.reduce(min);
-      final backoffUntil = subscription.sources.isEmpty
-          ? _autoRefreshBackoffUntil[subscription.id]
-          : null;
-      final effectiveDueAt = backoffUntil == null
-          ? dueAt
-          : max(dueAt, backoffUntil);
-      if (nextDueAt == null || effectiveDueAt < nextDueAt) {
-        nextDueAt = effectiveDueAt;
+      final dueAt = _dueAt(subscription);
+      if (dueAt != null && (nextDueAt == null || dueAt < nextDueAt)) {
+        nextDueAt = dueAt;
       }
     }
     if (nextDueAt == null) {
@@ -179,16 +151,19 @@ class SubscriptionRuntimeController {
   ) {
     final nowMillis = _now().millisecondsSinceEpoch;
     return subscriptions
-        .where((subscription) {
-          if (!subscription.needsRefresh) {
-            return false;
-          }
-          final backoffUntil = subscription.sources.isEmpty
-              ? _autoRefreshBackoffUntil[subscription.id]
-              : null;
-          return backoffUntil == null || backoffUntil <= nowMillis;
-        })
+        .where(
+          (subscription) =>
+              (_dueAt(subscription) ?? double.infinity) <= nowMillis,
+        )
         .toList(growable: false);
+  }
+
+  int? _dueAt(Subscription subscription) {
+    final due = subscription.nextAutoRefreshAtMillis();
+    if (due == null) return null;
+    return subscription.sources.isEmpty
+        ? max(due, _autoRefreshBackoffUntil[subscription.id] ?? 0)
+        : due;
   }
 
   ResolvedSubscriptions resolveMetadata({

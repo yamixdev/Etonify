@@ -18,6 +18,7 @@ void main() {
   Completer<void>? started;
   Completer<void>? release;
   final overlappingRequests = <String, Completer<void>>{};
+  final requestCounts = <String, int>{};
   Completer<void>? releaseOverlappingRequests;
   String node(String host) =>
       'vless://11111111-1111-4111-8111-111111111111@$host:443?security=tls&type=tcp#Same';
@@ -29,6 +30,11 @@ void main() {
     await SubscriptionStore.init();
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((request) async {
+      requestCounts.update(
+        request.uri.path,
+        (count) => count + 1,
+        ifAbsent: () => 1,
+      );
       final overlappingRequest = overlappingRequests[request.uri.path];
       if (overlappingRequest != null && !overlappingRequest.isCompleted) {
         overlappingRequest.complete();
@@ -58,6 +64,50 @@ void main() {
     await directory.delete(recursive: true);
   });
   String url(String path) => 'http://127.0.0.1:${server.port}/$path';
+
+  test(
+    'scheduled refresh reuses an unchanged due source and leaves fresh sources alone',
+    () async {
+      final first = (await SubscriptionStore.addFromUrl(
+        url('schedule-primary'),
+      )).subscription;
+      await SubscriptionStore.addFromUrl(
+        url('schedule-secondary'),
+        targetProfileId: first.id,
+      );
+      final before = SubscriptionStore.getMetadata(first.id)!;
+      final secondary = before.sources.last;
+      await SubscriptionStore.saveMetadata(
+        before.copyWith(
+          autoRefreshMinutes: 180,
+          sources: [
+            before.sources.first.copyWith(
+              snapshot: before.sources.first.snapshot.copyWith(lastUpdated: 1),
+            ),
+            secondary,
+          ],
+        ),
+      );
+
+      final updated = await SubscriptionStore.refresh(
+        first.id,
+        onlyDueSources: true,
+      );
+
+      expect(requestCounts['/schedule-primary'], 2);
+      expect(requestCounts['/schedule-secondary'], 1);
+      expect(updated.sources.first.lastUpdated, greaterThan(1));
+      expect(updated.sources.last.lastUpdated, secondary.lastUpdated);
+      expect(updated.payloadRevision, before.payloadRevision);
+      expect(updated.payloadGeneration, before.payloadGeneration);
+      expect(
+        (await SubscriptionStore.get(
+          first.id,
+        ))!.sources.first.snapshot.rawContent,
+        isNotEmpty,
+      );
+    },
+  );
 
   for (final overridden in [false, true]) {
     test(

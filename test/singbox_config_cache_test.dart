@@ -400,6 +400,17 @@ void main() {
     );
     rule.writeAsStringSync('efgh');
     rule.setLastModifiedSync(modified);
+    expect(
+      await singboxConfigFingerprintInBackground(
+        input,
+        preparedRuleHashes: first.ruleFileHashes,
+      ),
+      first.inputFingerprint,
+    );
+    expect(
+      await singboxConfigFingerprintInBackground(input),
+      isNot(first.inputFingerprint),
+    );
     final second = await buildOrReuseSingboxConfigInBackground(
       input,
       cachePath: cache,

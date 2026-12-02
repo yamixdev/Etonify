@@ -30,16 +30,17 @@ Map<String, Object?> _subscriptionConfigIdentity(Subscription subscription) => {
 };
 
 Future<String> singboxConfigFingerprintInBackground(
-  SingboxConfigBuildInput input,
-) => Isolate.run(
-  () => _configFingerprint(input),
+  SingboxConfigBuildInput input, {
+  Map<String, String>? preparedRuleHashes,
+}) => Isolate.run(
+  () async => _hashConfigIdentity(
+    _configIdentity(
+      input,
+      preparedRuleHashes ?? await _hashConfigRuleFiles(input),
+    ),
+  ),
   debugName: 'meow-config-fingerprint',
 );
-
-Future<String> _configFingerprint(SingboxConfigBuildInput input) async =>
-    _hashConfigIdentity(
-      _configIdentity(input, await _hashConfigRuleFiles(input)),
-    );
 
 Future<Map<String, String>> _hashConfigRuleFiles(
   SingboxConfigBuildInput input,
@@ -228,7 +229,13 @@ Future<SingboxConfigBuildResult> buildOrReuseSingboxConfigInBackground(
   }
   if (entry != null) {
     try {
-      final restored = _restoreConfigEntry(entry, input, fingerprint, true);
+      final restored = _restoreConfigEntry(
+        entry,
+        input,
+        fingerprint,
+        true,
+        rules,
+      );
       return restored;
     } on FormatException {
       // Invalid cached metadata is also a miss.
@@ -291,6 +298,7 @@ Future<SingboxConfigBuildResult> buildOrReuseSingboxConfigInBackground(
     input,
     fingerprint,
     false,
+    rules,
     writeCandidate: false,
     decodedConfig: runtimeConfig,
   );
@@ -317,7 +325,8 @@ SingboxConfigBuildResult _restoreConfigEntry(
   Map<String, dynamic> entry,
   SingboxConfigBuildInput input,
   String fingerprint,
-  bool reused, {
+  bool reused,
+  Map<String, String> ruleFileHashes, {
   bool writeCandidate = true,
   Map<String, dynamic>? decodedConfig,
 }) {
@@ -367,6 +376,7 @@ SingboxConfigBuildResult _restoreConfigEntry(
     startableOutboundCount: entry['startableOutboundCount'] as int,
     inputFingerprint: fingerprint,
     fallbackInputFingerprint: entry['fallbackFingerprint'] as String?,
+    ruleFileHashes: ruleFileHashes,
     reusedConfig: reused,
   );
   final path = input.outputConfigPath;

@@ -638,7 +638,14 @@ class SubscriptionStore {
     final metadata = getMetadata(id);
     if (metadata == null) return null;
     final raw = await _payloadWithLatestPings(metadata);
-    return raw == null ? metadata : _withPayloadFromRaw(metadata, raw);
+    if (raw == null) return metadata;
+    if (_isLargePayload(raw)) {
+      return Isolate.run(
+        () => _withPayloadFromRaw(metadata, raw),
+        debugName: 'meow-subscription-locked-read',
+      );
+    }
+    return _withPayloadFromRaw(metadata, raw);
   }
 
   /// Copy both halves while excluding writers and recovering any interrupted
@@ -1989,8 +1996,26 @@ class SubscriptionStore {
           ];
     final composed = composeSubscriptionSources(refreshedSources);
     final preserved = _preserveUserState(current.outbounds, composed.outbounds);
+    final updated = _withRefreshedSourceMetadata(current, refreshedSources)
+        .copyWith(
+          rawContent: refreshedSources.first.snapshot.rawContent,
+          outbounds: preserved,
+          groups: composed.groups,
+          selectedProxyTag: _selectedProxyTagForOutbounds(
+            preserved,
+            preferredTag: current.selectedProxyTag,
+            groups: composed.groups,
+          ),
+        );
+    return _preserveProviderProfileState(current, updated);
+  }, debugName: 'meow-compose-sources');
+
+  static Subscription _withRefreshedSourceMetadata(
+    Subscription current,
+    List<SubscriptionSource> refreshedSources,
+  ) {
     final primary = refreshedSources.first.snapshot;
-    final updated = current.copyWith(
+    return current.copyWith(
       sources: refreshedSources,
       url: primary.url,
       info: primary.info,
@@ -2000,9 +2025,6 @@ class SubscriptionStore {
               primary.info?.updateIntervalHours != null
           ? primary.info!.updateIntervalHours! * 60
           : current.autoRefreshMinutes,
-      rawContent: primary.rawContent,
-      outbounds: preserved,
-      groups: composed.groups,
       providerProfileParserVersion: refreshedSources.fold<int>(
         _providerProfileParserVersion,
         (version, source) =>
@@ -2012,19 +2034,13 @@ class SubscriptionStore {
         0,
         (v, s) => s.lastUpdated > v ? s.lastUpdated : v,
       ),
-      selectedProxyTag: _selectedProxyTagForOutbounds(
-        preserved,
-        preferredTag: current.selectedProxyTag,
-        groups: composed.groups,
-      ),
       // A local-only profile gains refresh when its first remote source is added.
       disableAutoUpdate:
           current.disableAutoUpdate &&
           !(isLocalFileImportUrl(current.url) &&
               refreshedSources.any((s) => !isLocalFileImportUrl(s.url))),
     );
-    return _preserveProviderProfileState(current, updated);
-  }, debugName: 'meow-compose-sources');
+  }
 
   static Future<Subscription> setSourceEnabled(
     String id,
@@ -2155,7 +2171,10 @@ class SubscriptionStore {
     SubscriptionFetchRouteAttemptCallback? onRouteAttempt,
   }) async {
     await ensurePayloadReady();
-    final profile = await get(id);
+    final profile = await _withSubscriptionWriteLock(
+      id,
+      () async => getMetadata(id),
+    );
     if (profile == null) throw StateError('Profile no longer exists');
     final source = profile.effectiveSources
         .where((s) => s.id == sourceId)
@@ -2195,7 +2214,10 @@ class SubscriptionStore {
     required Map<String, String> headers,
   }) async {
     await ensurePayloadReady();
-    final profile = await get(id);
+    final profile = await _withSubscriptionWriteLock(
+      id,
+      () async => getMetadata(id),
+    );
     if (profile == null ||
         backgroundSourceRevision(profile, sourceId) != revision) {
       throw StateError('Source changed since background download');
@@ -2244,8 +2266,30 @@ class SubscriptionStore {
     _RefreshedSourceContent download,
     int attemptedAt,
   ) {
+    final refreshed = _refreshSourceMetadata(
+      source,
+      download.info,
+      attemptedAt,
+    );
+    return refreshed.copyWith(
+      snapshot: refreshed.snapshot.copyWith(
+        rawContent: download.rawContent,
+        outbounds: _preserveUserState(
+          source.snapshot.outbounds,
+          download.outbounds,
+        ),
+        groups: download.groups,
+        providerProfileParserVersion: _providerProfileParserVersion,
+      ),
+    );
+  }
+
+  static SubscriptionSource _refreshSourceMetadata(
+    SubscriptionSource source,
+    SubscriptionInfo header,
+    int attemptedAt,
+  ) {
     final old = source.snapshot;
-    final header = download.info;
     return source.copyWith(
       clearError: true,
       lastAttempt: attemptedAt,
@@ -2253,10 +2297,6 @@ class SubscriptionStore {
         autoRefreshMinutes: header.updateIntervalHours != null
             ? header.updateIntervalHours! * 60
             : old.autoRefreshMinutes,
-        rawContent: download.rawContent,
-        outbounds: _preserveUserState(old.outbounds, download.outbounds),
-        groups: download.groups,
-        providerProfileParserVersion: _providerProfileParserVersion,
         lastUpdated: attemptedAt,
         info: header.copyWith(
           customUserAgent: old.info?.customUserAgent,
@@ -2269,22 +2309,67 @@ class SubscriptionStore {
     );
   }
 
+  static bool _canReuseRefreshedPayload(
+    Subscription profile,
+    FetchResult result,
+  ) =>
+      result.rawContent.isNotEmpty &&
+      profile.providerProfileParserVersion == _providerProfileParserVersion &&
+      profile.rawContent == result.rawContent &&
+      _normalizeName(profile.info?.title) ==
+          _normalizeName(result.headerInfo.title) &&
+      profile.outbounds.isNotEmpty;
+
+  static Subscription _metadataForExistingPayload(Subscription subscription) =>
+      subscription.copyWith(
+        rawContent: '',
+        outbounds: const [],
+        groups: const [],
+        sources: [
+          for (final source in subscription.sources)
+            source.copyWith(
+              snapshot: _metadataForExistingPayload(source.snapshot),
+            ),
+        ],
+      );
+
   static Future<Subscription> _applySourceResult(
     String id,
     String sourceId,
     FetchResult result,
     String revision,
   ) async {
-    final download = await _buildRefreshedSourceContent(id, sourceId, result);
     return _withSubscriptionWriteLock(id, () async {
       final current = await _getUnlocked(id);
       if (current == null ||
           backgroundSourceRevision(current, sourceId) != revision) {
         throw StateError('Source changed during refresh');
       }
+      final sources = current.effectiveSources;
+      final source = sources.firstWhere((source) => source.id == sourceId);
+      if (current.sources.isNotEmpty &&
+          _canReuseRefreshedPayload(source.snapshot, result)) {
+        final updated = _withRefreshedSourceMetadata(current, [
+          for (final item in sources)
+            if (item.id == sourceId)
+              _refreshSourceMetadata(
+                item,
+                result.headerInfo,
+                DateTime.now().millisecondsSinceEpoch,
+              )
+            else
+              item,
+        ]);
+        await _saveMetadataUnlocked(
+          _metadataForExistingPayload(updated),
+          flush: true,
+        );
+        return updated;
+      }
+      final download = await _buildRefreshedSourceContent(id, sourceId, result);
       final merged = await _composeSources(
         current,
-        current.effectiveSources,
+        sources,
         downloads: {sourceId: download},
       );
       return _saveUnlocked(merged);
@@ -2307,10 +2392,9 @@ class SubscriptionStore {
         if (source.enabled &&
             !isLocalFileImportUrl(source.url) &&
             (!onlyDueSources ||
-                (now - source.lastUpdated >=
-                        profile.autoRefreshMinutes * 60000 &&
-                    (source.lastError == null ||
-                        now - source.lastAttempt >= 15 * 60000))))
+                (profile.sourceAutoRefreshAtMillis(source) ??
+                        double.infinity) <=
+                    now))
           source,
     ];
     if (sources.isEmpty) {
@@ -2319,18 +2403,15 @@ class SubscriptionStore {
     final revisions = {
       for (final source in sources) source.id: _sourceRevision(profile, source),
     };
-    final results = await runBoundedTasks<_RefreshedSourceContent>([
+    final results = await runBoundedTasks<FetchResult>([
       for (final source in sources)
-        () async {
-          final result = await SubscriptionFetcher.fetch(
-            source.url,
-            requestInfo: source.snapshot.info,
-            allowInsecureTls: allowInsecureTls,
-            operationTimeout: _remainingUntil(deadline),
-            onRouteAttempt: onRouteAttempt,
-          );
-          return _buildRefreshedSourceContent(id, source.id, result);
-        },
+        () => SubscriptionFetcher.fetch(
+          source.url,
+          requestInfo: source.snapshot.info,
+          allowInsecureTls: allowInsecureTls,
+          operationTimeout: _remainingUntil(deadline),
+          onRouteAttempt: onRouteAttempt,
+        ),
     ], concurrency: 2);
 
     return _withSubscriptionWriteLock(id, () async {
@@ -2354,6 +2435,7 @@ class SubscriptionStore {
       final attemptedAt = DateTime.now().millisecondsSinceEpoch;
       Object? lastError;
       var failuresRecorded = false;
+      var successes = 0;
       for (final source in current.effectiveSources) {
         final index = sourceIndices[source.id];
         if (index == null) {
@@ -2366,21 +2448,42 @@ class SubscriptionStore {
           continue;
         }
         switch (results[index]) {
-          case BoundedTaskSuccess(value: final download):
-            downloads[source.id] = download;
-            updatedSources.add(source);
+          case BoundedTaskSuccess(value: final result):
+            try {
+              if (_canReuseRefreshedPayload(source.snapshot, result)) {
+                updatedSources.add(
+                  _refreshSourceMetadata(
+                    source,
+                    result.headerInfo,
+                    attemptedAt,
+                  ),
+                );
+              } else {
+                downloads[source.id] = await _buildRefreshedSourceContent(
+                  id,
+                  source.id,
+                  result,
+                );
+                updatedSources.add(source);
+              }
+              successes++;
+              continue;
+            } catch (error) {
+              lastError = error;
+            }
           case BoundedTaskFailure(error: final error):
-            failuresRecorded = true;
             lastError = error;
-            updatedSources.add(
-              source.copyWith(
-                lastAttempt: attemptedAt,
-                lastError: _sourceFailureCode(error),
-              ),
-            );
         }
+        failuresRecorded = true;
+        updatedSources.add(
+          source.copyWith(
+            lastAttempt: attemptedAt,
+            lastError: _sourceFailureCode(lastError),
+          ),
+        );
       }
-      if (downloads.isEmpty) {
+      requireCurrentRequest();
+      if (successes == 0) {
         if (failuresRecorded) {
           await _saveMetadataUnlocked(
             current.copyWith(sources: updatedSources),
@@ -2388,6 +2491,14 @@ class SubscriptionStore {
           );
         }
         throw lastError ?? StateError('Sources changed during refresh');
+      }
+      if (downloads.isEmpty) {
+        final updated = _withRefreshedSourceMetadata(current, updatedSources);
+        await _saveMetadataUnlocked(
+          _metadataForExistingPayload(updated),
+          flush: true,
+        );
+        return updated;
       }
       final merged = await _composeSources(
         current,
@@ -2540,6 +2651,12 @@ class SubscriptionStore {
         backgroundRevision(existingBeforeFetch) != expectedRevision) {
       throw StateError('Subscription changed since background download');
     }
+    if (onlyDueSources && downloadedResult == null) {
+      final due = existingBeforeFetch.nextAutoRefreshAtMillis();
+      if (due == null || due > DateTime.now().millisecondsSinceEpoch) {
+        return (await _getInBackground(id)) ?? existingBeforeFetch;
+      }
+    }
     if (existingBeforeFetch.sources.isNotEmpty && downloadedResult == null) {
       return _refreshProfileSources(
         existingBeforeFetch,
@@ -2570,30 +2687,6 @@ class SubscriptionStore {
       'subscription refresh',
     );
     fetchStopwatch.stop();
-    final buildStopwatch = Stopwatch()..start();
-    final payload = await _withDeadline(
-      _buildSubscriptionPayloadAsync(
-        result.parseResult,
-        providerName: _providerNameHint(
-          customName: existingBeforeFetch.name,
-          headerTitle:
-              result.headerInfo.title ?? existingBeforeFetch.info?.title,
-        ),
-      ),
-      deadline,
-      'subscription refresh',
-    );
-    buildStopwatch.stop();
-    final outbounds = payload.outbounds;
-    if (!_hasUsableOutbounds(outbounds)) {
-      throw payload.warning ??
-          SubscriptionContentException(
-            result.parseResult.hasUnsupportedWireGuard
-                ? SubscriptionContentFailureKind.wireGuardUnsupported
-                : SubscriptionContentFailureKind.noUsableProxies,
-          );
-    }
-
     final lockWaitStopwatch = Stopwatch()..start();
     return _withSubscriptionWriteLock(id, () async {
       lockWaitStopwatch.stop();
@@ -2621,6 +2714,58 @@ class SubscriptionStore {
           existingMovedUrl.isNotEmpty &&
           existingMovedUrl == nextMovedUrl;
 
+      final metadata = existing.copyWith(
+        lastUpdated: DateTime.now().millisecondsSinceEpoch,
+        autoRefreshMinutes:
+            !existing.autoRefreshOverridden &&
+                result.headerInfo.updateIntervalHours != null
+            ? result.headerInfo.updateIntervalHours! * 60
+            : existing.autoRefreshMinutes,
+        info: result.headerInfo.copyWith(
+          happCryptoLink: existing.info?.happCryptoLink,
+          ignoreSubscriptionMoved: preserveMovedIgnore,
+          customUserAgent: existing.info?.customUserAgent,
+          customRequestHeader: existing.info?.customRequestHeader,
+          requireHwid: existing.info?.requireHwid ?? false,
+          customHwid: existing.info?.customHwid,
+        ),
+      );
+      if (_canReuseRefreshedPayload(existing, result)) {
+        await _saveMetadataUnlocked(
+          _metadataForExistingPayload(metadata),
+          flush: true,
+        );
+        _logLikelyHwidWarning(metadata);
+        AppLogStore.debug(
+          'subscription refresh timing',
+          'totalMs=${totalStopwatch.elapsedMilliseconds} '
+              'fetchMs=${fetchStopwatch.elapsedMilliseconds} payloadReused=true',
+        );
+        return metadata;
+      }
+
+      final buildStopwatch = Stopwatch()..start();
+      final payload = await _withDeadline(
+        _buildSubscriptionPayloadAsync(
+          result.parseResult,
+          providerName: _providerNameHint(
+            customName: existing.name,
+            headerTitle: result.headerInfo.title ?? existing.info?.title,
+          ),
+        ),
+        deadline,
+        'subscription refresh',
+      );
+      buildStopwatch.stop();
+      final outbounds = payload.outbounds;
+      if (!_hasUsableOutbounds(outbounds)) {
+        throw payload.warning ??
+            SubscriptionContentException(
+              result.parseResult.hasUnsupportedWireGuard
+                  ? SubscriptionContentFailureKind.wireGuardUnsupported
+                  : SubscriptionContentFailureKind.noUsableProxies,
+            );
+      }
       final preserveStopwatch = Stopwatch()..start();
       final (
         preservedOutbounds,
@@ -2639,29 +2784,12 @@ class SubscriptionStore {
         throw StateError('Subscription request changed during refresh');
       }
 
-      final updated = existing.copyWith(
-        name: existing.name,
-        url: existing.url,
+      final updated = metadata.copyWith(
         selectedProxyTag: selectedTag,
-        sortOrder: existing.sortOrder,
-        lastUpdated: DateTime.now().millisecondsSinceEpoch,
         rawContent: result.rawContent,
         outbounds: preservedOutbounds,
         groups: payload.groups,
         providerProfileParserVersion: _providerProfileParserVersion,
-        autoRefreshMinutes:
-            !existing.autoRefreshOverridden &&
-                result.headerInfo.updateIntervalHours != null
-            ? result.headerInfo.updateIntervalHours! * 60
-            : existing.autoRefreshMinutes,
-        info: result.headerInfo.copyWith(
-          happCryptoLink: existing.info?.happCryptoLink,
-          ignoreSubscriptionMoved: preserveMovedIgnore,
-          customUserAgent: existing.info?.customUserAgent,
-          customRequestHeader: existing.info?.customRequestHeader,
-          requireHwid: existing.info?.requireHwid ?? false,
-          customHwid: existing.info?.customHwid,
-        ),
       );
       _logLikelyHwidWarning(updated);
       final saveStopwatch = Stopwatch()..start();

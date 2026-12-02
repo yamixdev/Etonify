@@ -8,6 +8,29 @@ import 'package:meow_client/models/subscription.dart';
 
 void main() {
   test(
+    'a three-hour interval is due at the exact deadline and after resume',
+    () {
+      final updated = DateTime.utc(2026, 12, 1, 21, 22);
+      final profile = _subscription(
+        id: 'due',
+        autoRefreshMinutes: 180,
+        lastUpdated: updated.millisecondsSinceEpoch,
+      );
+      var now = updated.add(const Duration(hours: 2, minutes: 59));
+      final runtime = SubscriptionRuntimeController(now: () => now);
+      expect(
+        runtime.nextAutoRefreshDelay([profile]),
+        const Duration(minutes: 1),
+      );
+      expect(runtime.dueAutoRefreshSubscriptions([profile]), isEmpty);
+      now = updated.add(const Duration(hours: 3));
+      expect(runtime.dueAutoRefreshSubscriptions([profile]), [profile]);
+      now = updated.add(const Duration(hours: 17, minutes: 42));
+      expect(runtime.dueAutoRefreshSubscriptions([profile]), [profile]);
+    },
+  );
+
+  test(
     'multisource scheduling ignores obsolete profile-level failure backoff',
     () {
       final now = DateTime.now();

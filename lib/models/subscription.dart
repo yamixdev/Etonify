@@ -773,22 +773,36 @@ class Subscription {
       if (chain.targetSourceId(id) == sourceId) chain.targetTag.trim(),
   };
 
-  bool get needsRefresh {
+  int? nextAutoRefreshAtMillis() {
     if (isLocalList || disableAutoUpdate || autoRefreshMinutes <= 0) {
-      return false;
+      return null;
     }
-    final now = DateTime.now().millisecondsSinceEpoch;
-    if (sources.isNotEmpty) {
-      return sources.any(
-        (s) =>
-            s.enabled &&
-            (s.url.startsWith('https://') || s.url.startsWith('http://')) &&
-            now - s.lastUpdated > autoRefreshMinutes * 60000 &&
-            (s.lastError == null || now - s.lastAttempt >= 15 * 60000),
-      );
+    int? next;
+    for (final source in effectiveSources) {
+      final due = sourceAutoRefreshAtMillis(source);
+      if (due != null && (next == null || due < next)) next = due;
     }
-    return (now - lastUpdated) > autoRefreshMinutes * 60 * 1000;
+    return next;
   }
+
+  int? sourceAutoRefreshAtMillis(SubscriptionSource source) {
+    final uri = Uri.tryParse(source.url.trim());
+    if (!source.enabled ||
+        uri == null ||
+        uri.host.isEmpty ||
+        (uri.scheme != 'https' && uri.scheme != 'http')) {
+      return null;
+    }
+    final interval = Duration(minutes: autoRefreshMinutes);
+    final due = source.lastUpdated + interval.inMilliseconds;
+    final retry =
+        source.lastAttempt + const Duration(minutes: 15).inMilliseconds;
+    return source.lastError != null && retry > due ? retry : due;
+  }
+
+  bool get needsRefresh =>
+      (nextAutoRefreshAtMillis() ?? double.infinity) <=
+      DateTime.now().millisecondsSinceEpoch;
 
   Map<String, dynamic> toMetadataMap() {
     final payloadLoaded =

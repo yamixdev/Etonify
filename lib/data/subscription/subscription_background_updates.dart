@@ -41,7 +41,9 @@ class SubscriptionBackgroundUpdates {
             continue;
           }
           final id = jsonEncode([p.id, source.id]);
-          var dueAt = source.lastUpdated + p.autoRefreshMinutes * 60000;
+          final scheduled = p.sourceAutoRefreshAtMillis(source);
+          if (scheduled == null) continue;
+          var dueAt = scheduled;
           final until =
               backoff[id] ?? (p.sources.isEmpty ? backoff[p.id] : null) ?? 0;
           if (until > dueAt) dueAt = until;
@@ -77,8 +79,7 @@ class SubscriptionBackgroundUpdates {
       final id = item['id'] as String;
       final target = _target(id);
       final token = item['token'] as String;
-      final profiles = await SubscriptionStore.getAllMetadataInBackground();
-      final profile = profiles.where((p) => p.id == target.$1).firstOrNull;
+      final profile = SubscriptionStore.getMetadata(target.$1);
       final source = profile?.effectiveSources
           .where((s) => s.id == (target.$2 ?? 'primary'))
           .firstOrNull;
@@ -130,7 +131,7 @@ class SubscriptionBackgroundUpdates {
             );
           }
         } catch (error) {
-          if (!await _isCurrent(profile.id, target.$2, token)) {
+          if (!_isCurrent(profile.id, target.$2, token)) {
             await _ack(id, token);
             continue;
           }
@@ -148,7 +149,7 @@ class SubscriptionBackgroundUpdates {
                 : token,
           );
         } catch (_) {
-          if (await _isCurrent(profile.id, target.$2, token)) rethrow;
+          if (_isCurrent(profile.id, target.$2, token)) rethrow;
           await _ack(id, token);
           continue;
         }
@@ -170,13 +171,8 @@ class SubscriptionBackgroundUpdates {
     return entries;
   }
 
-  static Future<bool> _isCurrent(
-    String profileId,
-    String? sourceId,
-    String token,
-  ) async {
-    final profiles = await SubscriptionStore.getAllMetadataInBackground();
-    final profile = profiles.where((p) => p.id == profileId).firstOrNull;
+  static bool _isCurrent(String profileId, String? sourceId, String token) {
+    final profile = SubscriptionStore.getMetadata(profileId);
     if (profile == null) return false;
     final source = profile.effectiveSources
         .where((s) => s.id == (sourceId ?? 'primary'))

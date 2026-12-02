@@ -8,6 +8,56 @@ import 'package:meow_client/models/subscription.dart';
 import 'package:meow_client/data/subscription/subscription_failure.dart';
 
 void main() {
+  test('opening refreshes only the eligible active profile', () async {
+    final lastUpdated = DateTime.utc(2026, 12, 2, 9);
+    var now = lastUpdated.add(const Duration(hours: 2, minutes: 59));
+    final active = _subscription('active').copyWith(
+      lastUpdated: lastUpdated.millisecondsSinceEpoch,
+      autoRefreshMinutes: 180,
+    );
+    final overdue = _subscription('other');
+    final calls = <String>[];
+    final coordinator = SubscriptionCoordinator(
+      runtime: SubscriptionRuntimeController(now: () => now),
+      refreshSubscription: (id) async {
+        calls.add(id);
+        return active.copyWith(lastUpdated: now.millisecondsSinceEpoch);
+      },
+    );
+    expect(coordinator.shouldRefreshOnEntry(active), isFalse);
+    final early = await coordinator.refreshDue(
+      subscriptions: [overdue, active],
+      activeSubscription: active,
+      concurrency: 1,
+      activeOnEntry: true,
+    );
+    expect(early.dueCount, 0);
+    expect(calls, isEmpty);
+    now = lastUpdated.add(const Duration(hours: 3));
+    final result = await coordinator.refreshDue(
+      subscriptions: [overdue, active],
+      activeSubscription: active,
+      concurrency: 1,
+      activeOnEntry: true,
+    );
+    expect(calls, ['active']);
+    expect(result.dueCount, 1);
+    expect(
+      coordinator.shouldRefreshOnEntry(result.refreshedActiveSubscription),
+      isFalse,
+    );
+    expect(
+      coordinator.shouldRefreshOnEntry(
+        active.copyWith(disableAutoUpdate: true),
+      ),
+      isFalse,
+    );
+    expect(
+      coordinator.shouldRefreshOnEntry(active.copyWith(autoRefreshMinutes: 0)),
+      isFalse,
+    );
+  });
+
   test(
     'partial automatic refresh keeps successes and classified HTTP errors',
     () async {

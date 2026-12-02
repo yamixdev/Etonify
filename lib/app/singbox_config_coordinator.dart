@@ -1064,7 +1064,10 @@ class SingboxConfigCoordinator {
       return null;
     }
     try {
-      if (!await _matchesCurrentConfigInputs(result) ||
+      if (!await _matchesCurrentConfigInputs(
+            result,
+            verifyRuleFiles: !result.hasPreparedConfig,
+          ) ||
           !_isMounted() ||
           (dropStale && generation != _singboxConfigBuildGeneration)) {
         _deletePreparedConfigCandidate(stagedConfigPath);
@@ -1082,12 +1085,14 @@ class SingboxConfigCoordinator {
   }
 
   Future<bool> _matchesCurrentConfigInputs(
-    SingboxConfigBuildResult build,
-  ) async {
+    SingboxConfigBuildResult build, {
+    required bool verifyRuleFiles,
+  }) async {
     final fingerprint = build.inputFingerprint;
     if (fingerprint == null) return true;
     final current = await singboxConfigFingerprintInBackground(
       _currentSingboxConfigBuildInput(returnConfig: false),
+      preparedRuleHashes: verifyRuleFiles ? null : build.ruleFileHashes,
     );
     return fingerprint == current || build.fallbackInputFingerprint == current;
   }
@@ -1095,7 +1100,10 @@ class SingboxConfigCoordinator {
   Future<void> _requireCurrentConfigInputs(
     SingboxConfigBuildResult build,
   ) async {
-    final matches = await _matchesCurrentConfigInputs(build);
+    final matches = await _matchesCurrentConfigInputs(
+      build,
+      verifyRuleFiles: true,
+    );
     final generation = _preparedBuildGenerations[build];
     if (!matches ||
         !_isMounted() ||
@@ -1186,18 +1194,27 @@ class SingboxConfigCoordinator {
     if (targetPath == null || targetPath.trim().isEmpty) {
       throw StateError('Prepared config target path is unavailable.');
     }
-    await _requireCurrentConfigInputs(build);
     final source = File(build.configPath!);
     final target = File(targetPath);
     final backup = File('$targetPath.rollback.$generation');
     target.parent.createSync(recursive: true);
     if (backup.existsSync()) backup.deleteSync();
-    var hadTarget = false;
+    final previous = target.statSync();
+    final hadTarget = previous.type != FileSystemEntityType.notFound;
+    var promotionAttempted = false;
     try {
-      if (target.existsSync()) {
-        target.copySync(backup.path);
-        hadTarget = true;
+      if (hadTarget) await target.copy(backup.path);
+      // Revalidate after the asynchronous copy, immediately before promotion.
+      await _requireCurrentConfigInputs(build);
+      final current = target.statSync();
+      if (!_isCurrentApply(generation) ||
+          previous.type != current.type ||
+          previous.size != current.size ||
+          previous.modified != current.modified ||
+          previous.changed != current.changed) {
+        throw StateError('Active config changed while preparing rollback.');
       }
+      promotionAttempted = true;
       source.renameSync(target.path);
       return _PreparedConfigTransaction(
         target: target,
@@ -1205,8 +1222,13 @@ class SingboxConfigCoordinator {
         hadTarget: hadTarget,
       );
     } catch (_) {
-      if (!target.existsSync() && hadTarget && backup.existsSync()) {
+      if (promotionAttempted &&
+          hadTarget &&
+          !target.existsSync() &&
+          backup.existsSync()) {
         backup.renameSync(target.path);
+      } else if (await backup.exists()) {
+        await backup.delete();
       }
       rethrow;
     }

@@ -175,6 +175,8 @@ object SingboxController {
         val runtime: Long,
         val network: Long,
         val compact: Boolean,
+        val incrementalStream: Boolean,
+        val incremental: Boolean,
         val groups: List<Map<String, Any?>>,
         val latencyHistory: List<Map<String, Any?>>,
     ) {
@@ -183,6 +185,7 @@ object SingboxController {
             "groups" to groups,
             "runtimeGeneration" to runtime,
             "networkGeneration" to network,
+            "incremental" to incremental,
         )
     }
     private val groupsRevision = AtomicLong()
@@ -195,6 +198,15 @@ object SingboxController {
     }
     private val isCompactGroupSnapshot by lazy {
         runCatching { OutboundGroupIterator::class.java.getMethod("compact") }.getOrNull()
+    }
+    private val isIncrementalGroupStream by lazy {
+        runCatching { OutboundGroupIterator::class.java.getMethod("incrementalStream") }.getOrNull()
+    }
+    private val isIncrementalGroupSnapshot by lazy {
+        runCatching { OutboundGroupIterator::class.java.getMethod("incremental") }.getOrNull()
+    }
+    private val refreshGroupSnapshots by lazy {
+        runCatching { CommandClient::class.java.getMethod("refreshGroupSnapshots") }.getOrNull()
     }
     @Volatile
     private var lastEmittedStatusPayload: Map<String, Any?>? = null
@@ -291,6 +303,8 @@ object SingboxController {
             if (message == null || !commandClientLifecycle.acceptsEvents(epoch)) return
             val now = SystemClock.uptimeMillis()
             val compact = runCatching { isCompactGroupSnapshot?.invoke(message) == true }.getOrDefault(false)
+            val incrementalStream = isIncrementalGroupStream?.invoke(message) == true
+            val incremental = isIncrementalGroupSnapshot?.invoke(message) == true
             val collectDiagnostics = now - lastGroupsDiagnosticLogUptimeMs >= GROUPS_DIAGNOSTIC_LOG_THROTTLE_MS
             // Capture before iterating: large provider groups can take long
             // enough for a handover to happen while this snapshot is encoded.
@@ -380,7 +394,7 @@ object SingboxController {
                     "items" to items,
                 )
             }
-            groupResults.retain(uniqueItemTags)
+            if (!incremental) groupResults.retain(uniqueItemTags)
             if (itemCount > 0 && collectDiagnostics) {
                 lastGroupsDiagnosticLogUptimeMs = now
                 val summary =
@@ -400,7 +414,7 @@ object SingboxController {
             emitCoalescedGroups(
                 GroupsSnapshot(
                     eventGroupsRevision, eventRuntimeGeneration, eventNetworkGeneration,
-                    compact, groups, notificationResults,
+                    compact, incrementalStream, incremental, groups, notificationResults,
                 ),
             )
         }
@@ -491,22 +505,23 @@ object SingboxController {
 
         override fun writeLogs(messageList: LogIterator?) {
             if (messageList == null || !commandClientLifecycle.acceptsEvents(epoch)) return
-            val logs = mutableListOf<Map<String, Any?>>()
+            val hasSink = eventSink != null
+            val isVisible = hasVisibleFlutterUi()
+            var logs: MutableList<Map<String, Any?>>? = null
             while (messageList.hasNext()) {
                 val entry: LogEntry = messageList.next()
-                val message = entry.message ?: ""
-                logs += mapOf(
-                    "level" to entry.level,
-                    "message" to message,
-                )
-                // Debug/info streams are already forwarded to Flutter. Persisting
-                // every DNS/connection line caused heavy synchronous file I/O and
-                // retained browsing details in exported diagnostics.
-                if (entry.level <= 3) {
+                val important = entry.level <= 3
+                if (!important && !hasSink) continue
+                val message = entry.message.orEmpty()
+                if (important) {
                     MeowDiagnostics.log(TAG, "libbox log level=${entry.level} message=$message")
                 }
+                if (hasSink && (isVisible || important || isRuntimeRecoveryLog(message))) {
+                    if (logs == null) logs = mutableListOf()
+                    logs.add(mapOf("level" to entry.level, "message" to message))
+                }
             }
-            emit(mapOf("type" to runtimeEventLogs, "logs" to logs))
+            logs?.let { emit(mapOf("type" to runtimeEventLogs, "logs" to it)) }
         }
 
         override fun writeStatus(message: StatusMessage?) {
@@ -566,7 +581,7 @@ object SingboxController {
         // engine has been attached. The previous engine may have left this
         // flag false when its task was removed.
         uiForeground = true
-        syncGroupSnapshotMode()
+        syncGroupSnapshotMode(refresh = true)
         MeowBoxService.syncStatusSamplingForAll()
         MeowDiagnostics.log(
             TAG,
@@ -793,12 +808,15 @@ object SingboxController {
     // native foreground service even when status sampling is suspended.
     private fun shouldCommandClientBeConnected(): Boolean = running
 
-    private fun syncGroupSnapshotMode() {
+    private fun syncGroupSnapshotMode(refresh: Boolean = false) {
         synchronized(groupSnapshotModeLock) {
             val client = commandClient ?: return
             val compact = !hasVisibleFlutterUi()
             if (compact) mainHandler.post { lastEmittedGroupsPayload = null }
-            runCatching { setCompactGroupSnapshots?.invoke(client, compact) }
+            runCatching {
+                setCompactGroupSnapshots?.invoke(client, compact)
+                if (refresh && !compact) refreshGroupSnapshots?.invoke(client)
+            }
                 .onFailure { MeowDiagnostics.log(TAG, "could not change proxy group snapshot mode", it) }
         }
     }
@@ -1448,6 +1466,17 @@ object SingboxController {
         if (latest !== snapshot) return
         publishNotificationGroups(snapshot)
         if (snapshot.compact || !hasVisibleFlutterUi()) return
+        if (snapshot.incrementalStream) {
+            // The core throttles this stream. Deliver frames in order so an
+            // item measured in one frame survives the next selection update.
+            val sink = eventSink ?: return
+            mainHandler.post {
+                if (eventSink === sink && hasVisibleFlutterUi() && isCurrentGroupsSnapshot(snapshot)) {
+                    sink.success(snapshot.payload)
+                }
+            }
+            return
+        }
         if (!groupsEventScheduled.compareAndSet(false, true)) {
             return
         }
@@ -1478,7 +1507,9 @@ object SingboxController {
 
     private fun drainGroupsEvent() {
         val snapshot = latestGroupsSnapshot.get()
-        val payload = snapshot?.takeIf { !it.compact && hasVisibleFlutterUi() && isCurrentGroupsSnapshot(it) }?.payload
+        val payload = snapshot?.takeIf {
+            !it.compact && !it.incrementalStream && hasVisibleFlutterUi() && isCurrentGroupsSnapshot(it)
+        }?.payload
         if (payload == null || payload == lastEmittedGroupsPayload) {
             finishGroupsEvent(snapshot)
             return
@@ -1501,7 +1532,7 @@ object SingboxController {
     private fun finishGroupsEvent(snapshot: GroupsSnapshot?) {
         groupsEventScheduled.set(false)
         val latest = latestGroupsSnapshot.get()
-        if (latest !== snapshot && latest != null && !latest.compact &&
+        if (latest !== snapshot && latest != null && !latest.compact && !latest.incrementalStream &&
             hasVisibleFlutterUi() && isCurrentGroupsSnapshot(latest) &&
             groupsEventScheduled.compareAndSet(false, true)
         ) {
@@ -1541,7 +1572,9 @@ object SingboxController {
     private fun emitCurrentGroups() {
         mainHandler.post {
             latestGroupsSnapshot.get()
-                ?.takeIf { !it.compact && hasVisibleFlutterUi() && isCurrentGroupsSnapshot(it) }
+                ?.takeIf {
+                    !it.compact && !it.incrementalStream && hasVisibleFlutterUi() && isCurrentGroupsSnapshot(it)
+                }
                 ?.let { eventSink?.success(it.payload) }
         }
     }

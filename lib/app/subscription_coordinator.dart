@@ -70,6 +70,10 @@ class SubscriptionCoordinator {
     return _runtime.nextAutoRefreshDelay(subscriptions);
   }
 
+  bool shouldRefreshOnEntry(Subscription? active) =>
+      active != null &&
+      _runtime.dueAutoRefreshSubscriptions([active]).isNotEmpty;
+
   String runtimeFingerprint(Subscription subscription) {
     return _runtime.subscriptionRuntimeFingerprint(subscription);
   }
@@ -214,9 +218,11 @@ class SubscriptionCoordinator {
     required List<Subscription> subscriptions,
     required Subscription? activeSubscription,
     required int concurrency,
+    bool activeOnEntry = false,
+    bool compareActiveRuntime = true,
   }) async {
     final dueSubscriptions = _runtime.dueAutoRefreshSubscriptions(
-      subscriptions,
+      activeOnEntry ? [?activeSubscription] : subscriptions,
     );
     if (dueSubscriptions.isEmpty) {
       return const SubscriptionAutoRefreshResult(dueCount: 0);
@@ -306,6 +312,7 @@ class SubscriptionCoordinator {
       entries: entries,
       refreshedActiveSubscription: refreshedActive,
       activeRuntimeChanged:
+          compareActiveRuntime &&
           refreshedActive != null &&
           activeSubscription != null &&
           await SubscriptionRuntimeController.runtimeChangedInBackground(

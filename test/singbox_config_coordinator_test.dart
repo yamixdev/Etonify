@@ -119,6 +119,53 @@ void main() {
     },
   );
   test(
+    'hot apply rejects a rule replaced after preparation and keeps rollback clean',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'etonify-stale-rule-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final block = File('${directory.path}/block.srs')
+        ..writeAsBytesSync([0x53, 0x52, 0x53, 2, 1, 1]);
+      final modified = block.lastModifiedSync();
+      final target = File('${directory.path}/config.json')
+        ..writeAsStringSync('{}');
+      final runtime = _SupersedingPreparedRuntime();
+      var applyCalls = 0;
+      runtime.onApply = () async => applyCalls++;
+      final lifecycle = RuntimeLifecycleController(runtime: runtime);
+      addTearDown(lifecycle.dispose);
+      final coordinator = _coordinator(
+        runtimeLifecycle: lifecycle,
+        readConfigPath: () async => target.path,
+        snapshot: () => _snapshot(adBlockPath: block.path),
+      );
+      addTearDown(coordinator.dispose);
+      final build = (await coordinator.buildCurrentSingboxConfigInBackground(
+        validateConfig: false,
+      ))!;
+      block
+        ..writeAsBytesSync([0x53, 0x52, 0x53, 2, 1, 2])
+        ..setLastModifiedSync(modified);
+
+      final result = await coordinator.applyRuntimeConfig(
+        build: build,
+        useVpn: true,
+        restartRuntime: true,
+      );
+
+      expect(result.status, SingboxConfigApplyStatus.failed);
+      expect(result.error, contains('Config inputs changed before activation'));
+      expect(applyCalls, 0);
+      expect(target.readAsStringSync(), '{}');
+      expect(File(build.configPath!).existsSync(), isFalse);
+      expect(
+        directory.listSync().map((entry) => entry.path),
+        everyElement(isNot(contains('.rollback.'))),
+      );
+    },
+  );
+  test(
     'generated builds protect AdBlock artifacts for current and rollback runtime',
     () async {
       final directory = await Directory.systemTemp.createTemp(

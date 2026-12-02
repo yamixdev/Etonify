@@ -1288,6 +1288,52 @@ Endpoint = wg.example.com:51820
   });
 
   test(
+    'unchanged refresh updates provider metadata and retains the payload',
+    () async {
+      var download = 1;
+      var requests = 0;
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(server.close);
+      server.listen((request) async {
+        requests++;
+        request.response.headers.set(
+          'subscription-userinfo',
+          'upload=0; download=$download; total=100',
+        );
+        request.response.write(
+          'vless://aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa@example.test:443?security=tls#Node',
+        );
+        await request.response.close();
+      });
+      final imported = await SubscriptionStore.addFromUrl(
+        'http://127.0.0.1:${server.port}/sub',
+      );
+      final id = imported.subscription.id;
+      final original = SubscriptionStore.getMetadata(id)!;
+      await SubscriptionStore.saveMetadata(original.copyWith(lastUpdated: 0));
+      download = 7;
+
+      final updated = await SubscriptionStore.refresh(id);
+      final persisted = SubscriptionStore.getMetadata(id)!;
+      expect(persisted.lastUpdated, greaterThan(0));
+      expect(updated.info?.consumed, 7);
+      expect(persisted.info?.consumed, 7);
+      expect(persisted.payloadRevision, original.payloadRevision);
+      expect(persisted.payloadGeneration, original.payloadGeneration);
+      expect(updated.outbounds.single.name, 'Node');
+      expect(requests, 2);
+
+      await SubscriptionStore.saveMetadata(
+        persisted.copyWith(disableAutoUpdate: true, lastUpdated: 0),
+      );
+      final skipped = await SubscriptionStore.refresh(id, onlyDueSources: true);
+      expect(requests, 2);
+      expect(skipped.lastUpdated, 0);
+      expect(skipped.outbounds.single.name, 'Node');
+    },
+  );
+
+  test(
     'refresh respects a user interval instead of the provider header',
     () async {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);

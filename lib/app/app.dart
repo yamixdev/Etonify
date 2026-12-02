@@ -166,6 +166,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
   late ThemeData _amoledTheme;
   AppSettingsStore? _store;
   Timer? _subscriptionAutoRefreshTimer;
+  DateTime? _subscriptionAutoRefreshDeadline;
   Timer? _derivedCacheBuildTimer;
   Timer? _proxyListCacheReleaseTimer;
   Timer? _vpnNotificationSyncTimer;
@@ -173,6 +174,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
   Timer? _saveStateDebounceTimer;
   late final AsyncWriteQueue<AppSettingsState> _stateSaveQueue;
   bool _autoRefreshInFlight = false;
+  bool _refreshActiveOnEntryPending = false;
   bool _backgroundSubscriptionSyncInFlight = false;
   bool _backgroundSubscriptionSyncQueued = false;
   bool _backgroundSubscriptionReloadPending = false;
@@ -2556,6 +2558,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
       runtime: ref.read(subscriptionRuntimeControllerProvider),
       refreshSubscription: (id) => SubscriptionStore.refresh(
         id,
+        onlyDueSources: true,
         allowInsecureTls: _allowUntrustedSubscriptionCertificates,
       ),
     );
@@ -2878,6 +2881,10 @@ class _MeowClientState extends ConsumerState<MeowClient>
       return;
     }
     _appLifecycleState = state;
+    if (state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused) {
+      _refreshActiveOnEntryPending = true;
+    }
     if (_foregroundLifecycleActive) {
       _resumeForegroundWork();
     } else {
@@ -3173,6 +3180,8 @@ class _MeowClientState extends ConsumerState<MeowClient>
     Subscription updated,
   ) async {
     if (!mounted || _activeProfileId != updated.id) return;
+    if (await _reloadRefreshedMetadataOnly(expectedId: updated.id)) return;
+    if (!mounted || _activeProfileId != updated.id) return;
     final runtimeChanged =
         await SubscriptionRuntimeController.runtimeChangedInBackground(
           before,
@@ -3209,6 +3218,71 @@ class _MeowClientState extends ConsumerState<MeowClient>
       restartRuntimeOnApply: _connected && runtimeChanged,
       urlTestAfterApply: _connected && runtimeChanged,
     );
+  }
+
+  Future<bool> _reloadRefreshedMetadataOnly({
+    required String expectedId,
+  }) async {
+    final previous = _activeSubscription;
+    if (previous == null ||
+        previous.id != expectedId ||
+        previous.payloadRevision.isEmpty ||
+        previous.outbounds.isEmpty) {
+      return false;
+    }
+    final resolved = await _subscriptionCoordinator.resolveMetadata(
+      activeSubscriptionId: expectedId,
+      selectedProxyTag: _selectedProxyTag,
+      preferSelectedProxyTag: true,
+    );
+    if (!mounted ||
+        !_foregroundLifecycleActive ||
+        resolved.normalized.activeSubscriptionId != expectedId ||
+        resolved.normalized.selectedProxyTag != _selectedProxyTag) {
+      return false;
+    }
+    final active = _activeSubscription;
+    final latest = resolved.subscriptions.firstWhere(
+      (sub) => sub.id == expectedId,
+    );
+    if (active == null ||
+        active.id != expectedId ||
+        active.payloadRevision != latest.payloadRevision ||
+        active.outbounds.isEmpty ||
+        active.markAllServersRussia != latest.markAllServersRussia ||
+        active.showGroupMembers != latest.showGroupMembers ||
+        !mapEquals(active.proxyPins, latest.proxyPins) ||
+        !mapEquals(
+          active.urlTestConfig.toMap(),
+          latest.urlTestConfig.toMap(),
+        ) ||
+        jsonEncode(active.proxyChains.map((chain) => chain.toMap()).toList()) !=
+            jsonEncode(
+              latest.proxyChains.map((chain) => chain.toMap()).toList(),
+            )) {
+      return false;
+    }
+
+    final subscriptions = [
+      for (final sub in resolved.subscriptions)
+        if (sub.id == expectedId) sub.withHydratedPayload(active) else sub,
+    ];
+    setState(() {
+      ref
+          .read(subscriptionCatalogProvider.notifier)
+          .replace(
+            subscriptions: subscriptions,
+            activeProfileId: expectedId,
+            selectedProxyTag: _selectedProxyTag,
+          );
+      _applyMetadataActiveProfile(
+        subscriptions,
+        expectedId,
+        clearProxyCache: false,
+      );
+    });
+    _startSubscriptionAutoRefresh();
+    return true;
   }
 
   String _validSelectedProxyTagForSubscription(
@@ -3537,6 +3611,11 @@ class _MeowClientState extends ConsumerState<MeowClient>
     if (_foregroundLifecycleActive) {
       _startSubscriptionAutoRefresh();
       if (!useInMemoryBootstrap) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || !_foregroundLifecycleActive) return;
+          _refreshActiveOnEntryPending = true;
+          _startSubscriptionAutoRefresh(syncBackground: true);
+        });
         unawaited(_checkForClientUpdatesIfDue());
       }
     }
@@ -4300,7 +4379,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
       return;
     }
     _resumeForegroundSyncTimer?.cancel();
-    _startSubscriptionAutoRefresh();
+    _startSubscriptionAutoRefresh(syncBackground: true);
     _resumeForegroundSyncTimer = Timer(
       const Duration(milliseconds: 350),
       () async {
@@ -4461,13 +4540,12 @@ class _MeowClientState extends ConsumerState<MeowClient>
     return mounted;
   }
 
-  void _startSubscriptionAutoRefresh() {
-    _subscriptionAutoRefreshTimer?.cancel();
-    _subscriptionAutoRefreshTimer = null;
+  void _startSubscriptionAutoRefresh({bool syncBackground = false}) {
     if (_splitRoutingResetSession.pending ||
         !mounted ||
         !_foregroundLifecycleActive ||
         !_ready) {
+      _subscriptionAutoRefreshTimer?.cancel();
       return;
     }
     if (_settings.proxyExclusionsByProfile.entries.any(
@@ -4476,13 +4554,16 @@ class _MeowClientState extends ConsumerState<MeowClient>
           entry.value.excludedTags.isNotEmpty &&
           _subscriptions.any((sub) => sub.id == entry.key),
     )) {
+      _subscriptionAutoRefreshTimer?.cancel();
       if (_legacyExclusionBinding == null) {
         _legacyExclusionBinding = _bindLegacyProxyExclusions();
         unawaited(
           _legacyExclusionBinding!.then(
             (_) {
               _legacyExclusionBinding = null;
-              if (mounted) _startSubscriptionAutoRefresh();
+              if (mounted) {
+                _startSubscriptionAutoRefresh(syncBackground: syncBackground);
+              }
             },
             onError: (Object error, StackTrace stack) {
               _legacyExclusionBinding = null;
@@ -4496,24 +4577,51 @@ class _MeowClientState extends ConsumerState<MeowClient>
       }
       return;
     }
-    if (!_automaticSubscriptionUpdatesBlocked) {
+    if (syncBackground && Platform.isAndroid) {
       unawaited(_syncBackgroundSubscriptionUpdates());
     }
-    if (_subscriptions.isEmpty) return;
-    final delay = _subscriptionCoordinator.nextAutoRefreshDelay(_subscriptions);
-    if (delay == null) {
+    if (_autoRefreshInFlight ||
+        _backgroundSubscriptionSyncInFlight ||
+        _subscriptions.isEmpty) {
+      _subscriptionAutoRefreshTimer?.cancel();
       return;
     }
+    final activeOnEntry =
+        _refreshActiveOnEntryPending &&
+        _subscriptionCoordinator.shouldRefreshOnEntry(_activeSubscription);
+    if (!activeOnEntry) _refreshActiveOnEntryPending = false;
+    final delay = activeOnEntry
+        ? (_runtimeTransitionInProgress || _activeProfileRefreshInFlight
+              ? const Duration(seconds: 1)
+              : Duration.zero)
+        : _subscriptionCoordinator.nextAutoRefreshDelay(_subscriptions);
+    if (delay == null) {
+      _subscriptionAutoRefreshTimer?.cancel();
+      return;
+    }
+    final deadline = DateTime.now().add(delay);
+    final previousDeadline = _subscriptionAutoRefreshDeadline;
+    if (!activeOnEntry &&
+        _subscriptionAutoRefreshTimer?.isActive == true &&
+        previousDeadline != null &&
+        !deadline.isBefore(previousDeadline)) {
+      return;
+    }
+    _subscriptionAutoRefreshTimer?.cancel();
+    _subscriptionAutoRefreshDeadline = deadline;
     _subscriptionAutoRefreshTimer = Timer(delay, () {
       _subscriptionAutoRefreshTimer = null;
+      _subscriptionAutoRefreshDeadline = null;
       if (!mounted) {
         return;
       }
-      unawaited(_runSubscriptionAutoRefresh());
+      unawaited(_runSubscriptionAutoRefresh(activeOnEntry: activeOnEntry));
     });
   }
 
-  Future<void> _runSubscriptionAutoRefresh() async {
+  Future<void> _runSubscriptionAutoRefresh({
+    required bool activeOnEntry,
+  }) async {
     if (_autoRefreshInFlight || _backgroundSubscriptionSyncInFlight) {
       _startSubscriptionAutoRefresh();
       return;
@@ -4521,25 +4629,34 @@ class _MeowClientState extends ConsumerState<MeowClient>
     if (!_ready ||
         _subscriptions.isEmpty ||
         !_foregroundLifecycleActive ||
-        _automaticSubscriptionUpdatesBlocked) {
+        _activeProfileRefreshInFlight ||
+        (activeOnEntry
+            ? _runtimeTransitionInProgress
+            : _automaticSubscriptionUpdatesBlocked)) {
       _startSubscriptionAutoRefresh();
       return;
     }
+    if (activeOnEntry) _refreshActiveOnEntryPending = false;
     _autoRefreshInFlight = true;
     try {
       final activeBefore = _activeSubscription;
-      const refreshLimit = 2;
       final result = await _subscriptionCoordinator.refreshDue(
         subscriptions: _subscriptions,
         activeSubscription: activeBefore,
-        concurrency: refreshLimit,
+        concurrency: 1,
+        activeOnEntry: activeOnEntry,
+        compareActiveRuntime: false,
       );
-      if (result.dueCount == 0) {
+      if (!mounted || result.dueCount == 0) {
         return;
       }
       if (Platform.isAndroid) {
+        _backgroundSubscriptionSyncQueued = true;
         await SubscriptionRefreshReports.save(result.entries);
-        await _showSubscriptionRefreshReport();
+      }
+      if (!mounted) return;
+      if (await _reloadRefreshedMetadataOnly(expectedId: _activeProfileId)) {
+        return;
       }
       if (!await _waitForAutomaticSubscriptionApply()) return;
       // The user may have changed profiles or selection while downloading.
@@ -4552,15 +4669,19 @@ class _MeowClientState extends ConsumerState<MeowClient>
           stillActive &&
           activeNow != null &&
           refreshedActiveSubscription != null &&
-          _subscriptionCoordinator.runtimeFingerprint(
-                activeNow.copyWith(selectedProxyTag: _selectedProxyTag),
-              ) !=
-              _subscriptionCoordinator.runtimeFingerprint(
-                refreshedActiveSubscription.copyWith(
-                  selectedProxyTag: _selectedProxyTag,
-                ),
-              );
+          (activeNow.outbounds.isNotEmpty ||
+              activeNow.payloadRevision.isEmpty ||
+              activeNow.payloadRevision !=
+                  refreshedActiveSubscription.payloadRevision) &&
+          await SubscriptionRuntimeController.runtimeChangedInBackground(
+            activeNow.copyWith(selectedProxyTag: _selectedProxyTag),
+            refreshedActiveSubscription.copyWith(
+              selectedProxyTag: _selectedProxyTag,
+            ),
+          );
+      if (!mounted) return;
       await _reloadSubscriptions(
+        expectedActiveProfileId: activeNow?.id,
         preferredSubscriptionId: stillActive
             ? refreshedActiveSubscription?.id
             : null,
@@ -4587,8 +4708,9 @@ class _MeowClientState extends ConsumerState<MeowClient>
       if (_backgroundSubscriptionSyncQueued && mounted) {
         _backgroundSubscriptionSyncQueued = false;
         unawaited(_syncBackgroundSubscriptionUpdates());
+      } else {
+        _startSubscriptionAutoRefresh();
       }
-      _startSubscriptionAutoRefresh();
     }
   }
 
@@ -4603,14 +4725,17 @@ class _MeowClientState extends ConsumerState<MeowClient>
     _backgroundSubscriptionSyncInFlight = true;
     try {
       final entries = await SubscriptionBackgroundUpdates.applyPending();
+      final backoff = await SubscriptionRefreshReports.backoffUntil();
       if (!mounted) return;
       ref
           .read(subscriptionRuntimeControllerProvider)
-          .restoreAutoRefreshBackoff(
-            await SubscriptionRefreshReports.backoffUntil(),
-          );
+          .restoreAutoRefreshBackoff(backoff);
       if (entries.any((e) => e.succeeded)) {
         _backgroundSubscriptionReloadPending = true;
+      }
+      if (_backgroundSubscriptionReloadPending &&
+          await _reloadRefreshedMetadataOnly(expectedId: _activeProfileId)) {
+        _backgroundSubscriptionReloadPending = false;
       }
       if (_backgroundSubscriptionReloadPending && _foregroundLifecycleActive) {
         if (!await _waitForAutomaticSubscriptionApply()) return;
@@ -4623,13 +4748,16 @@ class _MeowClientState extends ConsumerState<MeowClient>
             activeBefore != null &&
             activeAfter != null &&
             activeBefore.id == _activeSubscription?.id &&
-            _subscriptionCoordinator.runtimeFingerprint(
-                  activeBefore.copyWith(selectedProxyTag: _selectedProxyTag),
-                ) !=
-                _subscriptionCoordinator.runtimeFingerprint(
-                  activeAfter.copyWith(selectedProxyTag: _selectedProxyTag),
-                );
+            (activeBefore.outbounds.isNotEmpty ||
+                activeBefore.payloadRevision.isEmpty ||
+                activeBefore.payloadRevision != activeAfter.payloadRevision) &&
+            await SubscriptionRuntimeController.runtimeChangedInBackground(
+              activeBefore.copyWith(selectedProxyTag: _selectedProxyTag),
+              activeAfter.copyWith(selectedProxyTag: _selectedProxyTag),
+            );
+        if (!mounted) return;
         await _reloadSubscriptions(
+          expectedActiveProfileId: activeBefore?.id,
           applyRuntime: activeChanged,
           resetRuntimeState: activeChanged,
           restartRuntimeOnApply: _connected && activeChanged,
@@ -4653,6 +4781,8 @@ class _MeowClientState extends ConsumerState<MeowClient>
       if (_backgroundSubscriptionSyncQueued && mounted) {
         _backgroundSubscriptionSyncQueued = false;
         unawaited(_syncBackgroundSubscriptionUpdates());
+      } else if (mounted) {
+        _startSubscriptionAutoRefresh();
       }
     }
   }
@@ -6696,8 +6826,8 @@ class _MeowClientState extends ConsumerState<MeowClient>
     } finally {
       if (automatic) {
         _automaticSubscriptionApplyInFlight = false;
-        _startSubscriptionAutoRefresh();
       }
+      _startSubscriptionAutoRefresh(syncBackground: !automatic);
     }
   }
 
