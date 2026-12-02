@@ -2928,7 +2928,7 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get russiaRoutesPreparingHint =>
-      'Скачиваем свежую базу, проверяем файлы и безопасно заменяем локальные правила.';
+      'Установленные правила доступны до окончания обновления.';
 
   @override
   String get russiaRoutesStageChecking => 'Проверяем версию правил…';
@@ -2949,7 +2949,7 @@ class AppLocalizationsRu extends AppLocalizations {
   String get russiaRoutesStageCompiling => 'Собираем локальные правила…';
 
   @override
-  String get russiaRoutesStageActivating => 'Безопасно заменяем правила…';
+  String get russiaRoutesStageActivating => 'Применяем правила…';
 
   @override
   String get russiaRoutesStageComplete => 'Правила обновлены';

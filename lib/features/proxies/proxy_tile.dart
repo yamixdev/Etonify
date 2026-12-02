@@ -294,8 +294,23 @@ class _ProxyTileIdentity extends StatelessWidget {
             ),
           ),
         );
+    final hiddenGroup = proxy.isGroup && actions.onOpenGroup == null;
+    const groupPrefix = 'URLTest · ';
+    final technical = proxy.protocolLabel.trim();
+    final groupProtocol = technical.startsWith(groupPrefix)
+        ? technical.substring(groupPrefix.length)
+        : technical;
+    final subtitleText =
+        subtitleOverride ??
+        (hiddenGroup
+            ? (groupProtocol == 'auto' ||
+                      groupProtocol == 'URLTest' ||
+                      groupProtocol.endsWith(' outbounds')
+                  ? ''
+                  : groupProtocol)
+            : _localizedProxySubtitle(l10n, proxy));
     final subtitle = Text(
-      subtitleOverride ?? _localizedProxySubtitle(l10n, proxy),
+      subtitleText,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: theme.textTheme.bodySmall?.copyWith(
@@ -365,7 +380,7 @@ class _ProxyTileIdentity extends StatelessWidget {
                     ),
                   ),
                 )
-              else if (!proxy.isGroup)
+              else if (subtitleText.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.only(left: 4, top: 3),
                   child: subtitle,

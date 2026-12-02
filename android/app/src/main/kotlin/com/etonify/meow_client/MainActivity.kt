@@ -2361,11 +2361,11 @@ class MainActivity : FlutterFragmentActivity() {
     override fun onStart() {
         super.onStart()
         UpdateRecentsReceiver.noteOpenedTask(taskId)
-        SubscriptionRefreshJobs.foreground = true
+        SubscriptionRefreshJobs.setForeground(applicationContext, true)
     }
 
     override fun onStop() {
-        SubscriptionRefreshJobs.foreground = false
+        SubscriptionRefreshJobs.setForeground(applicationContext, false)
         super.onStop()
     }
 

@@ -8,6 +8,82 @@ import 'package:meow_client/models/subscription.dart';
 import 'package:meow_client/widgets/country_flag_badge.dart';
 
 void main() {
+  for (final showGroupMembers in [false, true]) {
+    testWidgets('exclusions follow group visibility: $showGroupMembers', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(420, 860));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('en'),
+          localizationsDelegates: appLocalizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: ProxyExclusionsPage(
+            subscription: Subscription(
+              id: 'grouped',
+              name: 'Grouped',
+              url: '',
+              showGroupMembers: showGroupMembers,
+              outbounds: const [
+                Outbound(
+                  tag: 'auto',
+                  name: 'Automatic group',
+                  config: {
+                    'type': 'urltest',
+                    'outbounds': ['cand-1', 'cand-2'],
+                  },
+                ),
+                Outbound(
+                  tag: 'cand-1',
+                  name: 'Candidate 1',
+                  config: {'type': 'vless', 'server': 'one.test'},
+                ),
+                Outbound(
+                  tag: 'cand-2',
+                  name: 'Candidate 2',
+                  config: {'type': 'trojan', 'server': 'two.test'},
+                ),
+                Outbound(
+                  tag: 'standalone',
+                  name: 'Standalone server',
+                  config: {'type': 'vless', 'server': 'standalone.test'},
+                ),
+              ],
+            ),
+            rules: ProxyExclusionRules(),
+          ),
+        ),
+      );
+      final group = find.byKey(const ValueKey('proxy-exclusion-auto'));
+      expect(find.text('Standalone server'), findsOneWidget);
+      if (showGroupMembers) {
+        expect(group, findsNothing);
+        expect(find.text('Candidate 1'), findsOneWidget);
+        expect(find.text('Candidate 2'), findsOneWidget);
+      } else {
+        expect(find.text('Candidate 1'), findsNothing);
+        expect(find.text('Candidate 2'), findsNothing);
+        expect(tester.widget<CheckboxListTile>(group).value, isFalse);
+        await tester.tap(group);
+        await tester.pumpAndSettle();
+        expect(tester.widget<CheckboxListTile>(group).value, isTrue);
+        expect(find.text('1 / 2'), findsOneWidget);
+        final search = find.widgetWithText(TextField, 'Search servers');
+        await tester.enterText(search, 'standalone');
+        await tester.pumpAndSettle();
+        expect(group, findsNothing);
+        expect(find.text('1 / 2'), findsOneWidget);
+        await tester.tap(find.byTooltip('Reset core settings'));
+        await tester.pumpAndSettle();
+        expect(find.text('0 / 2'), findsOneWidget);
+        await tester.enterText(search, '');
+        await tester.pumpAndSettle();
+        expect(tester.widget<CheckboxListTile>(group).value, isFalse);
+      }
+    });
+  }
+
   testWidgets('edit a saved condition and select several countries', (
     tester,
   ) async {

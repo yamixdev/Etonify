@@ -2929,7 +2929,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get russiaRoutesPreparingHint =>
-      'Downloading the latest database, verifying SRS files, and safely replacing local rules.';
+      'The installed rules are available while the update runs.';
 
   @override
   String get russiaRoutesStageChecking => 'Checking rule version…';
@@ -2950,7 +2950,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get russiaRoutesStageCompiling => 'Compiling local rules…';
 
   @override
-  String get russiaRoutesStageActivating => 'Replacing rules safely…';
+  String get russiaRoutesStageActivating => 'Applying rules…';
 
   @override
   String get russiaRoutesStageComplete => 'Rules updated';

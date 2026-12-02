@@ -166,6 +166,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
   late ThemeData _amoledTheme;
   AppSettingsStore? _store;
   Timer? _subscriptionAutoRefreshTimer;
+  final _subscriptionApplyWait = SubscriptionApplyWait();
   DateTime? _subscriptionAutoRefreshDeadline;
   Timer? _derivedCacheBuildTimer;
   Timer? _proxyListCacheReleaseTimer;
@@ -2073,6 +2074,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
           selectedChildWithRuntime?.countryCode.trim() ?? '';
       final selectedChildName =
           selectedChildWithRuntime?.displayName ?? proxy.selectedChildName;
+      final selectedProtocol = selectedChildWithRuntime?.protocolLabel;
       final hasSelectedChild =
           selectedChildName != null && selectedChildName.isNotEmpty;
       final childCount = proxy.childCount > 0
@@ -2112,9 +2114,9 @@ class _MeowClientState extends ConsumerState<MeowClient>
         latencyUnavailable: unavailable,
         latencyError: selectedChildWithRuntime?.latencyError,
         clearLatencyError: selectedChildWithRuntime?.latencyError == null,
-        protocolLabel: hasSelectedChild
-            ? 'URLTest · $selectedChildName'
-            : 'URLTest · $childCount outbounds',
+        protocolLabel: selectedProtocol == null || selectedProtocol.isEmpty
+            ? proxy.protocolLabel
+            : 'URLTest · $selectedProtocol',
         endpointLabel:
             selectedChildWithRuntime?.endpointLabel ?? proxy.endpointLabel,
         selectedChildTag: selectedChildTag,
@@ -2831,6 +2833,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
     _appSettingsCommands.unbindLogsHandlers();
     WidgetsBinding.instance.removeObserver(this);
     _subscriptionAutoRefreshTimer?.cancel();
+    _subscriptionApplyWait.dispose();
     _latencyCoordinator.dispose();
     _runtimeRecovery.dispose();
     _proxyLocationCoordinator.dispose();
@@ -2881,6 +2884,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
       return;
     }
     _appLifecycleState = state;
+    _subscriptionApplyWait.setForeground(_foregroundLifecycleActive);
     if (state == AppLifecycleState.hidden ||
         state == AppLifecycleState.paused) {
       _refreshActiveOnEntryPending = true;
@@ -4519,25 +4523,21 @@ class _MeowClientState extends ConsumerState<MeowClient>
         'automatic apply deferred until URLTest/runtime transition completes',
       );
     }
-    while (mounted &&
-        (!_foregroundLifecycleActive ||
-            _automaticSubscriptionUpdatesBlocked ||
-            _activeAppUpdateDownload != null)) {
-      final download = _activeAppUpdateDownload;
-      if (download != null) {
-        await download.completed.then<void>(
-          (_) {},
-          onError: (Object _, StackTrace _) {},
-        );
-      } else if (_latencyCoordinator.isRunning) {
-        await _latencyCoordinator.waitForCurrentSession();
-      } else {
-        // Includes probe preparation/cleanup and a runtime handover. Never
-        // cancel either operation to apply an automatic subscription update.
-        await Future<void>.delayed(const Duration(seconds: 1));
-      }
-    }
-    return mounted;
+    return _subscriptionApplyWait.wait(
+      isBlocked: () => _automaticSubscriptionUpdatesBlocked,
+      activeOperation: () {
+        final download = _activeAppUpdateDownload;
+        if (download != null) {
+          return download.completed.then<void>(
+            (_) {},
+            onError: (Object _, StackTrace _) {},
+          );
+        }
+        return _latencyCoordinator.isRunning
+            ? _latencyCoordinator.waitForCurrentSession()
+            : null;
+      },
+    );
   }
 
   void _startSubscriptionAutoRefresh({bool syncBackground = false}) {
@@ -4715,11 +4715,11 @@ class _MeowClientState extends ConsumerState<MeowClient>
   }
 
   Future<void> _syncBackgroundSubscriptionUpdates() async {
-    if (_backgroundSubscriptionSyncInFlight || _autoRefreshInFlight) {
-      _backgroundSubscriptionSyncQueued = true;
+    if (!Platform.isAndroid || !_foregroundLifecycleActive) {
       return;
     }
-    if (!Platform.isAndroid) {
+    if (_backgroundSubscriptionSyncInFlight || _autoRefreshInFlight) {
+      _backgroundSubscriptionSyncQueued = true;
       return;
     }
     _backgroundSubscriptionSyncInFlight = true;
@@ -6185,6 +6185,8 @@ class _MeowClientState extends ConsumerState<MeowClient>
             profile.id,
             tag,
             expectedIdentity: identity,
+            expectedPayloadRevision: profile.payloadRevision,
+            expectedPayloadGeneration: profile.payloadGeneration,
             pinned: pinned,
           )) {
         if (mounted) {

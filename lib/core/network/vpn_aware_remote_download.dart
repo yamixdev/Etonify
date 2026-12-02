@@ -136,6 +136,7 @@ Future<T> runRemoteDownloadRouteAttemptsForTest<T>({
   required Future<T> Function(RemoteDownloadRoute route) attempt,
   RemoteDownloadRouteAttemptCallback? onAttempt,
   void Function(RemoteDownloadRoute route, Object error)? onFailure,
+  Set<int> retryableClientStatusCodes = const {},
 }) async {
   if (routes.isEmpty) {
     throw StateError('No remote download routes are available');
@@ -158,7 +159,11 @@ Future<T> runRemoteDownloadRouteAttemptsForTest<T>({
         httpStackTrace = stackTrace;
         // Retrying credentials, expired links or rate limits on another route
         // cannot fix the HTTP response and can aggravate provider throttling.
-        if (error.statusCode >= 400 && error.statusCode < 500) rethrow;
+        if (error.statusCode >= 400 &&
+            error.statusCode < 500 &&
+            !retryableClientStatusCodes.contains(error.statusCode)) {
+          rethrow;
+        }
       }
       onFailure?.call(route, error);
     }
@@ -215,6 +220,8 @@ class VpnAwareRemoteDownloader {
     required int maximumBytes,
     Map<String, String> headers = const <String, String>{},
     Set<int> acceptedStatusCodes = const <int>{HttpStatus.ok},
+    bool allowAppFallback = false,
+    Set<int> retryableClientStatusCodes = const {},
     void Function(int completed, int total)? onProgress,
     RemoteDownloadRouteAttemptCallback? onRouteAttempt,
   }) async {
@@ -226,7 +233,8 @@ class VpnAwareRemoteDownloader {
       android: Platform.isAndroid,
       vpnActive: routeState.vpnActive,
       supportsOutboundFetch: routeState.supportsOutboundFetch,
-      requiresAppFallback: maximumBytes > _outboundFetchMaximumBytes,
+      requiresAppFallback:
+          allowAppFallback || maximumBytes > _outboundFetchMaximumBytes,
     );
     AppLogStore.info(
       'remote download',
@@ -236,6 +244,7 @@ class VpnAwareRemoteDownloader {
     var attemptGeneration = 0;
     return runRemoteDownloadRouteAttemptsForTest<RemoteDownloadResult>(
       routes: routes,
+      retryableClientStatusCodes: retryableClientStatusCodes,
       onAttempt: (route, isFallback) {
         attemptGeneration++;
         onProgress?.call(0, 0);

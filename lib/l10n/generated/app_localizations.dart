@@ -5234,7 +5234,7 @@ abstract class AppLocalizations {
   /// No description provided for @russiaRoutesPreparingHint.
   ///
   /// In en, this message translates to:
-  /// **'Downloading the latest database, verifying SRS files, and safely replacing local rules.'**
+  /// **'The installed rules are available while the update runs.'**
   String get russiaRoutesPreparingHint;
 
   /// No description provided for @russiaRoutesStageChecking.
@@ -5276,7 +5276,7 @@ abstract class AppLocalizations {
   /// No description provided for @russiaRoutesStageActivating.
   ///
   /// In en, this message translates to:
-  /// **'Replacing rules safely…'**
+  /// **'Applying rules…'**
   String get russiaRoutesStageActivating;
 
   /// No description provided for @russiaRoutesStageComplete.

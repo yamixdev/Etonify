@@ -51,6 +51,27 @@ void main() {
           .value,
       .25,
     );
+    for (final stage in [
+      RussiaRouteUpdateStage.downloadingCategories,
+      RussiaRouteUpdateStage.compiling,
+      RussiaRouteUpdateStage.downloadingCategories,
+    ]) {
+      activity.progress.value = RussiaRouteUpdateProgress(
+        stage: stage,
+        completedItems: 1,
+        totalItems: 2,
+      );
+      await tester.pump();
+      expect(find.text('Обновляем списки сервисов…'), findsOneWidget);
+      expect(
+        tester
+            .widget<AppLinearProgressIndicator>(
+              find.byType(AppLinearProgressIndicator),
+            )
+            .value,
+        isNull,
+      );
+    }
 
     await tester.pumpWidget(
       build(

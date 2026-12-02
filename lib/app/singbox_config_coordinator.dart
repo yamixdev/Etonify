@@ -362,6 +362,7 @@ class SingboxConfigCoordinator {
   int _singboxConfigBuildGeneration = 0;
   final Expando<int> _preparedBuildGenerations = Expando<int>();
   Future<String?>? _singboxConfigPathFuture;
+  bool _verifyRuleFilesOnNextBuild = false;
   Future<void> _runtimeConfigApplyQueue = Future<void>.value();
   Timer? _fullServiceRestartDebounceTimer;
   SingboxConfigApplyResult _lastApplyResult = const SingboxConfigApplyResult(
@@ -1029,11 +1030,14 @@ class SingboxConfigCoordinator {
     late final SingboxConfigBuildResult result;
     try {
       final inputReadyMs = preparationWatch.elapsedMilliseconds;
+      final deferRuleVerification = !_verifyRuleFilesOnNextBuild;
+      if (configPath != null) _verifyRuleFilesOnNextBuild = false;
       result = configPath == null
           ? await buildSingboxConfigInBackground(input)
           : await buildOrReuseSingboxConfigInBackground(
               input,
               cachePath: '$configPath.build-cache',
+              verifyRulesOnPromotion: deferRuleVerification,
             );
       final builtMs = preparationWatch.elapsedMilliseconds;
       if (validateConfig && input.capabilities.supportsConfigCheck) {
@@ -1108,6 +1112,9 @@ class SingboxConfigCoordinator {
     if (!matches ||
         !_isMounted() ||
         (generation != null && generation != _singboxConfigBuildGeneration)) {
+      if (!matches && build.reusedConfig) {
+        _verifyRuleFilesOnNextBuild = true;
+      }
       discardPreparedConfigCandidate(build);
       throw StateError(
         'Config inputs changed before activation. Retry connection.',

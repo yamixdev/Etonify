@@ -20,6 +20,7 @@ void main() {
   var pending = <Map<String, dynamic>>[];
   var results = <String, Map<String, dynamic>>{};
   var acknowledged = <String>[];
+  int? acknowledgedAttemptTime;
   Future<void> Function()? beforeRead;
   setUpAll(() async {
     directory = await Directory.systemTemp.createTemp(
@@ -41,6 +42,7 @@ void main() {
     pending = [];
     results = {};
     acknowledged = [];
+    acknowledgedAttemptTime = null;
     beforeRead = null;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
@@ -54,11 +56,26 @@ void main() {
               return jsonEncode(pending);
             case 'read':
               await beforeRead?.call();
-              return jsonEncode(results[call.arguments]);
+              final result = results[call.arguments];
+              if (result == null) return null;
+              final metadata = Map<String, dynamic>.of(result);
+              final success = result['pendingSuccess'] as Map<String, dynamic>?;
+              final body = success?['body'] ?? metadata.remove('body');
+              if (success != null) {
+                metadata['pendingSuccess'] = Map.of(success)..remove('body');
+              }
+              return [
+                jsonEncode(metadata),
+                body == null
+                    ? null
+                    : body is Uint8List
+                    ? body
+                    : base64Decode(body as String),
+              ];
             case 'ack':
-              acknowledged.add(
-                jsonDecode(call.arguments as String)['id'] as String,
-              );
+              final ack = jsonDecode(call.arguments as String) as Map;
+              acknowledged.add(ack['id'] as String);
+              acknowledgedAttemptTime = ack['time'] as int?;
               return null;
           }
           return null;
@@ -119,6 +136,16 @@ void main() {
       expect(plans[0]['headers']['User-Agent'], 'agent-a');
       expect(plans[1]['headers']['User-Agent'], 'agent-b');
       expect(plans[0]['token'], isNot(plans[1]['token']));
+    },
+  );
+
+  test(
+    'short foreground intervals retain a fifteen minute background floor',
+    () async {
+      await SubscriptionBackgroundUpdates.configure([
+        profile('short-plan').copyWith(autoRefreshMinutes: 3),
+      ]);
+      expect(plans.map((plan) => plan['dueAt']), [901000, 902000]);
     },
   );
 
@@ -316,6 +343,43 @@ void main() {
     expect(entries.single.succeeded, isTrue);
     expect((await SubscriptionStore.get('legacy'))!.outbounds, hasLength(1));
     expect(acknowledged, ['legacy']);
+  });
+
+  test('binary staged success survives a later failed attempt', () async {
+    final p = profile('retained-success');
+    await SubscriptionStore.save(p);
+    await SubscriptionBackgroundUpdates.configure([
+      SubscriptionStore.getMetadata(p.id)!,
+    ]);
+    final plan = plans.first;
+    final id = plan['id'] as String;
+    pending = [
+      {'id': id, 'token': plan['token']},
+    ];
+    results[id] = {
+      'token': plan['token'],
+      'time': 10000,
+      'failure': 'dns',
+      'pendingSuccess': <String, dynamic>{
+        'time': 9000,
+        'body': Uint8List.fromList(
+          utf8.encode(
+            'vless://11111111-1111-4111-8111-111111111111@retained.example.test:443?security=tls#Retained',
+          ),
+        ),
+        'headers': <String, String>{},
+      },
+    };
+    final entries = await SubscriptionBackgroundUpdates.applyPending();
+    expect(entries.single.succeeded, isTrue);
+    expect(entries.single.time, 9000);
+    expect(acknowledged, [id]);
+    expect(acknowledgedAttemptTime, 10000);
+    final saved = (await SubscriptionStore.get(p.id))!;
+    expect(
+      saved.effectiveSources.first.snapshot.outbounds.single.name,
+      'Retained',
+    );
   });
 
   for (final overridden in [false, true]) {

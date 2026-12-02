@@ -408,12 +408,15 @@ void main() {
         outbounds: [server],
       );
       await SubscriptionStore.save(profile);
+      final snapshot = SubscriptionStore.getMetadata(profile.id)!;
       final identity = SubscriptionStore.proxyPinIdentity(profile, server.tag)!;
       expect(
         await SubscriptionStore.setProxyPinned(
           profile.id,
           server.tag,
           expectedIdentity: identity,
+          expectedPayloadRevision: snapshot.payloadRevision,
+          expectedPayloadGeneration: snapshot.payloadGeneration,
           pinned: true,
         ),
         isTrue,
@@ -440,6 +443,8 @@ void main() {
           profile.id,
           server.tag,
           expectedIdentity: identity,
+          expectedPayloadRevision: snapshot.payloadRevision,
+          expectedPayloadGeneration: snapshot.payloadGeneration,
           pinned: true,
         ),
         isFalse,

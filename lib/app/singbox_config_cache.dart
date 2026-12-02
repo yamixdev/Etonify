@@ -2,7 +2,7 @@ part of 'app_background_tasks.dart';
 
 // Bump when config generation/validation semantics change, even if the native
 // contract stays the same. Only one entry is retained, in private app storage.
-const _configCacheSchema = 8;
+const _configCacheSchema = 9;
 
 Map<String, Object?> _subscriptionConfigIdentity(Subscription subscription) => {
   'id': subscription.id,
@@ -42,23 +42,25 @@ Future<String> singboxConfigFingerprintInBackground(
   debugName: 'meow-config-fingerprint',
 );
 
+Set<String> _configRulePaths(SingboxConfigBuildInput input) => <String?>[
+  input.adBlockBlockRuleSetPath,
+  input.adBlockAllowRuleSetPath,
+  input.russiaGeositeRuBlockedPath,
+  input.russiaGeositeRuAvailableOnlyInsidePath,
+  input.russiaGeositeCategoryRuPath,
+  input.russiaGeoipRuBlockedPath,
+  input.russiaGeoipRuWhitelistPath,
+  input.russiaGeoipRuPath,
+  input.russiaCuratedDirectServicesPath,
+  input.russiaAiServicesPath,
+  input.russiaSocialServicesPath,
+].whereType<String>().where((path) => path.isNotEmpty).toSet();
+
 Future<Map<String, String>> _hashConfigRuleFiles(
   SingboxConfigBuildInput input,
 ) async {
   final rules = <String, String>{};
-  for (final path in <String?>[
-    input.adBlockBlockRuleSetPath,
-    input.adBlockAllowRuleSetPath,
-    input.russiaGeositeRuBlockedPath,
-    input.russiaGeositeRuAvailableOnlyInsidePath,
-    input.russiaGeositeCategoryRuPath,
-    input.russiaGeoipRuBlockedPath,
-    input.russiaGeoipRuWhitelistPath,
-    input.russiaGeoipRuPath,
-    input.russiaCuratedDirectServicesPath,
-    input.russiaAiServicesPath,
-    input.russiaSocialServicesPath,
-  ].whereType<String>().where((path) => path.isNotEmpty).toSet()) {
+  for (final path in _configRulePaths(input)) {
     final file = File(path);
     rules[path] = await file.exists()
         ? (await sha256.bind(file.openRead()).first).toString()
@@ -66,6 +68,30 @@ Future<Map<String, String>> _hashConfigRuleFiles(
   }
   return rules;
 }
+
+// Stamps only select a provisional cache entry. Promotion always hashes bytes.
+Map<String, List<int>> _configRuleStamps(SingboxConfigBuildInput input) => {
+  for (final path in _configRulePaths(input)) path: _configRuleStamp(path),
+};
+
+List<int> _configRuleStamp(String path) {
+  final stat = File(path).statSync();
+  return [
+    stat.type == FileSystemEntityType.notFound ? 0 : 1,
+    stat.size,
+    stat.modified.microsecondsSinceEpoch,
+    stat.changed.microsecondsSinceEpoch,
+  ];
+}
+
+bool _sameRuleStamps(
+  Map<String, List<int>> stamps,
+  Map<String, dynamic> saved,
+) =>
+    stamps.length == saved.length &&
+    stamps.entries.every(
+      (stamp) => listEquals(stamp.value, saved[stamp.key] as List?),
+    );
 
 Map<String, Object?> _configIdentity(
   SingboxConfigBuildInput input,
@@ -207,18 +233,17 @@ String _hashConfigIdentity(Map<String, Object?> identity) =>
 Future<SingboxConfigBuildResult> buildOrReuseSingboxConfigInBackground(
   SingboxConfigBuildInput input, {
   required String cachePath,
+  bool verifyRulesOnPromotion = false,
 }) => Isolate.run(() async {
-  final rules = await _hashConfigRuleFiles(input);
-  final identity = _configIdentity(input, rules);
-  final fingerprint = _hashConfigIdentity(identity);
+  final deferRuleVerification =
+      verifyRulesOnPromotion && (input.outputConfigPath?.isNotEmpty ?? false);
   Map<String, dynamic>? entry;
   try {
     final envelope =
         jsonDecode(File(cachePath).readAsStringSync()) as Map<String, dynamic>;
     final payload = envelope['payload'] as String;
     if (envelope['sha256'] == sha256.convert(utf8.encode(payload)).toString()) {
-      final candidate = jsonDecode(payload) as Map<String, dynamic>;
-      if (candidate['fingerprint'] == fingerprint) entry = candidate;
+      entry = jsonDecode(payload) as Map<String, dynamic>;
     }
   } on FileSystemException {
     // Cache absence or an interrupted write is a miss, not a startup failure.
@@ -227,6 +252,38 @@ Future<SingboxConfigBuildResult> buildOrReuseSingboxConfigInBackground(
   } on TypeError {
     // Regenerate incompatible cache.
   }
+  final stamps = _configRuleStamps(input);
+  if (deferRuleVerification && entry != null) {
+    try {
+      final savedStamps = entry['ruleStamps'] as Map<String, dynamic>;
+      final savedHashes = (entry['ruleHashes'] as Map<String, dynamic>)
+          .cast<String, String>();
+      if (_sameRuleStamps(stamps, savedStamps) &&
+          stamps.length == savedHashes.length &&
+          stamps.keys.every(savedHashes.containsKey)) {
+        final fingerprint = _hashConfigIdentity(
+          _configIdentity(input, savedHashes),
+        );
+        if (entry['fingerprint'] == fingerprint) {
+          return _restoreConfigEntry(
+            entry,
+            input,
+            fingerprint,
+            true,
+            Map<String, String>.of(savedHashes),
+          );
+        }
+      }
+    } on FormatException {
+      // Rebuild an invalid cached entry.
+    } on TypeError {
+      // The old entry may predate provisional verification.
+    }
+  }
+  final rules = await _hashConfigRuleFiles(input);
+  final identity = _configIdentity(input, rules);
+  final fingerprint = _hashConfigIdentity(identity);
+  if (entry?['fingerprint'] != fingerprint) entry = null;
   if (entry != null) {
     try {
       final restored = _restoreConfigEntry(
@@ -250,6 +307,8 @@ Future<SingboxConfigBuildResult> buildOrReuseSingboxConfigInBackground(
     'fallbackFingerprint': fallbackTag != null
         ? _hashConfigIdentity({...identity, 'selectedProxyTag': fallbackTag})
         : null,
+    'ruleHashes': rules,
+    'ruleStamps': stamps,
     'configJson': json,
     'proxyOutboundTagsByIndex': built.plan.proxyOutboundTagsByIndex.map(
       (key, value) => MapEntry(key.toString(), value),
@@ -274,9 +333,12 @@ Future<SingboxConfigBuildResult> buildOrReuseSingboxConfigInBackground(
     'selectorDefaultTag': built.selectorDefaultTag,
     'startableOutboundCount': built.startableOutboundCount,
   };
-  // Do not publish a build made while a rule file was being replaced.
-  final currentRules = await _hashConfigRuleFiles(input);
-  if (currentRules.entries.any((entry) => rules[entry.key] != entry.value)) {
+  // Detect replacements during generation. Staged builds also verify the
+  // complete hashes immediately before they can become active.
+  final rulesUnchanged = deferRuleVerification
+      ? _sameRuleStamps(stamps, _configRuleStamps(input))
+      : mapEquals(rules, await _hashConfigRuleFiles(input));
+  if (!rulesUnchanged) {
     throw StateError(
       'Config inputs changed during preparation. Retry connection.',
     );

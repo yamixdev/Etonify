@@ -1072,19 +1072,30 @@ class SubscriptionStore {
     String profileId,
     String tag, {
     required String expectedIdentity,
+    String? expectedPayloadRevision,
+    String? expectedPayloadGeneration,
     required bool pinned,
   }) async {
     await ensurePayloadReady();
     return _withSubscriptionWriteLock(profileId, () async {
       final metadata = getMetadata(profileId);
       if (metadata == null) return false;
-      final raw = await _payloadStore.get(profileId);
-      if (raw == null) return false;
-      final identity = await Isolate.run(() {
-        final profile = _withPayloadFromRaw(metadata, raw, strict: true);
-        return proxyPinIdentity(profile, tag);
-      }, debugName: 'etonify-validate-proxy-pin');
-      if (identity != expectedIdentity) return false;
+      final samePayload =
+          expectedPayloadRevision?.isNotEmpty == true &&
+          metadata.payloadRevision == expectedPayloadRevision &&
+          expectedPayloadGeneration?.isNotEmpty == true &&
+          metadata.payloadGeneration == expectedPayloadGeneration;
+      if (samePayload) {
+        if (!_payloadStore.containsKey(profileId)) return false;
+      } else {
+        final raw = await _payloadStore.get(profileId);
+        if (raw == null) return false;
+        final identity = await Isolate.run(() {
+          final profile = _withPayloadFromRaw(metadata, raw, strict: true);
+          return proxyPinIdentity(profile, tag);
+        }, debugName: 'etonify-validate-proxy-pin');
+        if (identity != expectedIdentity) return false;
+      }
       final pins = Map<String, String>.of(metadata.proxyPins);
       if (pinned) {
         pins[tag] = expectedIdentity;

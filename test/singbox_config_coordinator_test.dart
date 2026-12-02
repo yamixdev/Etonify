@@ -898,6 +898,50 @@ void main() {
   );
 
   test(
+    'provisional rule cache still validates the bytes before promotion',
+    () async {
+      final dir = Directory.systemTemp.createTempSync('etonify-rule-cache-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final target = File('${dir.path}/config.json');
+      final block = File('${dir.path}/block.srs')
+        ..writeAsBytesSync([0x53, 0x52, 0x53, 2, 1, 1]);
+      final lifecycle = RuntimeLifecycleController(runtime: _BlockingRuntime());
+      addTearDown(lifecycle.dispose);
+      final coordinator = _coordinator(
+        runtimeLifecycle: lifecycle,
+        readConfigPath: () async => target.path,
+        snapshot: () => _snapshot(adBlockPath: block.path),
+      );
+      addTearDown(coordinator.dispose);
+
+      final original = (await coordinator.buildCurrentSingboxConfigInBackground(
+        validateConfig: false,
+      ))!;
+      await coordinator.promotePreparedConfigBuild(original);
+      final installed = target.readAsStringSync();
+      final cached = (await coordinator.buildCurrentSingboxConfigInBackground(
+        validateConfig: false,
+      ))!;
+      expect(cached.reusedConfig, isTrue);
+      final modified = block.lastModifiedSync();
+      block.writeAsBytesSync([0x53, 0x52, 0x53, 2, 1, 2]);
+      block.setLastModifiedSync(modified);
+      await expectLater(
+        coordinator.promotePreparedConfigBuild(cached),
+        throwsStateError,
+      );
+      expect(target.readAsStringSync(), installed);
+      expect(File(cached.configPath!).existsSync(), isFalse);
+
+      final retry = (await coordinator.buildCurrentSingboxConfigInBackground(
+        validateConfig: false,
+      ))!;
+      expect(retry.inputFingerprint, isNot(cached.inputFingerprint));
+      await coordinator.promotePreparedConfigBuild(retry);
+    },
+  );
+
+  test(
     'only the generated fallback can replace an excluded selection',
     () async {
       final dir = Directory.systemTemp.createTempSync('excluded-config-start-');

@@ -15,23 +15,34 @@ class SubscriptionRefreshScheduleTest {
 
     @Test fun `successful download is checked again without opening app`() {
         val previous = JSONObject().put("token", "a").put("time", 100L)
-        assertFalse(SubscriptionRefreshSchedule.isDue(plan, previous, 3_600_099L))
-        assertTrue(SubscriptionRefreshSchedule.isDue(plan, previous, 3_600_100L))
+        assertEquals(3_600_100L, SubscriptionRefreshSchedule.nextDueAt(plan, previous))
     }
 
     @Test fun `failed download retries with bounded backoff`() {
         val previous = JSONObject().put("token", "a").put("time", 100L)
             .put("failure", "timeout").put("failures", 1)
-        assertFalse(SubscriptionRefreshSchedule.isDue(plan, previous, 900_099L))
-        assertTrue(SubscriptionRefreshSchedule.isDue(plan, previous, 900_100L))
+        assertEquals(900_100L, SubscriptionRefreshSchedule.nextDueAt(plan, previous))
         previous.put("failures", 20)
-        assertTrue(SubscriptionRefreshSchedule.isDue(plan, previous, 21_600_100L))
+        assertEquals(21_600_100L, SubscriptionRefreshSchedule.nextDueAt(plan, previous))
     }
 
     @Test fun `changed source ignores previous attempt but respects new due time`() {
         val previous = JSONObject().put("token", "old").put("time", Long.MAX_VALUE)
-        assertFalse(SubscriptionRefreshSchedule.isDue(plan, previous, 99L))
-        assertTrue(SubscriptionRefreshSchedule.isDue(plan, previous, 100L))
+        assertEquals(100L, SubscriptionRefreshSchedule.nextDueAt(plan, previous))
+    }
+
+    @Test fun `completion schedules the next deadline and backs off when nothing could be saved`() {
+        assertEquals(10_000_000L, SubscriptionRefreshSchedule.eligibleAt(10_000_000L, 500L, true))
+        assertEquals(900_500L, SubscriptionRefreshSchedule.eligibleAt(100L, 500L, true))
+        assertEquals(500L, SubscriptionRefreshSchedule.eligibleAt(100L, 500L, false))
+    }
+
+    @Test fun `acknowledged result preserves the interval without retaining its body`() {
+        val previous = JSONObject().put("token", "a").put("time", 200L).put("acknowledged", true)
+        val failure = JSONObject().put("token", "a").put("time", 300L).put("failure", "dns")
+        assertEquals(3_600_200L, SubscriptionRefreshSchedule.nextDueAt(plan, previous))
+        SubscriptionRefreshSchedule.retainPendingSuccess(failure, previous)
+        assertFalse(failure.has("pendingSuccess"))
     }
 
     @Test fun `failed refresh keeps unapplied success without nesting history`() {

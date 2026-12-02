@@ -101,7 +101,7 @@ class _SubscriptionDetailsPageState extends State<_SubscriptionDetailsPage> {
     }
   }
 
-  Future<void> _shareOutbound(String tag) async {
+  Future<void> _shareOutbound(String tag, {VoidCallback? onOpenMembers}) async {
     if (_sharing || _busy) return;
     _sharing = true;
     _haptic();
@@ -134,20 +134,33 @@ class _SubscriptionDetailsPageState extends State<_SubscriptionDetailsPage> {
         latencyChecking: false,
         latencyUnavailable: false,
         latencyError: null,
-        protocolLabel: outbound.type.toUpperCase(),
+        protocolLabel: [
+          outbound.type.toUpperCase(),
+          if (_securityLabel(outbound) case final security?)
+            security.toUpperCase(),
+        ].join(' · '),
         endpointLabel: _endpointWithPath(outbound),
       );
       Map<String, dynamic>? groupConfig;
       if (SubscriptionServerCatalog.isGroup(outbound) ||
           outbound.config['detour'] is String) {
-        groupConfig = catalog.exportGroup(tag);
+        try {
+          groupConfig = catalog.exportGroup(tag);
+        } on SubscriptionServerExportException {
+          if (onOpenMembers == null) rethrow;
+        }
       }
       await showProxyShareSheet(
         context,
         proxy: summary,
-        outbound: outbound,
+        outbound:
+            SubscriptionServerCatalog.isGroup(outbound) && groupConfig == null
+            ? null
+            : outbound,
         singboxConfig: groupConfig,
         sourceProfileId: widget.subscriptionId,
+        profileActionsOnly: true,
+        onOpenMembers: onOpenMembers,
       );
     } catch (error) {
       AppLogStore.warning(
@@ -167,12 +180,21 @@ class _SubscriptionDetailsPageState extends State<_SubscriptionDetailsPage> {
   }
 
   void _openServer(Outbound outbound) {
+    unawaited(
+      _shareOutbound(
+        outbound.tag,
+        onOpenMembers:
+            _subscription?.showGroupMembers == true &&
+                SubscriptionServerCatalog.isGroup(outbound)
+            ? () => _openServerMembers(outbound)
+            : null,
+      ),
+    );
+  }
+
+  void _openServerMembers(Outbound outbound) {
     final catalog = _serverCatalog;
     if (catalog == null) return;
-    if (!SubscriptionServerCatalog.isGroup(outbound)) {
-      unawaited(_shareOutbound(outbound.tag));
-      return;
-    }
     if (_subscription?.showGroupMembers != true) return;
     Navigator.of(context).push<void>(
       MaterialPageRoute(
@@ -1086,14 +1108,11 @@ class _SubscriptionDetailsPageState extends State<_SubscriptionDetailsPage> {
                           key: ValueKey('subscription_preview_${outbound.tag}'),
                           outbound: outbound,
                           memberCount:
-                              SubscriptionServerCatalog.isGroup(outbound)
+                              subscription.showGroupMembers &&
+                                  SubscriptionServerCatalog.isGroup(outbound)
                               ? _serverCatalog!.memberCount(outbound.tag)
                               : null,
-                          onTap:
-                              !subscription.showGroupMembers &&
-                                  SubscriptionServerCatalog.isGroup(outbound)
-                              ? null
-                              : () => _openServer(outbound),
+                          onTap: () => _openServer(outbound),
                         ),
                       if (_serverCatalog?.roots.isNotEmpty == true)
                         TextButton.icon(

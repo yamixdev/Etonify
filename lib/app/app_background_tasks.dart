@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show listEquals, mapEquals;
 
 import 'package:meow_client/core/lowest_proxy_groups.dart';
 import 'package:meow_client/core/outbound_location.dart';
@@ -1532,7 +1533,18 @@ AppProxySummary _buildGroupProxySummary(
   final selectedChild = runtimeChild?.isGroup == false ? runtimeChild : null;
   final selectedChildTag = selectedChild?.tag;
   final selectedCountry = selectedChild?.countryCode.trim() ?? '';
-  final selectedChildName = selectedChild?.protocolLabel;
+  final firstProtocol = leafTags.isEmpty
+      ? null
+      : childSummariesByTag[leafTags.first]?.protocolLabel;
+  final selectedChildName =
+      selectedChild?.protocolLabel ??
+      (firstProtocol != null &&
+              leafTags.every(
+                (tag) =>
+                    childSummariesByTag[tag]?.protocolLabel == firstProtocol,
+              )
+          ? firstProtocol
+          : null);
   final hasSelectedChild =
       selectedChildName != null && selectedChildName.isNotEmpty;
   final unavailable = leafTags.every(

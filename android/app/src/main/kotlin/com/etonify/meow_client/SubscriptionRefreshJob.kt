@@ -9,6 +9,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.os.Handler
 import android.os.Looper
+import android.os.PersistableBundle
 import android.util.AtomicFile
 import android.util.Base64
 import io.flutter.plugin.common.BinaryMessenger
@@ -16,6 +17,7 @@ import io.flutter.plugin.common.MethodChannel
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileNotFoundException
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URL
@@ -33,9 +35,10 @@ import javax.net.ssl.SSLException
  */
 object SubscriptionRefreshJobs {
     private const val JOB_ID = 0x455452
-    private const val PERIOD = 15 * 60 * 1000L
-    private const val MAX_BODY = 16 * 1024 * 1024
-    @Volatile var foreground = false
+    private const val EXTRA_DUE_AT = "subscriptionDueAt"
+    private const val EXTRA_ELIGIBLE_AT = "subscriptionEligibleAt"
+    private const val MAX_BODY = SubscriptionRefreshResultFormat.MAX_BODY
+    @Volatile private var foreground = false
     private val io = Executors.newSingleThreadExecutor()
     @Volatile private var channel: MethodChannel? = null
     private fun root(context: Context) = File(context.noBackupFilesDir, "subscription_refresh").apply { mkdirs() }
@@ -78,6 +81,40 @@ object SubscriptionRefreshJobs {
         catch (e: Exception) { target.failWrite(output); throw e }
     }
 
+    @Synchronized private fun readResult(
+        context: Context,
+        name: String,
+        includeBody: Boolean = false,
+    ): SubscriptionRefreshResultFormat.Result? {
+        val target = file(context, name)
+        val input = try {
+            AtomicFile(target).openRead()
+        } catch (error: FileNotFoundException) {
+            if (!target.exists()) return null
+            throw error
+        }
+        return input.use {
+            SubscriptionRefreshResultFormat.read(it, key(context), includeBody)
+        }
+    }
+
+    private fun writeResult(context: Context, name: String, data: SubscriptionRefreshResultFormat.Encoded) {
+        val target = AtomicFile(file(context, name))
+        val output = target.startWrite()
+        try {
+            data.write(output, key(context))
+            target.finishWrite(output)
+        } catch (e: Exception) {
+            target.failWrite(output)
+            throw e
+        }
+    }
+
+    private fun previousAttempt(context: Context, name: String): JSONObject? =
+        runCatching { readResult(context, name)?.metadata }
+            .onFailure { android.util.Log.w("SubscriptionRefresh", "Unreadable staged metadata", it) }
+            .getOrNull()
+
     private fun plans(context: Context): List<JSONObject> {
         val array = read(context, "plan")?.optJSONArray("profiles") ?: JSONArray()
         return (0 until array.length()).map { array.getJSONObject(it) }
@@ -89,16 +126,53 @@ object SubscriptionRefreshJobs {
         val keep = profiles.map { resultName(it.getString("id")) }.toSet()
         root(context).listFiles()?.filter { it.name.endsWith(".result") && it.name !in keep }
             ?.forEach { AtomicFile(it).delete() }
-        val scheduler = context.getSystemService(JobScheduler::class.java)
-        if (profiles.isEmpty()) { scheduler.cancel(JOB_ID); return }
-        if (scheduler.getPendingJob(JOB_ID)?.intervalMillis != PERIOD) {
-            val job = JobInfo.Builder(JOB_ID, ComponentName(context, SubscriptionRefreshJob::class.java))
-                .setPeriodic(PERIOD)
-                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-                .setPersisted(true)
-                .build()
-            check(scheduler.schedule(job) == JobScheduler.RESULT_SUCCESS) { "Background scheduling failed" }
+        scheduleNext(context, profiles)
+    }
+
+    fun setForeground(context: Context, visible: Boolean) {
+        if (foreground == visible) return
+        foreground = visible
+        if (!visible) requestSchedule(context)
+    }
+
+    fun requestSchedule(context: Context, afterRun: Boolean = false) {
+        io.execute {
+            runCatching { scheduleNext(context, afterRun = afterRun) }
+                .onFailure { android.util.Log.w("SubscriptionRefresh", "Scheduling failed", it) }
         }
+    }
+
+    @Synchronized private fun scheduleNext(
+        context: Context,
+        profiles: List<JSONObject> = plans(context),
+        afterRun: Boolean = false,
+    ) {
+        val scheduler = context.getSystemService(JobScheduler::class.java)
+        val dueAt = profiles.minOfOrNull { profile ->
+            val name = resultName(profile.getString("id"))
+            SubscriptionRefreshSchedule.nextDueAt(profile, previousAttempt(context, name))
+        }
+        if (dueAt == null) {
+            scheduler.cancel(JOB_ID)
+            return
+        }
+        val now = System.currentTimeMillis()
+        val eligibleAt = SubscriptionRefreshSchedule.eligibleAt(dueAt, now, afterRun)
+        val pending = scheduler.getPendingJob(JOB_ID)
+        val pendingAt = pending?.extras?.getLong(EXTRA_ELIGIBLE_AT, -1) ?: -1
+        if (pending?.extras?.getLong(EXTRA_DUE_AT, -1) == dueAt &&
+            pendingAt <= eligibleAt && (!afterRun || pendingAt > now)) return
+
+        val job = JobInfo.Builder(JOB_ID, ComponentName(context, SubscriptionRefreshJob::class.java))
+            .setMinimumLatency(eligibleAt - now)
+            .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+            .setPersisted(true)
+            .setExtras(PersistableBundle().apply {
+                putLong(EXTRA_DUE_AT, dueAt)
+                putLong(EXTRA_ELIGIBLE_AT, eligibleAt)
+            })
+            .build()
+        check(scheduler.schedule(job) == JobScheduler.RESULT_SUCCESS) { "Background scheduling failed" }
     }
 
     fun register(context: Context, messenger: BinaryMessenger): MethodChannel {
@@ -110,19 +184,31 @@ object SubscriptionRefreshJobs {
                     when (call.method) {
                         "configure" -> { configure(context, JSONObject(call.arguments as String)); null }
                         "pending" -> JSONArray(plans(context).mapNotNull { p ->
-                            read(context, resultName(p.getString("id")))?.let { r ->
-                                JSONObject().put("id", r.getString("id")).put("token", r.getString("token"))
-                            }
+                            previousAttempt(context, resultName(p.getString("id")))
+                                ?.takeUnless { it.optBoolean("acknowledged") }
+                                ?.let { r -> JSONObject().put("id", r.getString("id")).put("token", r.getString("token")) }
                         }).toString()
-                        "read" -> read(context, resultName(call.arguments as String))?.toString()
+                        "read" -> readResult(context, resultName(call.arguments as String), includeBody = true)
+                            ?.takeUnless { it.metadata.optBoolean("acknowledged") }
+                            ?.let { listOf(it.metadata.toString(), it.body) }
                         "ack" -> {
                             val args = JSONObject(call.arguments as String)
                             synchronized(this) {
                                 val name = resultName(args.getString("id"))
-                                val pending = read(context, name)
-                                if (pending?.optString("token") == args.getString("token") &&
-                                    (!args.has("time") || pending.optLong("time") == args.getLong("time")))
-                                    AtomicFile(file(context, name)).delete()
+                                val pending = readResult(context, name)?.metadata
+                                if (pending?.optString("token") == args.getString("token")) {
+                                    if (!args.has("time")) {
+                                        AtomicFile(file(context, name)).delete()
+                                    } else if (pending.optLong("time") == args.getLong("time") &&
+                                        !pending.optBoolean("acknowledged")
+                                    ) {
+                                        // Keep the cadence until Flutter publishes the updated plan.
+                                        pending.remove("pendingSuccess")
+                                        pending.remove("headers")
+                                        pending.put("acknowledged", true)
+                                        writeResult(context, name, SubscriptionRefreshResultFormat.encode(pending, null))
+                                    }
+                                }
                             }
                             null
                         }
@@ -149,16 +235,18 @@ object SubscriptionRefreshJobs {
             val id = profile.getString("id")
             val token = profile.getString("token")
             if (System.currentTimeMillis() < profile.getLong("dueAt")) continue
-            val previous = read(context, resultName(id))
-            if (!SubscriptionRefreshSchedule.isDue(profile, previous, System.currentTimeMillis())) continue
+            val name = resultName(id)
+            val previous = previousAttempt(context, name)
+            if (SubscriptionRefreshSchedule.nextDueAt(profile, previous) > System.currentTimeMillis()) continue
             val result = JSONObject().put("id", id).put("token", token)
                 .put("time", System.currentTimeMillis())
+            var body: ByteArray? = null
             try {
                 val cm = context.getSystemService(ConnectivityManager::class.java)
                 if (cm.activeNetwork == null) {
                     result.put("failure", "offline")
                 } else {
-                    fetch(profile, result, cancelled, deadline, setConnection)
+                    body = fetch(profile, result, cancelled, deadline, setConnection)
                 }
             } catch (e: Exception) {
                 if (cancelled.get() || foreground) return
@@ -170,23 +258,29 @@ object SubscriptionRefreshJobs {
                     else -> "connection"
                 })
             } finally { setConnection(null) }
-            if (result.has("failure")) {
-                val failures = if (previous?.optString("token") == token)
-                    previous.optInt("failures", 0) else 0
-                result.put("failures", (failures + 1).coerceAtMost(4))
-                SubscriptionRefreshSchedule.retainPendingSuccess(result, previous)
-            }
+            if (body == null && !result.has("failure")) return
             synchronized(this) {
                 if (cancelled.get() || foreground) return
-                // Bound encrypted staging on disk, even with many profiles.
-                val used = root(context).listFiles()?.sumOf { it.length() } ?: 0L
-                val resultBytes = result.toString().toByteArray(Charsets.UTF_8).size
-                if (used - file(context, resultName(id)).length() + resultBytes > 64L * 1024 * 1024) return
                 if (plans(context).any {
                         it.optString("id") == id && it.optString("token") == token
                     }
                 ) {
-                    write(context, resultName(id), result)
+                    if (result.has("failure")) {
+                        // The old result may have been acknowledged during the download.
+                        val current = previousAttempt(context, name)
+                        val failures = if (current?.optString("token") == token)
+                            current.optInt("failures", 0) else 0
+                        result.put("failures", (failures + 1).coerceAtMost(4))
+                        SubscriptionRefreshSchedule.retainPendingSuccess(result, current)
+                        if (result.has("pendingSuccess")) {
+                            body = readResult(context, name, includeBody = true)?.body
+                            if (body == null) result.remove("pendingSuccess")
+                        }
+                    }
+                    val encoded = SubscriptionRefreshResultFormat.encode(result, body)
+                    val used = root(context).listFiles()?.sumOf { it.length() } ?: 0L
+                    if (used - file(context, name).length() + encoded.size > 64L * 1024 * 1024) return
+                    writeResult(context, name, encoded)
                     Handler(Looper.getMainLooper()).post {
                         channel?.invokeMethod("downloadReady", null)
                     }
@@ -196,7 +290,7 @@ object SubscriptionRefreshJobs {
     }
 
     private fun fetch(profile: JSONObject, result: JSONObject, cancelled: AtomicBoolean,
-        deadline: Long, setConnection: (HttpURLConnection?) -> Unit) {
+        deadline: Long, setConnection: (HttpURLConnection?) -> Unit): ByteArray? {
         var url = URL(profile.getString("url"))
         var headers = profile.getJSONObject("headers")
         for (redirect in 0..5) {
@@ -225,17 +319,17 @@ object SubscriptionRefreshJobs {
                     url = next
                     continue
                 }
-                if (status != 200) { result.put("failure", "httpStatus").put("httpStatus", status); return }
-                if (connection.contentLengthLong > MAX_BODY) { result.put("failure", "responseTooLarge"); return }
+                if (status != 200) { result.put("failure", "httpStatus").put("httpStatus", status); return null }
+                if (connection.contentLengthLong > MAX_BODY) { result.put("failure", "responseTooLarge"); return null }
                 val bytes = java.io.ByteArrayOutputStream()
                 connection.inputStream.use { stream ->
                     val buffer = ByteArray(8192)
                     while (true) {
-                        if (cancelled.get() || foreground) return
+                        if (cancelled.get() || foreground) return null
                         if (android.os.SystemClock.elapsedRealtime() >= deadline) throw SocketTimeoutException()
                         val count = stream.read(buffer)
                         if (count < 0) break
-                        if (bytes.size() + count > MAX_BODY) { result.put("failure", "responseTooLarge"); return }
+                        if (bytes.size() + count > MAX_BODY) { result.put("failure", "responseTooLarge"); return null }
                         bytes.write(buffer, 0, count)
                     }
                 }
@@ -246,30 +340,50 @@ object SubscriptionRefreshJobs {
                         responseHeaders.put(normalized, values.joinToString(", "))
                     }
                 }
-                result.put("body", Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP))
-                    .put("headers", responseHeaders)
-                return
+                result.put("headers", responseHeaders)
+                return bytes.toByteArray()
             } finally { connection.disconnect(); setConnection(null) }
         }
+        throw IllegalArgumentException("Too many redirects")
     }
 }
 
 class SubscriptionRefreshJob : JobService() {
-    private var cancelled = AtomicBoolean(false)
-    @Volatile private var connection: HttpURLConnection? = null
+    private class Run {
+        val cancelled = AtomicBoolean(false)
+        @Volatile var connection: HttpURLConnection? = null
+    }
+
+    private var active: Run? = null
+
     override fun onStartJob(params: JobParameters): Boolean {
-        val cancellation = AtomicBoolean(false)
-        cancelled = cancellation
+        val run = Run()
+        active = run
         Thread({
-            try { SubscriptionRefreshJobs.run(applicationContext, cancellation) { connection = it } }
+            try {
+                SubscriptionRefreshJobs.run(applicationContext, run.cancelled) { connection ->
+                    run.connection = connection
+                    if (run.cancelled.get()) connection?.disconnect()
+                }
+            }
             catch (error: Exception) { android.util.Log.w("SubscriptionRefresh", "Background update could not finish", error) }
-            finally { Handler(Looper.getMainLooper()).post { if (!cancellation.get()) jobFinished(params, false) } }
+            finally {
+                Handler(Looper.getMainLooper()).post {
+                    if (active === run && !run.cancelled.get()) {
+                        active = null
+                        jobFinished(params, false)
+                        SubscriptionRefreshJobs.requestSchedule(applicationContext, afterRun = true)
+                    }
+                }
+            }
         }, "subscription-refresh").start()
         return true
     }
     override fun onStopJob(params: JobParameters): Boolean {
-        cancelled.set(true)
-        connection?.disconnect()
-        return false
+        val run = active ?: return false
+        active = null
+        run.cancelled.set(true)
+        run.connection?.disconnect()
+        return true
     }
 }

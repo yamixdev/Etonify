@@ -43,7 +43,11 @@ class SubscriptionBackgroundUpdates {
           final id = jsonEncode([p.id, source.id]);
           final scheduled = p.sourceAutoRefreshAtMillis(source);
           if (scheduled == null) continue;
-          var dueAt = scheduled;
+          final earliestBackgroundRun =
+              source.lastUpdated + const Duration(minutes: 15).inMilliseconds;
+          var dueAt = scheduled < earliestBackgroundRun
+              ? earliestBackgroundRun
+              : scheduled;
           final until =
               backoff[id] ?? (p.sources.isEmpty ? backoff[p.id] : null) ?? 0;
           if (until > dueAt) dueAt = until;
@@ -96,9 +100,9 @@ class SubscriptionBackgroundUpdates {
         await _ack(id, token);
         continue;
       }
-      final encoded = await _channel.invokeMethod<String>('read', id);
-      if (encoded == null) continue;
-      final result = jsonDecode(encoded) as Map;
+      final staged = await _channel.invokeListMethod<Object?>('read', id);
+      if (staged == null) continue;
+      final result = jsonDecode(staged[0] as String) as Map;
       if (result['token'] != token) continue;
       final payload = result['pendingSuccess'] as Map? ?? result;
       SubscriptionFailure? failure;
@@ -112,7 +116,7 @@ class SubscriptionBackgroundUpdates {
         );
       } else {
         try {
-          final bytes = base64Decode(payload['body'] as String);
+          final bytes = staged[1] as Uint8List;
           final headers = Map<String, String>.from(payload['headers'] as Map);
           if (target.$2 == null) {
             await SubscriptionStore.applyBackgroundDownload(

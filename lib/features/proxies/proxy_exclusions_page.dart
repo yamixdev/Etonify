@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:meow_client/core/outbound_location.dart';
+import 'package:meow_client/features/subscriptions/subscription_server_catalog.dart';
 import 'package:meow_client/l10n/generated/app_localizations.dart';
 import 'package:meow_client/models/proxy_exclusion_rules.dart';
 import 'package:meow_client/models/subscription.dart';
@@ -20,10 +21,15 @@ class ProxyExclusionsPage extends StatefulWidget {
 
 class _ProxyExclusionsPageState extends State<ProxyExclusionsPage> {
   late final List<Outbound> _servers;
+  late final List<Outbound> _rows;
+  late final Map<String, List<Outbound>> _membersByRow;
   late final Set<String> _tags;
   late final Set<String> _serverIds;
   late final Map<String, String> _identityByTag;
   late final List<ProxyExclusionCondition> _conditions;
+  late final Map<String, String> _searchTextByTag;
+  late Map<String, ({int selected, bool matchesCondition})> _rowStates;
+  late int _excludedCount;
   String _query = '';
   final _search = TextEditingController();
 
@@ -31,6 +37,28 @@ class _ProxyExclusionsPageState extends State<ProxyExclusionsPage> {
   void initState() {
     super.initState();
     _servers = ProxyExclusionRules.concreteServers(widget.subscription);
+    if (widget.subscription.showGroupMembers) {
+      _rows = _servers;
+      _membersByRow = {
+        for (final node in _servers) node.tag: [node],
+      };
+    } else {
+      final catalog = SubscriptionServerCatalog(widget.subscription);
+      final byTag = {for (final node in _servers) node.tag: node};
+      _membersByRow = {
+        for (final node in catalog.roots)
+          node.tag: [
+            for (final tag in catalog.memberServerTags(
+              node.tag,
+              includeFallbacks: true,
+            ))
+              ?byTag[tag],
+          ],
+      };
+      _rows = catalog.roots
+          .where((node) => _membersByRow[node.tag]!.isNotEmpty)
+          .toList(growable: false);
+    }
     final rules = widget.rules.bindLegacyTags(widget.subscription);
     _tags = {...rules.excludedTags};
     _serverIds = {...rules.excludedServerIds};
@@ -38,6 +66,12 @@ class _ProxyExclusionsPageState extends State<ProxyExclusionsPage> {
       widget.subscription,
     );
     _conditions = [...widget.rules.conditions];
+    _searchTextByTag = {
+      for (final node in _rows)
+        node.tag: '${node.name} ${node.tag} ${node.type} ${_country(node)}'
+            .toLowerCase(),
+    };
+    _updateRowStates();
   }
 
   @override
@@ -50,6 +84,46 @@ class _ProxyExclusionsPageState extends State<ProxyExclusionsPage> {
     node,
     markAllServersRussia: widget.subscription.markAllServersRussia,
   );
+
+  void _editRules(VoidCallback edit) {
+    setState(() {
+      edit();
+      _updateRowStates();
+    });
+  }
+
+  void _updateRowStates() {
+    final conditionMatches = {
+      if (_conditions.any((condition) => condition.enabled))
+        for (final node in _servers)
+          if (_conditions.any(
+            (condition) => condition.matches(node, countryCode: _country(node)),
+          ))
+            node.tag,
+    };
+    final states = <String, ({int selected, bool matchesCondition})>{};
+    var excluded = 0;
+    for (final row in _rows) {
+      final members = _membersByRow[row.tag]!;
+      var selected = 0;
+      var excludedMembers = 0;
+      var matchesCondition = false;
+      for (final member in members) {
+        final manual = _serverIds.contains(_identityByTag[member.tag]);
+        final conditional = conditionMatches.contains(member.tag);
+        if (manual) selected++;
+        if (manual || conditional) excludedMembers++;
+        matchesCondition |= conditional;
+      }
+      if (excludedMembers == members.length) excluded++;
+      states[row.tag] = (
+        selected: selected,
+        matchesCondition: matchesCondition,
+      );
+    }
+    _rowStates = states;
+    _excludedCount = excluded;
+  }
 
   String _summary(ProxyExclusionCondition condition) => [
     condition.protocol?.toUpperCase(),
@@ -197,7 +271,7 @@ class _ProxyExclusionsPageState extends State<ProxyExclusionsPage> {
       ),
     );
     if (result == null || !mounted) return;
-    setState(() {
+    _editRules(() {
       if (index == null) {
         _conditions.add(result);
       } else {
@@ -209,29 +283,9 @@ class _ProxyExclusionsPageState extends State<ProxyExclusionsPage> {
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
-    final visible = _servers
-        .where(
-          (node) => '${node.name} ${node.tag} ${node.type} ${_country(node)}'
-              .toLowerCase()
-              .contains(_query),
-        )
+    final visible = _rows
+        .where((node) => _searchTextByTag[node.tag]!.contains(_query))
         .toList(growable: false);
-    final rules = ProxyExclusionRules(
-      excludedTags: _tags,
-      excludedServerIds: _serverIds,
-      legacyTagsBound: true,
-      conditions: _conditions,
-    );
-    final excludedCount = _servers
-        .where(
-          (node) =>
-              _serverIds.contains(_identityByTag[node.tag]) ||
-              _conditions.any(
-                (condition) =>
-                    condition.matches(node, countryCode: _country(node)),
-              ),
-        )
-        .length;
     return Scaffold(
       appBar: AppBar(
         title: Text(l.proxyExclusionsTitle),
@@ -239,7 +293,7 @@ class _ProxyExclusionsPageState extends State<ProxyExclusionsPage> {
           IconButton(
             tooltip: l.coreSettingsReset,
             icon: const Icon(Icons.restart_alt),
-            onPressed: () => setState(() {
+            onPressed: () => _editRules(() {
               _tags.clear();
               _serverIds.clear();
               _conditions.clear();
@@ -280,7 +334,7 @@ class _ProxyExclusionsPageState extends State<ProxyExclusionsPage> {
                                   : l.proxyExclusionsEnableCondition,
                               child: Switch(
                                 value: condition.enabled,
-                                onChanged: (enabled) => setState(() {
+                                onChanged: (enabled) => _editRules(() {
                                   _conditions[index] = condition.withEnabled(
                                     enabled,
                                   );
@@ -296,7 +350,7 @@ class _ProxyExclusionsPageState extends State<ProxyExclusionsPage> {
                               tooltip: l.delete,
                               icon: const Icon(Icons.close),
                               onPressed: () =>
-                                  setState(() => _conditions.removeAt(index)),
+                                  _editRules(() => _conditions.removeAt(index)),
                             ),
                           ],
                         ),
@@ -330,7 +384,7 @@ class _ProxyExclusionsPageState extends State<ProxyExclusionsPage> {
                     Semantics(
                       liveRegion: true,
                       child: Text(
-                        '$excludedCount / ${_servers.length}',
+                        '$_excludedCount / ${_rows.length}',
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                     ),
@@ -349,9 +403,10 @@ class _ProxyExclusionsPageState extends State<ProxyExclusionsPage> {
               itemCount: visible.length,
               itemBuilder: (context, index) {
                 final node = visible[index];
-                final byCondition = _conditions.any(
-                  (rule) => rule.matches(node, countryCode: _country(node)),
-                );
+                final members = _membersByRow[node.tag]!;
+                final rowState = _rowStates[node.tag]!;
+                final selectedCount = rowState.selected;
+                final group = SubscriptionServerCatalog.isGroup(node);
                 return CheckboxListTile(
                   key: ValueKey('proxy-exclusion-${node.tag}'),
                   secondary: CountryFlagBadge(
@@ -359,21 +414,33 @@ class _ProxyExclusionsPageState extends State<ProxyExclusionsPage> {
                     size: 34,
                   ),
                   title: Text(node.name),
-                  subtitle: Text(
-                    [
-                      node.type.toUpperCase(),
-                      _country(node),
-                      if (byCondition) l.proxyExclusionsConditions,
-                    ].where((s) => s.isNotEmpty).join(' · '),
-                  ),
-                  value: _serverIds.contains(_identityByTag[node.tag]),
-                  onChanged: (selected) => setState(() {
-                    if (selected == true) {
-                      _tags.add(node.tag);
-                      _serverIds.add(_identityByTag[node.tag]!);
-                    } else {
-                      _tags.remove(node.tag);
-                      _serverIds.remove(_identityByTag[node.tag]);
+                  subtitle: group && !rowState.matchesCondition
+                      ? null
+                      : Text(
+                          [
+                            if (!group) node.type.toUpperCase(),
+                            _country(node),
+                            if (rowState.matchesCondition)
+                              l.proxyExclusionsConditions,
+                          ].where((s) => s.isNotEmpty).join(' · '),
+                        ),
+                  tristate: group,
+                  value: selectedCount == 0
+                      ? false
+                      : selectedCount == members.length
+                      ? true
+                      : null,
+                  onChanged: (_) => _editRules(() {
+                    for (final member in members) {
+                      final identity = _identityByTag[member.tag];
+                      if (identity == null) continue;
+                      if (selectedCount < members.length) {
+                        _tags.add(member.tag);
+                        _serverIds.add(identity);
+                      } else {
+                        _tags.remove(member.tag);
+                        _serverIds.remove(identity);
+                      }
                     }
                   }),
                 );
@@ -387,7 +454,15 @@ class _ProxyExclusionsPageState extends State<ProxyExclusionsPage> {
         minimum: const EdgeInsets.all(16),
         child: FilledButton(
           key: const Key('proxy-exclusions-apply'),
-          onPressed: () => Navigator.pop(context, rules),
+          onPressed: () => Navigator.pop(
+            context,
+            ProxyExclusionRules(
+              excludedTags: _tags,
+              excludedServerIds: _serverIds,
+              legacyTagsBound: true,
+              conditions: _conditions,
+            ),
+          ),
           child: Text(l.proxyListApply),
         ),
       ),

@@ -14,6 +14,44 @@ final _routeZipFixture = base64Decode(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('rate-limited release API falls back to the public release tag', () async {
+    await _withIsolatedRouteStorage(() async {
+      final service = RussiaRouteDataService.instance;
+      final requests = <Uri>[];
+      await HttpOverrides.runZoned(
+        () async {
+          final check = await service.checkForUpdate();
+          expect(check.latestTag, '202611211010');
+          expect(
+            check.status.latestReleasePublishedAt,
+            DateTime.utc(2026, 11, 21, 10, 10),
+          );
+          final updated = await service.ensureUpdated(
+            force: true,
+            bundles: {RussiaRouteBundle.runetFreedom},
+          );
+          expect(updated.releaseTag, check.latestTag);
+          expect(
+            updated.bundleStatus(RussiaRouteBundle.runetFreedom).updateFailed,
+            isFalse,
+          );
+          expect(
+            requests.map((uri) => uri.path),
+            contains(
+              '/runetfreedom/russia-v2ray-rules-dat/releases/download/202611211010/sing-box.zip',
+            ),
+          );
+        },
+        createHttpClient: (_) => _RouteFixtureHttpClient(
+          {},
+          requests: requests,
+          runetArchiveBytes: _routeZipFixture,
+          rateLimitReleaseApi: true,
+        ),
+      );
+    });
+  });
+
   test(
     'checks the release and updates all bundles as a single operation',
     () async {
@@ -973,6 +1011,7 @@ class _RouteFixtureHttpClient implements HttpClient {
     this.runetArchiveBytes,
     this.runetTag = '202611211010',
     this.runetSha256,
+    this.rateLimitReleaseApi = false,
   });
   final Map<String, String> categories;
   final bool notModified;
@@ -982,6 +1021,7 @@ class _RouteFixtureHttpClient implements HttpClient {
   final List<int>? runetArchiveBytes;
   final String runetTag;
   final String? runetSha256;
+  final bool rateLimitReleaseApi;
 
   @override
   Future<HttpClientRequest> getUrl(Uri url) async {
@@ -990,6 +1030,9 @@ class _RouteFixtureHttpClient implements HttpClient {
         runetArchiveBytes ??
         (runetArchive == null ? null : utf8.encode(runetArchive!));
     if (url.host == 'api.github.com') {
+      if (rateLimitReleaseApi) {
+        return _RouteFixtureRequest('', HttpStatus.forbidden);
+      }
       return archive == null
           ? _RouteFixtureRequest('', HttpStatus.notFound)
           : _RouteFixtureRequest(
@@ -1008,6 +1051,22 @@ class _RouteFixtureHttpClient implements HttpClient {
               }),
               HttpStatus.ok,
             );
+    }
+    if (url.host == 'github.com' && rateLimitReleaseApi) {
+      const releasePath = '/runetfreedom/russia-v2ray-rules-dat/releases';
+      if (url.path == '$releasePath/latest') {
+        return _RouteFixtureRequest(
+          '',
+          HttpStatus.found,
+          location: '$releasePath/tag/$runetTag',
+        );
+      }
+      if (url.path == '$releasePath/tag/$runetTag') {
+        return _RouteFixtureRequest('', HttpStatus.ok);
+      }
+      if (url.path == '$releasePath/download/$runetTag/sing-box.zip') {
+        return _RouteFixtureRequest('', HttpStatus.ok, bytes: archive);
+      }
     }
     if (url.host == 'fixture.invalid' && archive != null) {
       return _RouteFixtureRequest('', HttpStatus.ok, bytes: archive);
@@ -1036,10 +1095,11 @@ class _RouteFixtureHttpClient implements HttpClient {
 }
 
 class _RouteFixtureRequest implements HttpClientRequest {
-  _RouteFixtureRequest(this.content, this.status, {this.bytes});
+  _RouteFixtureRequest(this.content, this.status, {this.bytes, this.location});
   final String content;
   final int status;
   final List<int>? bytes;
+  final String? location;
   @override
   final _RouteFixtureHeaders headers = _RouteFixtureHeaders();
   @override
@@ -1053,6 +1113,7 @@ class _RouteFixtureRequest implements HttpClientRequest {
     return _RouteFixtureResponse(
       status == HttpStatus.notModified ? [] : bytes ?? utf8.encode(content),
       status,
+      location,
     );
   }
 
@@ -1062,7 +1123,9 @@ class _RouteFixtureRequest implements HttpClientRequest {
 
 class _RouteFixtureResponse extends Stream<List<int>>
     implements HttpClientResponse {
-  _RouteFixtureResponse(this.bytes, this.statusCode);
+  _RouteFixtureResponse(this.bytes, this.statusCode, String? location) {
+    if (location != null) headers.set(HttpHeaders.locationHeader, location);
+  }
   final List<int> bytes;
   @override
   final int statusCode;
@@ -1092,6 +1155,9 @@ class _RouteFixtureHeaders implements HttpHeaders {
   void set(String name, Object value, {bool preserveHeaderCase = false}) {
     values[name] = value;
   }
+
+  @override
+  String? value(String name) => values[name]?.toString();
 
   @override
   void forEach(void Function(String, List<String>) action) =>

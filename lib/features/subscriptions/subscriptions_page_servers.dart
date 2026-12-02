@@ -13,7 +13,8 @@ class _SubscriptionServersPage extends StatefulWidget {
 
   final String subscriptionName;
   final List<Outbound> outbounds;
-  final Future<void> Function(String tag) onShare;
+  final Future<void> Function(String tag, {VoidCallback? onOpenMembers})
+  onShare;
   final SubscriptionServerCatalog catalog;
   final bool showGroupMembers;
   final String? groupTag;
@@ -43,16 +44,24 @@ class _SubscriptionServersPageState extends State<_SubscriptionServersPage> {
       widget.groupTag == null ? widget.catalog.roots : widget.outbounds;
 
   void _open(Outbound node) {
-    if (!SubscriptionServerCatalog.isGroup(node)) {
-      unawaited(widget.onShare(node.tag));
-      return;
-    }
-    if (!widget.showGroupMembers) return;
     final ancestors = {
       ...widget.ancestorTags,
       if (widget.groupTag != null) widget.groupTag!,
     };
-    if (ancestors.contains(node.tag)) return;
+    unawaited(
+      widget.onShare(
+        node.tag,
+        onOpenMembers:
+            widget.showGroupMembers &&
+                SubscriptionServerCatalog.isGroup(node) &&
+                !ancestors.contains(node.tag)
+            ? () => _openMembers(node, ancestors)
+            : null,
+      ),
+    );
+  }
+
+  void _openMembers(Outbound node, Set<String> ancestors) {
     Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => _SubscriptionServersPage(
@@ -170,14 +179,11 @@ class _SubscriptionServersPageState extends State<_SubscriptionServersPage> {
                             key: ValueKey(outbound.tag),
                             outbound: outbound,
                             memberCount:
-                                SubscriptionServerCatalog.isGroup(outbound)
+                                widget.showGroupMembers &&
+                                    SubscriptionServerCatalog.isGroup(outbound)
                                 ? widget.catalog.memberCount(outbound.tag)
                                 : null,
-                            onTap:
-                                !widget.showGroupMembers &&
-                                    SubscriptionServerCatalog.isGroup(outbound)
-                                ? null
-                                : () => _open(outbound),
+                            onTap: () => _open(outbound),
                           );
                         },
                       ),

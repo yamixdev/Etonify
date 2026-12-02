@@ -375,6 +375,8 @@ class _OutboundRow extends StatelessWidget {
     final l10n = AppLocalizations.of(context);
     final meta = memberCount != null
         ? '${outbound.type == 'urltest' ? l10n.subscriptionGroupAutomatic : l10n.subscriptionGroupSelector} · ${l10n.outboundsCount(memberCount!)}'
+        : SubscriptionServerCatalog.isGroup(outbound)
+        ? ''
         : [
             outbound.type.toUpperCase(),
             ...[
@@ -409,15 +411,16 @@ class _OutboundRow extends StatelessWidget {
                       fontWeight: FontWeight.w600,
                     ),
                   ),
-                  const Gap(3),
-                  Text(
-                    meta,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
+                  if (meta.isNotEmpty) const Gap(3),
+                  if (meta.isNotEmpty)
+                    Text(
+                      meta,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
                     ),
-                  ),
                 ],
               ),
             ),

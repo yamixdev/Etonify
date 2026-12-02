@@ -216,6 +216,12 @@ void main() {
     await tester.pumpWidget(
       _app(
         _page(
+          proxies: [
+            _proxy(
+              'Auto',
+              children: ['Leaf'],
+            ).copyWith(protocolLabel: 'URLTest · VLESS · REALITY'),
+          ],
           select: selections.add,
           showGroupMembers: false,
           request: (serial: 1, groupTag: 'Auto'),
@@ -226,6 +232,7 @@ void main() {
     expect(expand, findsNothing);
     expect(find.text('Leaf'), findsNothing);
     expect(find.textContaining('Automatic selection'), findsNothing);
+    expect(find.text('VLESS · REALITY'), findsOneWidget);
 
     await tester.tap(find.text('Auto'));
     expect(selections, ['Auto']);

@@ -44,7 +44,7 @@ Future<Map<String, Uint8List>> extractRussiaRouteArchiveForTest(
   Uint8List bytes,
 ) async => (await _prepareRoutePackageArchiveInBackground(bytes)).files;
 
-DateTime? parseRussiaRouteVersionTimestamp(String value) {
+DateTime? parseRussiaRouteVersionTimestamp(String value, {bool utc = false}) {
   final match = RegExp(r'\d{12}').firstMatch(value.trim());
   if (match == null) return null;
   final digits = match.group(0)!;
@@ -53,7 +53,9 @@ DateTime? parseRussiaRouteVersionTimestamp(String value) {
   final day = int.parse(digits.substring(6, 8));
   final hour = int.parse(digits.substring(8, 10));
   final minute = int.parse(digits.substring(10, 12));
-  final parsed = DateTime(year, month, day, hour, minute);
+  final parsed = utc
+      ? DateTime.utc(year, month, day, hour, minute)
+      : DateTime(year, month, day, hour, minute);
   if (parsed.year != year ||
       parsed.month != month ||
       parsed.day != day ||
@@ -392,6 +394,10 @@ class RussiaRouteDataService implements RussiaRouteUpdateActivity {
   static const _domainListCommunityRawBaseUrl =
       'https://raw.githubusercontent.com/v2fly/domain-list-community/master/data';
   static const _maxDomainListCategoryBytes = 2 * 1024 * 1024;
+  static const _publicResourceRetryStatuses = {
+    HttpStatus.forbidden,
+    HttpStatus.tooManyRequests,
+  };
   static const _domainListCommunityCompilerVersion = 2;
   static const allBundles = {
     RussiaRouteBundle.runetFreedom,
@@ -1377,36 +1383,25 @@ class RussiaRouteDataService implements RussiaRouteUpdateActivity {
     final now = DateTime.now().millisecondsSinceEpoch;
     final existingPath = _compiledPath(paths, metadata, bundle);
     final categories = downloaded.categoryFiles;
-    final sortedKeys = categories.keys.toList()..sort();
-    final sourceRevision = crypto.sha256
-        .convert(
-          utf8.encode(
-            jsonEncode({for (final key in sortedKeys) key: categories[key]}),
-          ),
-        )
-        .toString();
     final currentCompiler =
         previous['compilerVersion'] == _domainListCommunityCompilerVersion;
-    final shouldRebuild =
-        !currentCompiler ||
-        shouldRebuildRussiaRouteDomainLists(
-          currentDataAvailable: previous['sourceRevision'] != null,
-          downloadedContentChanged:
-              previous['sourceRevision'] != sourceRevision,
-          compiledFilesAvailable: existingPath != null,
-        );
-    if (!shouldRebuild) {
+    final previousRevision = previous['sourceRevision'];
+    _emitProgress(RussiaRouteUpdateStage.compiling);
+    final (sourceRevision, artifact) = await compute(_prepareBundle, (
+      bundle: bundle,
+      categories: categories,
+      reusableRevision:
+          currentCompiler && existingPath != null && previousRevision is String
+          ? previousRevision
+          : null,
+    ), debugLabel: 'route-services-prepare');
+    if (artifact == null) {
       _setBundleMetadata(metadata, bundle, {
         ...previous,
         'lastUpdateCheckAtMillis': now,
         'updateFailed': false,
       });
     } else {
-      _emitProgress(RussiaRouteUpdateStage.compiling);
-      final artifact = await compute(_compileBundleArtifact, (
-        bundle: bundle,
-        categories: categories,
-      ), debugLabel: 'route-services-compile');
       if (artifact.domainCount == 0) {
         throw FormatException(
           'Routing list ${bundle.name} contains no usable entries',
@@ -1503,11 +1498,28 @@ class RussiaRouteDataService implements RussiaRouteUpdateActivity {
   }
 
   Future<_RunetFreedomReleaseAsset> _fetchLatestRunetFreedomRelease() async {
-    final bytes = await _downloadBytes(
-      Uri.parse(_latestReleaseUrl),
-      maxBytes: 1024 * 1024,
-      accept: 'application/vnd.github+json',
-    );
+    final Uint8List bytes;
+    try {
+      bytes = await _downloadBytes(
+        Uri.parse(_latestReleaseUrl),
+        maxBytes: 1024 * 1024,
+        accept: 'application/vnd.github+json',
+      );
+    } on Exception catch (error, stack) {
+      if (error is RemoteDownloadHttpException &&
+          error.statusCode >= 400 &&
+          error.statusCode < 500 &&
+          !_publicResourceRetryStatuses.contains(error.statusCode)) {
+        rethrow;
+      }
+      // Shared VPN addresses can exhaust GitHub's unauthenticated API quota.
+      // The public release redirect provides the exact tag independently.
+      try {
+        return await _fetchRunetFreedomReleaseFromRedirect();
+      } on Exception {
+        Error.throwWithStackTrace(error, stack);
+      }
+    }
     final decoded = jsonDecode(utf8.decode(bytes));
     if (decoded is! Map) {
       throw const FormatException('Invalid runetfreedom release response');
@@ -1550,6 +1562,41 @@ class RussiaRouteDataService implements RussiaRouteUpdateActivity {
     throw const FormatException('runetfreedom sing-box.zip asset not found');
   }
 
+  Future<_RunetFreedomReleaseAsset>
+  _fetchRunetFreedomReleaseFromRedirect() async {
+    final releasePage = Uri.parse('$sourceRepositoryUrl/releases/latest');
+    final response = await VpnAwareRemoteDownloader.instance.fetchBytes(
+      uri: releasePage,
+      maximumBytes: 2 * 1024 * 1024,
+      allowAppFallback: true,
+      retryableClientStatusCodes: _publicResourceRetryStatuses,
+      headers: const {
+        'Accept': 'text/html',
+        'User-Agent': 'EtonifyRouteData/1',
+      },
+    );
+    final finalUri = response.finalUri;
+    final prefix = '${Uri.parse(sourceRepositoryUrl).path}/releases/tag/';
+    if (finalUri.scheme != 'https' ||
+        finalUri.host != releasePage.host ||
+        !finalUri.path.startsWith(prefix)) {
+      throw const FormatException('Invalid RunetFreedom release redirect');
+    }
+    final tag = finalUri.path.substring(prefix.length);
+    final publishedAt = parseRussiaRouteVersionTimestamp(tag, utc: true);
+    if (publishedAt == null || !RegExp(r'^\d{12}$').hasMatch(tag)) {
+      throw const FormatException('Invalid RunetFreedom release tag');
+    }
+    return _RunetFreedomReleaseAsset(
+      tagName: tag,
+      assetUrl: Uri.parse(
+        '$sourceRepositoryUrl/releases/download/$tag/sing-box.zip',
+      ),
+      assetSizeBytes: null,
+      publishedAt: publishedAt,
+    );
+  }
+
   Future<Uint8List> _downloadBytes(
     Uri uri, {
     required int maxBytes,
@@ -1560,6 +1607,10 @@ class RussiaRouteDataService implements RussiaRouteUpdateActivity {
     final result = await VpnAwareRemoteDownloader.instance.fetchBytes(
       uri: uri,
       maximumBytes: maxBytes,
+      allowAppFallback: true,
+      retryableClientStatusCodes: accept == 'application/vnd.github+json'
+          ? const {}
+          : _publicResourceRetryStatuses,
       headers: <String, String>{
         'User-Agent': 'EtonifyRouteData/1',
         'Accept': accept,
@@ -1817,21 +1868,10 @@ class RussiaRouteDataService implements RussiaRouteUpdateActivity {
     final response = await VpnAwareRemoteDownloader.instance.fetchBytes(
       uri: uri,
       maximumBytes: _maxDomainListCategoryBytes,
+      allowAppFallback: true,
+      retryableClientStatusCodes: _publicResourceRetryStatuses,
       headers: headers,
       acceptedStatusCodes: const <int>{HttpStatus.ok, HttpStatus.notModified},
-      onRouteAttempt: (route, isFallback) {
-        if (isFallback && route == RemoteDownloadRoute.underlying) {
-          final current = progress.value;
-          if (current != null) {
-            progress.value = current.copyWith(isRetryingWithoutVpn: true);
-          } else {
-            _emitProgress(
-              RussiaRouteUpdateStage.downloadingCategories,
-              isRetryingWithoutVpn: true,
-            );
-          }
-        }
-      },
     );
     if (response.statusCode == HttpStatus.notModified) {
       return _DownloadedCategory(
@@ -2075,16 +2115,38 @@ Map<String, _CompiledRuleSetArtifact> _compileDomainListCommunityArtifacts(
   'social-services.srs': _compileSocialServicesArtifact(categoryFiles),
 };
 
-_CompiledRuleSetArtifact _compileBundleArtifact(
-  ({RussiaRouteBundle bundle, Map<String, String> categories}) inputs,
-) => switch (inputs.bundle) {
-  RussiaRouteBundle.curatedDirect => _compileCuratedDirectServicesArtifact(
-    inputs.categories,
-  ),
-  RussiaRouteBundle.ai => _compileAiServicesArtifact(inputs.categories),
-  RussiaRouteBundle.social => _compileSocialServicesArtifact(inputs.categories),
-  RussiaRouteBundle.runetFreedom => throw ArgumentError.value(inputs.bundle),
-};
+(String, _CompiledRuleSetArtifact?) _prepareBundle(
+  ({
+    RussiaRouteBundle bundle,
+    Map<String, String> categories,
+    String? reusableRevision,
+  })
+  inputs,
+) {
+  final categories = inputs.categories;
+  final keys = categories.keys.toList()..sort();
+  final revision = crypto.sha256
+      .convert(
+        utf8.encode(jsonEncode({for (final key in keys) key: categories[key]})),
+      )
+      .toString();
+  if (!shouldRebuildRussiaRouteDomainLists(
+    currentDataAvailable: inputs.reusableRevision != null,
+    downloadedContentChanged: revision != inputs.reusableRevision,
+    compiledFilesAvailable: inputs.reusableRevision != null,
+  )) {
+    return (revision, null);
+  }
+  final artifact = switch (inputs.bundle) {
+    RussiaRouteBundle.curatedDirect => _compileCuratedDirectServicesArtifact(
+      categories,
+    ),
+    RussiaRouteBundle.ai => _compileAiServicesArtifact(categories),
+    RussiaRouteBundle.social => _compileSocialServicesArtifact(categories),
+    RussiaRouteBundle.runetFreedom => throw ArgumentError.value(inputs.bundle),
+  };
+  return (revision, artifact);
+}
 
 _CompiledRuleSetArtifact _compileCuratedDirectServicesArtifact(
   Map<String, String> categoryFiles,

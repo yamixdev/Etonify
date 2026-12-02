@@ -11,6 +11,7 @@ Future<void> showProxyShareSheet(
   bool pinned = false,
   Future<bool> Function()? onTogglePin,
   VoidCallback? onOpenMembers,
+  bool profileActionsOnly = false,
 }) async {
   final openMembers = await showModalBottomSheet<bool>(
     context: context,
@@ -26,6 +27,7 @@ Future<void> showProxyShareSheet(
       pinned: pinned,
       onTogglePin: onTogglePin,
       canOpenMembers: onOpenMembers != null,
+      profileActionsOnly: profileActionsOnly,
     ),
   );
   if (openMembers == true && context.mounted) onOpenMembers?.call();
@@ -580,6 +582,7 @@ class _ProxyShareSheet extends StatefulWidget {
     this.pinned = false,
     this.onTogglePin,
     this.canOpenMembers = false,
+    this.profileActionsOnly = false,
   });
 
   final AppProxySummary proxy;
@@ -590,6 +593,7 @@ class _ProxyShareSheet extends StatefulWidget {
   final bool pinned;
   final Future<bool> Function()? onTogglePin;
   final bool canOpenMembers;
+  final bool profileActionsOnly;
 
   @override
   State<_ProxyShareSheet> createState() => _ProxyShareSheetState();
@@ -597,9 +601,17 @@ class _ProxyShareSheet extends StatefulWidget {
 
 class _ProxyShareSheetState extends State<_ProxyShareSheet> {
   late final Future<List<Subscription>>? _localLists =
-      widget.outbound != null && isConcreteSubscriptionServer(widget.outbound!)
+      !widget.profileActionsOnly &&
+          widget.outbound != null &&
+          isConcreteSubscriptionServer(widget.outbound!)
       ? SubscriptionStore.getQuickAddLocalLists()
       : null;
+  late final String? _shareLink = widget.outbound == null
+      ? null
+      : _outboundShareLink(widget.outbound!);
+  late final Map<String, dynamic>? _config =
+      widget.singboxConfig ??
+      (widget.outbound == null ? null : _singboxOutboundJson(widget.outbound!));
   bool _adding = false;
 
   Future<void> _addToLocalList(String? id) async {
@@ -648,10 +660,11 @@ class _ProxyShareSheetState extends State<_ProxyShareSheet> {
     setState(() => _adding = true);
     final applied = await toggle();
     if (!mounted) return;
-    setState(() => _adding = false);
     if (applied && ModalRoute.of(context)?.isCurrent == true) {
       Navigator.of(context).pop();
+      return;
     }
+    setState(() => _adding = false);
   }
 
   Future<void> _copy(
@@ -678,13 +691,9 @@ class _ProxyShareSheetState extends State<_ProxyShareSheet> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final bottomInset = appSystemNavigationBarInset(context);
-    final outbound = widget.outbound;
-    final shareLink = outbound == null ? null : _outboundShareLink(outbound);
+    final shareLink = _shareLink;
     final l10n = AppLocalizations.of(context);
-    final config =
-        widget.singboxConfig ??
-        (outbound == null ? null : _singboxOutboundJson(outbound));
-    final configJson = config == null ? null : _prettyJson(config);
+    final config = _config;
     final firstOutbound = (config?['outbounds'] as List?)?.firstOrNull;
     final configLabel =
         firstOutbound is Map && firstOutbound.containsKey('protocol')
@@ -693,7 +702,7 @@ class _ProxyShareSheetState extends State<_ProxyShareSheet> {
     return DraggableScrollableSheet(
       expand: false,
       initialChildSize: switch ((
-        configJson != null,
+        config != null,
         widget.onTogglePin != null,
         widget.canOpenMembers,
       )) {
@@ -733,7 +742,7 @@ class _ProxyShareSheetState extends State<_ProxyShareSheet> {
                     ),
                     const SizedBox(height: 18),
                     Text(
-                      configJson == null
+                      config == null
                           ? l10n.proxyActionsTitle
                           : l10n.shareProxyTitle,
                       style: theme.textTheme.titleLarge,
@@ -741,14 +750,14 @@ class _ProxyShareSheetState extends State<_ProxyShareSheet> {
                     const SizedBox(height: 8),
                     _ProxyShareSummary(proxy: widget.proxy),
                     const SizedBox(height: 12),
-                    if (configJson != null && widget.proxy.isGroup) ...[
+                    if (config != null && widget.proxy.isGroup) ...[
                       Text(
                         l10n.shareGroupActiveServer,
                         style: theme.textTheme.labelLarge,
                       ),
                       const SizedBox(height: 8),
                     ],
-                    if (configJson != null)
+                    if (config != null)
                       Material(
                         color: theme.colorScheme.surfaceContainerLow,
                         borderRadius: BorderRadius.circular(18),
@@ -779,7 +788,7 @@ class _ProxyShareSheetState extends State<_ProxyShareSheet> {
                               icon: FluentIcons.clipboard_code_24_regular,
                               onTap: () => _copy(
                                 context,
-                                value: configJson,
+                                value: _prettyJson(config),
                                 label: configLabel,
                               ),
                             ),
@@ -788,9 +797,7 @@ class _ProxyShareSheetState extends State<_ProxyShareSheet> {
                       ),
                     if (widget.onTogglePin != null || widget.canOpenMembers)
                       Padding(
-                        padding: EdgeInsets.only(
-                          top: configJson == null ? 0 : 12,
-                        ),
+                        padding: EdgeInsets.only(top: config == null ? 0 : 12),
                         child: Material(
                           color: theme.colorScheme.surfaceContainerLow,
                           borderRadius: BorderRadius.circular(18),

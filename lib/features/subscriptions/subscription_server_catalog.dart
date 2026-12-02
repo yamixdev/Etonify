@@ -163,15 +163,15 @@ class SubscriptionServerCatalog {
   ];
 
   int memberCount(String tag) {
-    return _memberCounts.putIfAbsent(tag, () => _countLeaves([tag]));
+    return _memberCounts.putIfAbsent(tag, () => memberServerTags(tag).length);
   }
 
   late final int visibleProxyCount;
 
-  int _countLeaves(Iterable<String> tags) {
+  Set<String> memberServerTags(String tag, {bool includeFallbacks = false}) {
     final leaves = <String>{};
     final seen = <String>{};
-    final pending = [...tags];
+    final pending = [tag];
     while (pending.isNotEmpty) {
       final next = pending.removeLast();
       if (!seen.add(next)) continue;
@@ -179,11 +179,12 @@ class SubscriptionServerCatalog {
       if (node == null) continue;
       if (isGroup(node)) {
         pending.addAll(_children[next] ?? const []);
+        if (includeFallbacks) pending.addAll(_fallbacks[next] ?? const []);
       } else if (_isProxyLeaf(node)) {
         leaves.add(next);
       }
     }
-    return leaves.length;
+    return leaves;
   }
 
   String searchText(Outbound node) {

@@ -100,7 +100,11 @@ class _RoutingRuleFilesPageState extends State<RoutingRuleFilesPage> {
     final wasBusy = _busy;
     setState(() {
       final progress = service.progress.value;
-      if (progress != null || !_refreshingHere) _progress = progress;
+      if (!_refreshingHere ||
+          (progress != null &&
+              progress.stage != RussiaRouteUpdateStage.complete)) {
+        _progress = progress;
+      }
       _busy = _refreshingHere || service.isUpdating;
       if (wasBusy && !_busy) {
         _status = widget.currentStatus;
@@ -203,6 +207,9 @@ class _RoutingRuleFilesPageState extends State<RoutingRuleFilesPage> {
   String _progressText(AppLocalizations l10n) {
     final progress = _progress;
     if (progress == null) return l10n.russiaRoutesPreparingHint;
+    if (_isUpdatingCategories(progress.stage)) {
+      return l10n.russiaRoutesPreparingHint;
+    }
     final isRetrying = progress.isRetryingWithoutVpn;
     if (progress.totalBytes > 0) {
       final text = l10n.russiaRoutesDownloadProgress(
@@ -300,13 +307,7 @@ class _RoutingRuleFilesPageState extends State<RoutingRuleFilesPage> {
                   ),
                   title: Text(
                     _busy
-                        ? _stageLabel(
-                            l10n,
-                            stage == RussiaRouteUpdateStage.complete &&
-                                    _refreshingHere
-                                ? RussiaRouteUpdateStage.activating
-                                : stage,
-                          )
+                        ? _stageLabel(l10n, stage)
                         : partial
                         ? l10n.routingRuleFilesPartialTitle
                         : availableBundles == bundleCount
@@ -333,7 +334,9 @@ class _RoutingRuleFilesPageState extends State<RoutingRuleFilesPage> {
                         if (_busy) ...[
                           const Gap(10),
                           AppLinearProgressIndicator(
-                            value: _progress?.fraction,
+                            value: _isUpdatingCategories(stage)
+                                ? null
+                                : _progress?.fraction,
                           ),
                           if (_etaText(l10n) case final eta?) ...[
                             const Gap(6),
@@ -566,6 +569,10 @@ class _RoutingRuleFileTile extends StatelessWidget {
   }
 }
 
+bool _isUpdatingCategories(RussiaRouteUpdateStage? stage) =>
+    stage == RussiaRouteUpdateStage.downloadingCategories ||
+    stage == RussiaRouteUpdateStage.compiling;
+
 String _stageLabel(
   AppLocalizations l10n,
   RussiaRouteUpdateStage? stage,
@@ -577,9 +584,8 @@ String _stageLabel(
     l10n.russiaRoutesStageDownloading,
   RussiaRouteUpdateStage.verifyingPackage => l10n.russiaRoutesStageVerifying,
   RussiaRouteUpdateStage.extractingPackage => l10n.russiaRoutesStageExtracting,
-  RussiaRouteUpdateStage.downloadingCategories =>
-    l10n.russiaRoutesStageCategories,
-  RussiaRouteUpdateStage.compiling => l10n.russiaRoutesStageCompiling,
+  RussiaRouteUpdateStage.downloadingCategories ||
+  RussiaRouteUpdateStage.compiling => l10n.russiaRoutesStageCategories,
   RussiaRouteUpdateStage.activating => l10n.russiaRoutesStageActivating,
   RussiaRouteUpdateStage.complete => l10n.russiaRoutesStageComplete,
   null => l10n.russiaRoutesPreparingStatus,

@@ -345,6 +345,11 @@ void main() {
         await tester.tap(find.text('Automatic group'));
         await _pumpUi(tester);
         expect(find.text('Server 0'), findsNothing);
+        expect(find.text('sing-box outbound'), findsOneWidget);
+        expect(find.text('Pin server'), findsNothing);
+        expect(find.text('Show servers'), findsNothing);
+        await tester.binding.handlePopRoute();
+        await _pumpUi(tester);
         await tester.ensureVisible(toggle);
         await tester.pump();
         await tester.tap(toggle);
@@ -366,6 +371,8 @@ void main() {
         await tester.ensureVisible(find.text('Automatic group'));
         await tester.pump();
         await tester.tap(find.text('Automatic group'));
+        await _pumpUi(tester);
+        await tester.tap(find.text('Show servers'));
         await _pumpUi(tester);
         expect(find.text('Server 0'), findsOneWidget);
         expect(find.text('Server 299'), findsOneWidget);

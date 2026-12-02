@@ -11,6 +11,55 @@ import 'package:meow_client/data/subscription/subscription_store.dart';
 import 'package:meow_client/models/proxy_exclusion_rules.dart';
 import 'package:meow_client/models/subscription.dart';
 
+/// Waits for foreground application without polling while the UI is hidden.
+class SubscriptionApplyWait {
+  bool _foreground = true;
+  bool _disposed = false;
+  Completer<void>? _changed;
+  Timer? _retry;
+
+  void setForeground(bool foreground) {
+    if (_foreground == foreground) return;
+    _foreground = foreground;
+    _wake();
+  }
+
+  void dispose() {
+    _disposed = true;
+    _wake();
+  }
+
+  void _wake() {
+    _retry?.cancel();
+    _retry = null;
+    _changed?.complete();
+    _changed = null;
+  }
+
+  Future<bool> wait({
+    required bool Function() isBlocked,
+    required Future<void>? Function() activeOperation,
+  }) async {
+    while (!_disposed) {
+      if (!_foreground) {
+        await (_changed ??= Completer<void>()).future;
+        continue;
+      }
+      final operation = activeOperation();
+      if (operation != null) {
+        await operation;
+      } else if (isBlocked()) {
+        final changed = _changed ??= Completer<void>();
+        _retry ??= Timer(const Duration(seconds: 1), _wake);
+        await changed.future;
+      } else {
+        return true;
+      }
+    }
+    return false;
+  }
+}
+
 class SubscriptionRuntimeSelection {
   const SubscriptionRuntimeSelection({
     required this.activeSubscriptionId,

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -7,6 +8,56 @@ import 'package:meow_client/models/proxy_exclusion_rules.dart';
 import 'package:meow_client/models/subscription.dart';
 
 void main() {
+  testWidgets('subscription apply stops foreground retries while hidden', (
+    tester,
+  ) async {
+    final wait = SubscriptionApplyWait();
+    addTearDown(wait.dispose);
+    var checks = 0;
+    var blocked = true;
+    final pending = wait.wait(
+      isBlocked: () {
+        checks++;
+        return blocked;
+      },
+      activeOperation: () => null,
+    );
+    expect(checks, 1);
+    wait.setForeground(false);
+    await tester.pump(const Duration(minutes: 5));
+    expect(checks, 1);
+
+    blocked = false;
+    wait.setForeground(true);
+    await tester.pump();
+    expect(await pending, isTrue);
+    expect(checks, 2);
+  });
+
+  testWidgets('an operation finishing in background waits for resume', (
+    tester,
+  ) async {
+    final wait = SubscriptionApplyWait();
+    final download = Completer<void>();
+    var finished = false;
+    final pending = wait
+        .wait(
+          isBlocked: () => false,
+          activeOperation: () => download.isCompleted ? null : download.future,
+        )
+        .then((ready) {
+          finished = true;
+          return ready;
+        });
+    wait.setForeground(false);
+    download.complete();
+    await tester.pump(const Duration(minutes: 5));
+    expect(finished, isFalse);
+    wait.dispose();
+    await tester.pump();
+    expect(await pending, isFalse);
+  });
+
   test(
     'a three-hour interval is due at the exact deadline and after resume',
     () {
