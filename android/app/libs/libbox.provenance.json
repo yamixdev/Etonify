@@ -1,9 +1,9 @@
 {
   "artifact": "libbox.aar",
-  "sha256": "7c2edcf3fd3c4c2eef5b8b09109817a605d684f438b213ebfaf88754ebeb8e8c",
-  "source_commit": "b77f5c381d1381a5bb87594f4a8667b053e41554",
-  "source_version": "v1.15.0-alpha.10-etonify.14",
-  "etonify_version": "v1.15.0-alpha.10-etonify.14",
+  "sha256": "8307b73f995133c2b46bb1755aabc09867bd2a43f881230ac85d21da4cd4fc47",
+  "source_commit": "9da6d3ec50e64868994464a0916370def07d5575",
+  "source_version": "v1.15.0-alpha.10-etonify.15",
+  "etonify_version": "v1.15.0-alpha.10-etonify.15",
   "upstream_commit": "c992297988288565a24a6d36e2cf4d77cb835fcd",
   "go": "go version go1.27.1 linux/amd64",
   "gomobile": "v0.1.13",
