@@ -196,7 +196,7 @@ object SubscriptionRefreshJobs {
                             synchronized(this) {
                                 val name = resultName(args.getString("id"))
                                 val pending = readResult(context, name)?.metadata
-                                if (pending?.optString("token") == args.getString("token")) {
+                                if (pending != null && pending.optString("token") == args.getString("token")) {
                                     if (!args.has("time")) {
                                         AtomicFile(file(context, name)).delete()
                                     } else if (pending.optLong("time") == args.getLong("time") &&
@@ -268,7 +268,7 @@ object SubscriptionRefreshJobs {
                     if (result.has("failure")) {
                         // The old result may have been acknowledged during the download.
                         val current = previousAttempt(context, name)
-                        val failures = if (current?.optString("token") == token)
+                        val failures = if (current != null && current.optString("token") == token)
                             current.optInt("failures", 0) else 0
                         result.put("failures", (failures + 1).coerceAtMost(4))
                         SubscriptionRefreshSchedule.retainPendingSuccess(result, current)
