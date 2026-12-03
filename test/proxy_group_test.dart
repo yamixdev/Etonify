@@ -4224,7 +4224,7 @@ void main() {
     final dnsServers = (dns['servers'] as List).cast<Map<dynamic, dynamic>>();
     expect(
       dnsServers.any((server) => server['tag'] == 'dns-ru-direct'),
-      isTrue,
+      isFalse,
     );
     final dnsRules = (dns['rules'] as List).cast<Map<dynamic, dynamic>>();
     expect(dnsRules.first['action'], 'predefined');
@@ -4241,7 +4241,7 @@ void main() {
       contains(
         allOf([
           containsPair('domain_suffix', ['ru', 'su', 'рф', 'xn--p1ai']),
-          containsPair('server', 'dns-ru-direct'),
+          containsPair('server', 'dns-direct'),
         ]),
       ),
     );
@@ -4250,7 +4250,7 @@ void main() {
       contains(
         allOf([
           containsPair('rule_set', 'ru-geosite-category-ru'),
-          containsPair('server', 'dns-ru-direct'),
+          containsPair('server', 'dns-direct'),
         ]),
       ),
     );
@@ -4435,7 +4435,7 @@ void main() {
       );
       expect(
         _domainDecision(config, 'dns', 'allowed.ru', memberships),
-        'dns-ru-direct',
+        'dns-direct',
       );
     });
 
@@ -4827,6 +4827,111 @@ void main() {
     ]);
   });
 
+  group('RU routing with system DNS, FakeIP and incomplete data', () {
+    const subscription = Subscription(
+      id: 'ru-audit',
+      name: 'Routing test',
+      url: '',
+      outbounds: [
+        Outbound(
+          tag: 'proxy',
+          name: 'Proxy',
+          config: {
+            'type': 'vless',
+            'server': 'proxy.example',
+            'server_port': 443,
+            'uuid': '00000000-0000-4000-8000-000000000001',
+          },
+        ),
+      ],
+    );
+
+    test('uses the single system DNS resolver for direct RU traffic', () {
+      final config = _defaultBuilder(
+        subscription,
+        useRussiaRouteData: true,
+        dnsDirectResolver: 'device://network',
+      ).build();
+      final servers = (config['dns'] as Map)['servers'] as List;
+      expect(servers.singleWhere((server) => server['tag'] == 'dns-direct'), {
+        'type': 'local',
+        'tag': 'dns-direct',
+      });
+      expect(
+        _domainDecision(config, 'dns', 'service.example.ru', {}),
+        'dns-direct',
+      );
+    });
+
+    test('returns real answers for GeoIP before the FakeIP fallback', () {
+      final config = _defaultBuilder(
+        subscription,
+        useRussiaRouteData: true,
+        vpnInboundEnabled: true,
+        vpnEnableIpv6: true,
+        experimentalFakeIpEnabled: true,
+      ).build();
+      final rules = (config['dns'] as Map)['rules'] as List;
+      final fakeIndex = rules.indexWhere(
+        (rule) => rule['server'] == 'dns-fakeip',
+      );
+      expect(fakeIndex, greaterThan(1));
+      expect(rules[fakeIndex - 2], containsPair('action', 'evaluate'));
+      expect(rules[fakeIndex - 2], containsPair('server', 'dns-remote'));
+      expect(rules[fakeIndex - 2], containsPair('query_type', ['A', 'AAAA']));
+      expect(rules[fakeIndex - 1], {
+        'match_response': true,
+        'rule_set': ['ru-geoip-ru-whitelist', 'ru-geoip-ru'],
+        'action': 'respond',
+      });
+    });
+
+    test('keeps direct domain rules when only a direct list is missing', () {
+      final config = _defaultBuilder(
+        subscription,
+        useRussiaRouteData: true,
+        omitRussiaWhitelist: true,
+      ).build();
+      final route = config['route'] as Map;
+      expect(
+        (route['rule_set'] as List).map((rule) => rule['tag']),
+        isNot(contains('ru-geoip-ru-whitelist')),
+      );
+      expect(
+        _domainDecision(config, 'route', 'service.example.ru', {}),
+        'direct',
+      );
+      expect(
+        _domainDecision(config, 'dns', 'service.example.ru', {}),
+        'dns-direct',
+      );
+      expect(
+        _domainDecision(config, 'route', 'service.example.ru', {
+          'ru-geosite-ru-blocked',
+        }),
+        'select',
+      );
+    });
+
+    test('keeps traffic in VPN when a blocked-resource list is missing', () {
+      final config = _defaultBuilder(
+        subscription,
+        useRussiaRouteData: true,
+        omitRussiaBlockedIp: true,
+        vpnInboundEnabled: true,
+        experimentalFakeIpEnabled: true,
+      ).build();
+      expect(
+        _domainDecision(config, 'route', 'service.example.ru', {}),
+        'select',
+      );
+      expect((config['route'] as Map).containsKey('rule_set'), isFalse);
+      final dnsRules = (config['dns'] as Map)['rules'] as List;
+      expect(dnsRules.map((rule) => rule['action']), ['route']);
+      expect(dnsRules.single['server'], 'dns-fakeip');
+    });
+  });
+
   test('invalid Russia route paths do not activate route rule sets', () {
     const subscription = Subscription(
       id: 'invalid-russia',
@@ -4941,7 +5046,7 @@ void main() {
       expect(curatedIndex, greaterThan(blockedIndex));
       expect(
         _domainDecision(config, 'dns', 'example.xn--p1ai', {}),
-        'dns-ru-direct',
+        'dns-direct',
       );
       expect(
         _domainDecision(config, 'route', 'example.xn--p1ai', {}),
@@ -5342,7 +5447,7 @@ void main() {
     );
   });
 
-  test('Russia routes use configured direct RU DNS resolver', () {
+  test('Russia routes use the configured shared direct DNS resolver', () {
     const subscription = Subscription(
       id: 'ru-dns-sub',
       name: 'RU DNS',
@@ -5365,13 +5470,13 @@ void main() {
     final config = _defaultBuilder(
       subscription,
       useRussiaRouteData: true,
-      russiaDnsDirectResolver: '77.88.8.1',
+      dnsDirectResolver: '77.88.8.1',
     ).build();
 
     final servers = ((config['dns'] as Map)['servers'] as List)
         .cast<Map<String, dynamic>>();
     final ruDirect = servers.firstWhere(
-      (server) => server['tag'] == 'dns-ru-direct',
+      (server) => server['tag'] == 'dns-direct',
     );
     expect(ruDirect['type'], 'udp');
     expect(ruDirect['server'], '77.88.8.1');
@@ -5650,6 +5755,8 @@ SingboxConfigBuilder _defaultBuilder(
   Subscription subscription, {
   String selectedProxyTag = '',
   bool useRussiaRouteData = false,
+  bool omitRussiaWhitelist = false,
+  bool omitRussiaBlockedIp = false,
   TrafficRulePreset trafficRulePreset = TrafficRulePreset.none,
   List<TrafficRuleOverride> trafficRuleOverrides = const [],
   bool markAllServersRussia = false,
@@ -5680,7 +5787,6 @@ SingboxConfigBuilder _defaultBuilder(
   String dnsProxyResolver = 'https://dns.cloudflare.com/dns-query',
   bool dnsSecureOnly = false,
   bool dnsDirectThroughProxy = false,
-  String russiaDnsDirectResolver = defaultRussiaDnsDirectResolver,
   String? russiaAiServicesPath,
   String? russiaSocialServicesPath,
   LibboxCapabilities capabilities = LibboxCapabilities.bundledLegacy,
@@ -5702,7 +5808,6 @@ SingboxConfigBuilder _defaultBuilder(
     dnsProxyResolver: dnsProxyResolver,
     dnsSecureOnly: dnsSecureOnly,
     dnsDirectThroughProxy: dnsDirectThroughProxy,
-    russiaDnsDirectResolver: russiaDnsDirectResolver,
     urlTestUrl: urlTestUrl,
     urlTestIntervalSeconds: urlTestIntervalSeconds,
     urlTestTimeoutSeconds: urlTestTimeoutSeconds,
@@ -5723,10 +5828,10 @@ SingboxConfigBuilder _defaultBuilder(
     russiaGeositeCategoryRuPath: useRussiaRouteData
         ? _russiaRuleSetPath('geosite-category-ru.srs')
         : null,
-    russiaGeoipRuBlockedPath: useRussiaRouteData
+    russiaGeoipRuBlockedPath: useRussiaRouteData && !omitRussiaBlockedIp
         ? _russiaRuleSetPath('geoip-ru-blocked.srs')
         : null,
-    russiaGeoipRuWhitelistPath: useRussiaRouteData
+    russiaGeoipRuWhitelistPath: useRussiaRouteData && !omitRussiaWhitelist
         ? _russiaRuleSetPath('geoip-ru-whitelist.srs')
         : null,
     russiaGeoipRuPath: useRussiaRouteData

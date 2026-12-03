@@ -276,10 +276,8 @@ void main() {
           home: TrafficRulesPage(
             currentPreset: TrafficRulePreset.none,
             currentStatus: const RussiaRouteDataStatus.unavailable(),
-            currentRussiaDnsDirectResolver: 'udp://77.88.8.8',
             onPrepareRuleData: (_) => preparation.future,
             onPresetChanged: selected.add,
-            onRussiaDnsDirectResolverChanged: (_) {},
           ),
         ),
       );
@@ -302,6 +300,39 @@ void main() {
       expect(tester.widget<Switch>(find.byType(Switch)).onChanged, isNotNull);
     },
   );
+
+  testWidgets('a selected RU preset shows incomplete data and can retry', (
+    tester,
+  ) async {
+    var prepares = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('ru'),
+        localizationsDelegates: appLocalizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: TrafficRulesPage(
+          currentPreset: TrafficRulePreset.russianServicesDirect,
+          currentStatus: const RussiaRouteDataStatus.unavailable(),
+          onPrepareRuleData: (_) async => ++prepares == 1
+              ? const RussiaRouteDataStatus.unavailable()
+              : const RussiaRouteDataStatus(
+                  available: true,
+                  sourceName: 'bundled',
+                  versionTag: 'test',
+                ),
+          onPresetChanged: (_) => fail('Repair must preserve the selection'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final unavailable = find.text('Данные правила ещё не подготовлены');
+    expect(unavailable, findsOneWidget);
+    await tester.tap(unavailable);
+    await tester.pumpAndSettle();
+    expect(prepares, 2);
+    expect(unavailable, findsNothing);
+    expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
+  });
 
   const readyFilter = AdBlockRuleSetStatus(
     available: true,
@@ -671,12 +702,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('ОПИСАНИЕ'), findsOneWidget);
-    await tester.scrollUntilVisible(
-      find.text('DNS ДЛЯ .RU БЕЗ VPN'),
-      300,
-      scrollable: find.byType(Scrollable).first,
-    );
-    expect(find.text('DNS ДЛЯ .RU БЕЗ VPN'), findsOneWidget);
+    expect(find.byType(TextField), findsNothing);
     expect(find.text('Применить правило'), findsOneWidget);
 
     await tester.scrollUntilVisible(
@@ -795,7 +821,6 @@ Future<AppSettingsController> _pumpPage(
     ..blockLeaks = true
     ..adBlockEnabled = adBlockEnabled
     ..trafficRulePreset = currentPreset
-    ..russiaDnsDirectResolver = 'udp://77.88.8.8'
     ..bypassLocalNetwork = true
     ..vpnInboundEnabled = true
     ..splitRoutingMode = splitRoutingMode
@@ -812,7 +837,6 @@ Future<AppSettingsController> _pumpPage(
     refreshRoutingRuleData: () async => routeStatus,
     setTrafficRulePreset: (_) {},
     prepareTrafficRuleData: (_) async => routeStatus,
-    setRussiaDnsDirectResolver: (_) {},
     setBypassLocalNetwork: (_) {},
     setSplitRoutingMode: (_) {},
     setSplitRoutingPackages: onSplitRoutingPackagesChanged ?? (_) {},

@@ -159,6 +159,20 @@ void main() {
       remember('a', [
         {'tag': 'a', 'time': 200, 'delay': 67},
       ]);
+      remember('b', [
+        {'tag': 'a', 'time': 0, 'delay': 0, 'status': 'cleared'},
+      ]);
+      expect(
+        (pending.take(7, networkGeneration: 12)?.groups.single
+            as Map<Object?, Object?>)['items'],
+        [
+          {'tag': 'a', 'time': 0, 'delay': 0, 'status': 'cleared'},
+        ],
+      );
+
+      remember('a', [
+        {'tag': 'a', 'time': 200, 'delay': 67},
+      ]);
       remember('b', [], generation: 13, incremental: false);
       expect(
         (pending.take(7, networkGeneration: 13)?.groups.single

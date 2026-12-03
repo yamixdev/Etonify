@@ -16,7 +16,6 @@ typedef RefreshRoutingRuleDataCommand =
 typedef SetTrafficRulePresetCommand = void Function(TrafficRulePreset value);
 typedef PrepareTrafficRuleDataCommand =
     Future<RussiaRouteDataStatus> Function(TrafficRulePreset preset);
-typedef SetRussiaDnsDirectResolverCommand = void Function(String value);
 typedef SetBypassLocalNetworkCommand = void Function(bool value);
 typedef SetSplitRoutingModeCommand = void Function(SplitRoutingMode value);
 typedef SetSplitRoutingPackagesCommand = void Function(List<String> value);
@@ -62,7 +61,6 @@ class AppSettingsCommands {
   ValueChanged<List<TrafficRuleOverride>>? _setTrafficRuleOverrides;
   Future<TrafficRoutePreview> Function(String)? _inspectTrafficRoute;
   PrepareTrafficRuleDataCommand? _prepareTrafficRuleData;
-  SetRussiaDnsDirectResolverCommand? _setRussiaDnsDirectResolver;
   SetBypassLocalNetworkCommand? _setBypassLocalNetwork;
   SetSplitRoutingModeCommand? _setSplitRoutingMode;
   SetSplitRoutingPackagesCommand? _setSplitRoutingPackages;
@@ -203,7 +201,6 @@ class AppSettingsCommands {
       _refreshRoutingRuleData != null &&
       _setTrafficRulePreset != null &&
       _prepareTrafficRuleData != null &&
-      _setRussiaDnsDirectResolver != null &&
       _setBypassLocalNetwork != null &&
       _setSplitRoutingMode != null &&
       _setSplitRoutingPackages != null &&
@@ -217,7 +214,6 @@ class AppSettingsCommands {
     required RefreshRoutingRuleDataCommand refreshRoutingRuleData,
     required SetTrafficRulePresetCommand setTrafficRulePreset,
     required PrepareTrafficRuleDataCommand prepareTrafficRuleData,
-    required SetRussiaDnsDirectResolverCommand setRussiaDnsDirectResolver,
     required SetBypassLocalNetworkCommand setBypassLocalNetwork,
     required SetSplitRoutingModeCommand setSplitRoutingMode,
     required SetSplitRoutingPackagesCommand setSplitRoutingPackages,
@@ -235,7 +231,6 @@ class AppSettingsCommands {
     _setTrafficRuleOverrides = setTrafficRuleOverrides;
     _inspectTrafficRoute = inspectTrafficRoute;
     _prepareTrafficRuleData = prepareTrafficRuleData;
-    _setRussiaDnsDirectResolver = setRussiaDnsDirectResolver;
     _setBypassLocalNetwork = setBypassLocalNetwork;
     _setSplitRoutingMode = setSplitRoutingMode;
     _setSplitRoutingPackages = setSplitRoutingPackages;
@@ -253,7 +248,6 @@ class AppSettingsCommands {
     _setTrafficRuleOverrides = null;
     _inspectTrafficRoute = null;
     _prepareTrafficRuleData = null;
-    _setRussiaDnsDirectResolver = null;
     _setBypassLocalNetwork = null;
     _setSplitRoutingMode = null;
     _setSplitRoutingPackages = null;
@@ -307,9 +301,6 @@ class AppSettingsCommands {
     }
     return await command(preset);
   }
-
-  void setRussiaDnsDirectResolver(String value) =>
-      _setRussiaDnsDirectResolver?.call(value);
 
   void setBypassLocalNetwork(bool value) => _setBypassLocalNetwork?.call(value);
 

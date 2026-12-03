@@ -162,15 +162,11 @@ class CoreConfigMigration {
   static _StepResult _migrateSchema1To2(AppSettingsState state) {
     final direct = _normalizedDns(
       state.dnsDirectResolver,
-      fallback: 'udp://1.1.1.1',
+      fallback: defaultDnsDirectResolver,
     );
     final proxy = _normalizedDns(
       state.dnsProxyResolver,
       fallback: 'https://dns.cloudflare.com/dns-query',
-    );
-    final russia = _normalizedDns(
-      state.russiaDnsDirectResolver,
-      fallback: defaultRussiaDnsDirectResolver,
     );
     final urlTest = state.urlTestUrl.trim().isEmpty
         ? defaultUrlTestUrl
@@ -183,12 +179,6 @@ class CoreConfigMigration {
       direct,
     );
     _recordChange(changes, 'dns_proxy_resolver', state.dnsProxyResolver, proxy);
-    _recordChange(
-      changes,
-      'russia_dns_direct_resolver',
-      state.russiaDnsDirectResolver,
-      russia,
-    );
     _recordChange(changes, 'url_test_url', state.urlTestUrl, urlTest);
     final interval = state.urlTestIntervalSeconds <= 0
         ? 1800
@@ -230,7 +220,6 @@ class CoreConfigMigration {
         coreConfigSchemaVersion: 2,
         dnsDirectResolver: direct,
         dnsProxyResolver: proxy,
-        russiaDnsDirectResolver: russia,
         urlTestUrl: urlTest,
         urlTestIntervalSeconds: interval,
         urlTestTimeoutSeconds: timeout,

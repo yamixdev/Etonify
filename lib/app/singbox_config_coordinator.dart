@@ -156,7 +156,6 @@ class SingboxConfigCoordinatorSnapshot {
     required this.dnsProxyResolver,
     this.dnsSecureOnly = false,
     this.dnsDirectThroughProxy = false,
-    required this.russiaDnsDirectResolver,
     required this.urlTestUrl,
     required this.urlTestIntervalSeconds,
     required this.urlTestTimeoutSeconds,
@@ -217,7 +216,6 @@ class SingboxConfigCoordinatorSnapshot {
   final String dnsProxyResolver;
   final bool dnsSecureOnly;
   final bool dnsDirectThroughProxy;
-  final String russiaDnsDirectResolver;
   final String urlTestUrl;
   final int urlTestIntervalSeconds;
   final int urlTestTimeoutSeconds;
@@ -1463,7 +1461,6 @@ class SingboxConfigCoordinator {
       dnsProxyResolver: snapshot.dnsProxyResolver,
       dnsSecureOnly: snapshot.dnsSecureOnly,
       dnsDirectThroughProxy: snapshot.dnsDirectThroughProxy,
-      russiaDnsDirectResolver: snapshot.russiaDnsDirectResolver,
       urlTestUrl: snapshot.urlTestUrl,
       urlTestIntervalSeconds: snapshot.urlTestIntervalSeconds,
       urlTestTimeoutSeconds: snapshot.urlTestTimeoutSeconds,

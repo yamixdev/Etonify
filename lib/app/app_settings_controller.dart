@@ -161,13 +161,12 @@ class AppSettingsController {
   int proxyMixedPort = 1080;
   String proxyUsername = defaultProxyUsername;
   String proxyPassword = '';
-  String dnsDirectPreset = 'cloudflare';
-  String dnsDirectResolver = 'udp://1.1.1.1';
+  String dnsDirectPreset = defaultDnsDirectPreset;
+  String dnsDirectResolver = defaultDnsDirectResolver;
   String dnsProxyPreset = 'cloudflare';
   String dnsProxyResolver = 'https://dns.cloudflare.com/dns-query';
   bool dnsSecureOnly = false;
   bool dnsDirectThroughProxy = false;
-  String russiaDnsDirectResolver = defaultRussiaDnsDirectResolver;
   String urlTestUrl = defaultUrlTestUrl;
   int urlTestIntervalSeconds = appSettingsStandardUrlTestIntervalSeconds;
   int urlTestTimeoutSeconds = appSettingsDefaultUrlTestTimeoutSeconds;
@@ -274,7 +273,6 @@ class AppSettingsController {
       dnsProxyResolver: dnsProxyResolver,
       dnsSecureOnly: dnsSecureOnly,
       dnsDirectThroughProxy: dnsDirectThroughProxy,
-      russiaDnsDirectResolver: russiaDnsDirectResolver,
       urlTestUrl: urlTestUrl,
       urlTestIntervalSeconds: urlTestIntervalSeconds,
       urlTestTimeoutSeconds: urlTestTimeoutSeconds,
@@ -374,9 +372,6 @@ class AppSettingsController {
     dnsProxyResolver = state.dnsProxyResolver;
     dnsSecureOnly = state.dnsSecureOnly;
     dnsDirectThroughProxy = state.dnsDirectThroughProxy;
-    russiaDnsDirectResolver = normalizedRussiaDnsDirectResolver(
-      state.russiaDnsDirectResolver,
-    );
     _enforceSecureDnsResolvers();
     urlTestUrl = normalizedUrlTestUrl(state.urlTestUrl);
     urlTestIntervalSeconds = state.urlTestIntervalSeconds;
@@ -755,7 +750,9 @@ class AppSettingsController {
       return const AppSettingsChange.none();
     }
     final normalized = dnsSecureOnly && !isEncryptedDnsResolver(requested)
-        ? defaultSecureDnsDirectResolver
+        ? (requested == defaultDnsDirectResolver
+              ? yandexDohResolver
+              : defaultSecureDnsDirectResolver)
         : requested;
     if (dnsDirectResolver == normalized) {
       return const AppSettingsChange.none();
@@ -835,18 +832,6 @@ class AppSettingsController {
     return const AppSettingsChange(
       changed: true,
       configReason: 'direct DNS detour changed',
-    );
-  }
-
-  AppSettingsChange setRussiaDnsDirectResolver(String value) {
-    final normalized = normalizedRussiaDnsDirectResolver(value);
-    if (russiaDnsDirectResolver == normalized) {
-      return const AppSettingsChange.none();
-    }
-    russiaDnsDirectResolver = normalized;
-    return const AppSettingsChange(
-      changed: true,
-      configReason: 'russia dns direct resolver changed',
     );
   }
 
@@ -1230,6 +1215,8 @@ class AppSettingsController {
   void syncDnsPresetValue({required bool isDirect}) {
     const directPresets = {
       'device': 'device://network',
+      defaultDnsDirectPreset: defaultDnsDirectResolver,
+      'yandex_doh': yandexDohResolver,
       'cloudflare': 'udp://1.1.1.1',
       'cloudflare_dot': defaultSecureDnsDirectResolver,
       'cloudflare_doh': 'https://dns.cloudflare.com/dns-query',
@@ -1262,17 +1249,17 @@ class AppSettingsController {
     if (!isEncryptedDnsResolver(dnsDirectResolver) ||
         dnsDirectPreset == 'device' ||
         dnsDirectPreset == 'cloudflare') {
-      dnsDirectPreset = 'cloudflare_dot';
-      dnsDirectResolver = defaultSecureDnsDirectResolver;
+      final useYandex = dnsDirectResolver == defaultDnsDirectResolver;
+      dnsDirectPreset = useYandex ? 'yandex_doh' : 'cloudflare_dot';
+      dnsDirectResolver = useYandex
+          ? yandexDohResolver
+          : defaultSecureDnsDirectResolver;
     }
     if (!isEncryptedDnsResolver(dnsProxyResolver) ||
         dnsProxyPreset == 'device' ||
         dnsProxyPreset == 'cloudflare') {
       dnsProxyPreset = 'cloudflare_doh';
       dnsProxyResolver = defaultSecureDnsProxyResolver;
-    }
-    if (!isEncryptedDnsResolver(russiaDnsDirectResolver)) {
-      russiaDnsDirectResolver = defaultSecureDnsDirectResolver;
     }
   }
 
@@ -1292,10 +1279,5 @@ class AppSettingsController {
   static String normalizedUrlTestUrl(String value) {
     final normalized = value.trim();
     return normalized.isEmpty ? defaultUrlTestUrl : normalized;
-  }
-
-  static String normalizedRussiaDnsDirectResolver(String value) {
-    final normalized = normalizeDnsResolverInput(value);
-    return normalized.isEmpty ? defaultRussiaDnsDirectResolver : normalized;
   }
 }

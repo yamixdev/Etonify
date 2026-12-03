@@ -1048,13 +1048,23 @@ internal class MeowForegroundNotification(
                 val tag = presentation.urlTestRequest?.targetOutboundTag
                 val history = latencyHistory.lastOrNull { it["tag"] == tag }
                 val delay = (history?.get("delay") as? Long)?.takeIf { it > 0L }
-                val unavailable = history?.get("status") == "unavailable"
+                val status = history?.get("status")
                 val seconds = history?.get("time") as? Long ?: 0L
                 val time = seconds * 1_000L
                 val actionStartedAt = latencyActionContext?.startedAtMillis?.takeIf { latencyActionInFlight } ?: 0L
                 // A group snapshot describes the selected leaf and its history
                 // together. Use it for display without completing a URLTest.
-                if ((delay != null || unavailable) && seconds >= historyNotBeforeSeconds &&
+                if (status == "cleared" && tag != null) {
+                    SingboxController.clearCachedNotificationLatency(tag, runtime, network, seconds)
+                    if (seconds <= 0L || displayedMeasurementMillis / 1_000L <= seconds) {
+                        displayedMeasurementMillis = 0L
+                        if (presentation.latencyMillis != null) {
+                            presentation = presentation.copy(latencyMillis = null)
+                            persistPresentation(presentation)
+                            refreshLocked()
+                        }
+                    }
+                } else if ((delay != null || status == "unavailable") && seconds >= historyNotBeforeSeconds &&
                     time > maxOf(displayedMeasurementMillis, actionStartedAt)
                 ) {
                     displayedMeasurementMillis = time

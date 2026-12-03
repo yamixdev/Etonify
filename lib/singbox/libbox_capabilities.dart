@@ -20,6 +20,7 @@ class LibboxCapabilities {
     this.supportsOutboundHttpFetch = false,
     this.supportsProviderProfiles = false,
     this.supportsProviderBalancerCosts = false,
+    this.supportsXrayTcpFragment = false,
     required this.supportsMixedRoutingOutbound,
     required this.supportsUrlTestTimeout,
     required this.supportsUrlTestConcurrency,
@@ -249,6 +250,7 @@ class LibboxCapabilities {
         json,
         'supports_provider_balancer_costs',
       ),
+      supportsXrayTcpFragment: _readBool(json, 'supports_xray_tcp_fragment'),
       supportsCloseConnections: _readBool(json, 'supports_close_connections'),
       supportsRealitySpiderX: _readBool(json, 'supports_reality_spider_x'),
       supportsXHttp: _readBool(json, 'supports_xhttp'),
@@ -312,6 +314,7 @@ class LibboxCapabilities {
   final bool supportsOutboundHttpFetch;
   final bool supportsProviderProfiles;
   final bool supportsProviderBalancerCosts;
+  final bool supportsXrayTcpFragment;
   final bool supportsMixedRoutingOutbound;
   final bool supportsUrlTestTimeout;
   final bool supportsUrlTestConcurrency;
@@ -429,6 +432,7 @@ class LibboxCapabilities {
       supportsOutboundHttpFetch: supportsOutboundHttpFetch,
       supportsProviderProfiles: supportsProviderProfiles,
       supportsProviderBalancerCosts: supportsProviderBalancerCosts,
+      supportsXrayTcpFragment: supportsXrayTcpFragment,
       supportsMixedRoutingOutbound: supportsMixedRoutingOutbound,
       supportsUrlTestTimeout: supportsUrlTestTimeout,
       supportsUrlTestConcurrency: supportsUrlTestConcurrency,

@@ -146,7 +146,6 @@ void main() {
       coreConfigSchemaVersion: 1,
       dnsDirectResolver: '1.1.1.1',
       dnsProxyResolver: '',
-      russiaDnsDirectResolver: '',
       urlTestUrl: '   ',
       urlTestTimeoutSeconds: 0,
       urlTestConcurrency: 99,

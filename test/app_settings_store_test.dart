@@ -428,7 +428,8 @@ void main() {
     expect(state.locationLookupLimit, 1);
     expect(state.locationLookupTimeoutSeconds, 3);
     expect(state.locationLookupConcurrency, 1);
-    expect(state.russiaDnsDirectResolver, defaultRussiaDnsDirectResolver);
+    expect(state.dnsDirectResolver, defaultDnsDirectResolver);
+    expect(state.dnsDirectPreset, defaultDnsDirectPreset);
     expect(state.memoryLimitEnabled, isFalse);
     expect(state.memoryLimitWarningDismissed, isFalse);
     expect(state.statusNotificationEnabled, isTrue);
@@ -695,26 +696,43 @@ void main() {
     },
   );
 
-  test('normalizes Russia route DNS resolver', () {
+  test('migrates the former RU resolver over the old direct default', () {
     final store = _TestSettingsStore();
 
     expect(
       store.mapState(const {
+        'dns_direct_preset': 'cloudflare',
+        'dns_direct_resolver': 'udp://1.1.1.1',
         'russia_dns_direct_resolver': 'udp://77.88.8.1',
-      }).russiaDnsDirectResolver,
+      }).dnsDirectResolver,
       'udp://77.88.8.1',
     );
     expect(
       store.mapState(const {
         'russia_dns_direct_resolver': '77.88.8.1',
-      }).russiaDnsDirectResolver,
+      }).dnsDirectResolver,
       'udp://77.88.8.1',
     );
     expect(
       store.mapState(const {
         'russia_dns_direct_resolver': 'bad resolver',
-      }).russiaDnsDirectResolver,
-      defaultRussiaDnsDirectResolver,
+      }).dnsDirectResolver,
+      defaultDnsDirectResolver,
+    );
+    expect(
+      store.mapState(const {
+        'dns_direct_preset': 'custom',
+        'dns_direct_resolver': 'https://dns.example/query',
+        'russia_dns_direct_resolver': '77.88.8.1',
+      }).dnsDirectResolver,
+      'https://dns.example/query',
+    );
+    expect(
+      store.mapState(const {
+        'dns_direct_through_proxy': '1',
+        'russia_dns_direct_resolver': 'device://network',
+      }).dnsDirectResolver,
+      defaultDnsDirectResolver,
     );
   });
 

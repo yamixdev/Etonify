@@ -3848,8 +3848,20 @@ abstract class AppLocalizations {
   /// No description provided for @dnsDirectPresetSubtitle.
   ///
   /// In en, this message translates to:
-  /// **'Recommended: udp://1.1.1.1'**
+  /// **'Default: Yandex DNS'**
   String get dnsDirectPresetSubtitle;
+
+  /// No description provided for @dnsYandexPreset.
+  ///
+  /// In en, this message translates to:
+  /// **'Yandex DNS'**
+  String get dnsYandexPreset;
+
+  /// No description provided for @dnsYandexDohPreset.
+  ///
+  /// In en, this message translates to:
+  /// **'Yandex DoH'**
+  String get dnsYandexDohPreset;
 
   /// No description provided for @dnsDirectResolverSubtitle.
   ///
@@ -6521,18 +6533,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Settings'**
   String get trafficRulesSettings;
-
-  /// No description provided for @trafficRulesRuDnsTitle.
-  ///
-  /// In en, this message translates to:
-  /// **'DNS for .RU without VPN'**
-  String get trafficRulesRuDnsTitle;
-
-  /// No description provided for @trafficRulesRuDnsSubtitle.
-  ///
-  /// In en, this message translates to:
-  /// **'Used only for Russian domains that this rule sends directly. Default: udp://77.88.8.8.'**
-  String get trafficRulesRuDnsSubtitle;
 
   /// No description provided for @trafficRulesDefaultRoute.
   ///

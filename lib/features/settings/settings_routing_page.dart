@@ -123,12 +123,8 @@ class _SettingsRoutingPageState extends ConsumerState<SettingsRoutingPage> {
               trafficRuleOverrides: liveSettings.trafficRuleOverrides,
               onTrafficRuleOverridesChanged: commands.setTrafficRuleOverrides,
               onInspectTrafficRoute: commands.inspectTrafficRoute,
-              currentRussiaDnsDirectResolver:
-                  liveSettings.russiaDnsDirectResolver,
               onPrepareRuleData: commands.prepareTrafficRuleData,
               onPresetChanged: commands.setTrafficRulePreset,
-              onRussiaDnsDirectResolverChanged:
-                  commands.setRussiaDnsDirectResolver,
             );
           },
         ),

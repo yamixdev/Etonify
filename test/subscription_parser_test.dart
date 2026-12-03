@@ -11,6 +11,98 @@ import 'package:meow_client/data/subscription/outbound_schema.dart';
 import 'package:meow_client/data/subscription/subscription_parser.dart';
 
 void main() {
+  test('imports every entry in mixed JSON subscriptions', () {
+    const uuid = '00000000-0000-4000-8000-000000000001';
+    final document = [
+      {
+        'outbounds': [
+          {
+            'type': 'trojan',
+            'tag': 'A',
+            'server': 'a.example',
+            'server_port': 443,
+            'password': 'synthetic',
+          },
+        ],
+      },
+      'vless://$uuid@b.example:443#B',
+      {
+        'remarks': 'C',
+        'outbounds': [
+          null,
+          {
+            'protocol': 'vless',
+            'tag': 'node',
+            'settings': {'address': 'c.example', 'port': 443, 'id': uuid},
+          },
+        ],
+      },
+      'socks://d.example:1080#D',
+    ];
+    for (final raw in [
+      jsonEncode(document),
+      base64Encode(utf8.encode(jsonEncode(document))),
+    ]) {
+      final parsed = SubscriptionParser.parse(raw);
+      expect(parsed.outbounds.map((node) => node['server']), [
+        'a.example',
+        'b.example',
+        'c.example',
+        'd.example',
+      ]);
+      expect(parsed.outbounds[2]['_source_scope'], 'xray-2');
+      expect(parsed.warnings, isEmpty);
+    }
+  });
+
+  test('accepts comments and case-insensitive Xray fields', () {
+    const raw = '''
+      // generated test config
+      {
+        "Remarks": "Synthetic",
+        "OUTBOUNDS": [{
+          "Protocol": "vless",
+          "Settings": {
+            # Xray accepts this comment style too
+            "Address": "node.example", "Port": 443,
+            "Id": "00000000-0000-4000-8000-000000000001"
+          },
+          /* keep URL and header values intact */
+          "StreamSettings": {
+            "Network": "ws",
+            "WsSettings": {"Path": "/literal//suffix", "Headers": {"X-Case": "https://example.test/"}}
+          }
+        }]
+      }
+    ''';
+    for (final content in [raw, base64Encode(utf8.encode(raw))]) {
+      final parsed = SubscriptionParser.parse(content);
+      final node = parsed.outbounds.single;
+      expect(node['server'], 'node.example');
+      expect(node['transport'], containsPair('path', '/literal//suffix'));
+      expect(
+        node['transport']['headers'],
+        containsPair('X-Case', 'https://example.test/'),
+      );
+    }
+  });
+
+  test('keeps URL parameters and ignores commented links', () {
+    final parsed = SubscriptionParser.parse('''
+      // socks://ignored.example:1080
+      VLESS://00000000-0000-4000-8000-000000000001@node.example:443?type=ws&path=https://example.test/header#One
+      socks://second.example:1080#Two
+    ''');
+    expect(parsed.outbounds.map((node) => node['server']), [
+      'node.example',
+      'second.example',
+    ]);
+    expect(
+      parsed.outbounds.first['transport']['path'],
+      'https://example.test/header',
+    );
+  });
+
   test('legacy Firefox 120 is accepted and normalized for libbox', () {
     final outbound = <String, dynamic>{
       'type': 'trojan',
@@ -1232,42 +1324,56 @@ void main() {
       expect(result.warnings.single, contains('Invalid Xray proxy chain tag'));
     });
 
-    test('accepts empty finalmask fields and rejects active masks', () {
-      final result = SubscriptionParser.parse(
-        jsonEncode({
-          'outbounds': [
-            outbound('empty', {'finalmask': <String, dynamic>{}}),
-            outbound('empty-lists', {
-              'finalMask': {
-                'tcp': <Object>[],
-                'udp': <Object>[],
-                'quicParams': null,
-              },
-            }),
-            outbound('masked', {
-              'finalmask': {
-                'tcp': [
-                  {'type': 'fragment'},
-                ],
-              },
-            }),
-            outbound('quic', {
-              'finalmask': {'quicParams': <String, dynamic>{}},
-            }),
-          ],
-        }),
-      );
+    test(
+      'accepts inert QUIC settings on TCP and rejects active QUIC masks',
+      () {
+        final result = SubscriptionParser.parse(
+          jsonEncode({
+            'outbounds': [
+              outbound('empty', {'finalmask': <String, dynamic>{}}),
+              outbound('empty-lists', {
+                'finalMask': {
+                  'tcp': <Object>[],
+                  'udp': <Object>[],
+                  'quicParams': null,
+                },
+              }),
+              outbound('masked', {
+                'finalmask': {
+                  'tcp': [
+                    {'type': 'fragment'},
+                  ],
+                },
+              }),
+              outbound('quic', {
+                'finalmask': {'quicParams': <String, dynamic>{}},
+              }),
+              outbound('http3', {
+                'network': 'xhttp',
+                'security': 'tls',
+                'tlsSettings': {
+                  'alpn': ['h3'],
+                },
+                'finalmask': {
+                  'quicParams': {'congestion': 'bbr'},
+                },
+              }),
+            ],
+          }),
+        );
 
-      expect(result.outbounds.map((node) => node['_name']), [
-        'empty',
-        'empty-lists',
-      ]);
-      expect(
-        result.warnings,
-        everyElement(contains('Xray finalmask is unsupported')),
-      );
-      expect(result.warnings, hasLength(2));
-    });
+        expect(result.outbounds.map((node) => node['_name']), [
+          'empty',
+          'empty-lists',
+          'quic',
+        ]);
+        expect(
+          result.warnings,
+          everyElement(contains('Xray finalmask is unsupported')),
+        );
+        expect(result.warnings, hasLength(2));
+      },
+    );
 
     test(
       'converts Xray Hysteria2 Salamander and BBR without losing authentication',

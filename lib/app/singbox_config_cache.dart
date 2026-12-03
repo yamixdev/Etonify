@@ -2,7 +2,7 @@ part of 'app_background_tasks.dart';
 
 // Bump when config generation/validation semantics change, even if the native
 // contract stays the same. Only one entry is retained, in private app storage.
-const _configCacheSchema = 9;
+const _configCacheSchema = 11;
 
 Map<String, Object?> _subscriptionConfigIdentity(Subscription subscription) => {
   'id': subscription.id,
@@ -119,7 +119,6 @@ Map<String, Object?> _configIdentity(
     'dnsProxyResolver': input.dnsProxyResolver,
     'dnsSecureOnly': input.dnsSecureOnly,
     'dnsDirectThroughProxy': input.dnsDirectThroughProxy,
-    'russiaDnsDirectResolver': input.russiaDnsDirectResolver,
     'urlTestUrl': input.urlTestUrl,
     'urlTestIntervalSeconds': input.urlTestIntervalSeconds,
     'urlTestTimeoutSeconds': input.urlTestTimeoutSeconds,
@@ -201,6 +200,7 @@ Map<String, Object?> _configIdentity(
       'supportsProviderProfiles': input.capabilities.supportsProviderProfiles,
       'supportsProviderBalancerCosts':
           input.capabilities.supportsProviderBalancerCosts,
+      'supportsXrayTcpFragment': input.capabilities.supportsXrayTcpFragment,
       'supportsCloseConnections': input.capabilities.supportsCloseConnections,
       'supportsRealitySpiderX': input.capabilities.supportsRealitySpiderX,
       'supportsXHttp': input.capabilities.supportsXHttp,

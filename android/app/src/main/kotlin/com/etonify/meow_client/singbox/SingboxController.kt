@@ -158,6 +158,15 @@ object SingboxController {
     private val notificationLatencyCache = java.util.concurrent.ConcurrentHashMap<String, NativeLatencyResult>()
     internal fun cachedNotificationLatency(tag: String, runtime: Long, network: Long, selection: Long): NativeLatencyResult? =
         notificationLatencyCache[tag]?.takeIf { it.runtime == runtime && it.network == network && it.selection == selection }
+
+    internal fun clearCachedNotificationLatency(tag: String, runtime: Long, network: Long, throughSeconds: Long) {
+        val result = notificationLatencyCache[tag] ?: return
+        if (result.runtime == runtime && result.network == network &&
+            (throughSeconds <= 0L || result.measuredAtMillis / 1_000L <= throughSeconds)
+        ) {
+            notificationLatencyCache.remove(tag, result)
+        }
+    }
     private val stopWaiterLock = Any()
     private val stopWaiters = mutableListOf<(Boolean) -> Unit>()
 

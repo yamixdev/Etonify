@@ -52,6 +52,56 @@ final _directTile = find.byKey(const ValueKey('dns-edit-direct'));
 final _proxyTile = find.byKey(const ValueKey('dns-edit-proxy'));
 
 void main() {
+  testWidgets('Yandex presets are available only in the direct DNS editor', (
+    tester,
+  ) async {
+    final controller = AppSettingsController();
+    final commands = AppSettingsCommands();
+    final container = ProviderContainer(
+      overrides: [
+        appSettingsControllerProvider.overrideWithValue(controller),
+        appSettingsCommandsProvider.overrideWithValue(commands),
+      ],
+    );
+    addTearDown(container.dispose);
+    commands.bindDnsHandlers(
+      setDnsDirectPreset: controller.setDnsDirectPreset,
+      setDnsDirectResolver: controller.setDnsDirectResolver,
+      setDnsProxyPreset: (_) {},
+      setDnsProxyResolver: (_) {},
+      setDnsSecureOnly: (_) {},
+      setDnsDirectThroughProxy: (_) {},
+    );
+    await tester.pumpWidget(
+      _dnsSettingsApp(
+        harnessKey: GlobalKey<_DnsSettingsHarnessState>(),
+        container: container,
+      ),
+    );
+    await tester.tap(_directTile);
+    await tester.pumpAndSettle();
+    expect(find.text('Yandex DNS'), findsOneWidget);
+    expect(find.text('Yandex DoH'), findsOneWidget);
+    await tester.tap(find.text('Yandex DoH'));
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(controller.dnsDirectPreset, 'yandex_doh');
+    expect(controller.dnsDirectResolver, yandexDohResolver);
+
+    await tester.tap(_directTile);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Yandex DNS'));
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(controller.dnsDirectPreset, defaultDnsDirectPreset);
+    expect(controller.dnsDirectResolver, defaultDnsDirectResolver);
+
+    await tester.tap(_proxyTile);
+    await tester.pumpAndSettle();
+    expect(find.text('Yandex DNS'), findsNothing);
+    expect(find.text('Yandex DoH'), findsNothing);
+  });
+
   testWidgets('resolver help opens inline without changing the draft', (
     tester,
   ) async {

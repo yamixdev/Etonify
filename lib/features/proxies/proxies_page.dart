@@ -12,6 +12,7 @@ import 'package:meow_client/core/formatting.dart';
 import 'package:meow_client/core/lowest_proxy_groups.dart';
 import 'package:meow_client/core/widgets/app_notice.dart';
 import 'package:meow_client/data/subscription/subscription_store.dart';
+import 'package:meow_client/data/subscription/parsers/xray_finalmask.dart';
 import 'package:meow_client/l10n/generated/app_localizations.dart';
 import 'package:meow_client/logging/app_log_store.dart';
 import 'package:meow_client/models/app_view_models.dart';

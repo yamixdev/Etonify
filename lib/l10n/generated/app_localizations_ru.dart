@@ -2120,7 +2120,13 @@ class AppLocalizationsRu extends AppLocalizations {
       'Находит IP-адреса сайтов, которые открываются через прокси. Запросы идут через выбранный прокси.';
 
   @override
-  String get dnsDirectPresetSubtitle => 'Рекомендуется udp://1.1.1.1';
+  String get dnsDirectPresetSubtitle => 'По умолчанию Яндекс DNS';
+
+  @override
+  String get dnsYandexPreset => 'Яндекс DNS';
+
+  @override
+  String get dnsYandexDohPreset => 'Яндекс DoH';
 
   @override
   String get dnsDirectResolverSubtitle => 'DNS для прямых запросов без прокси';
@@ -3676,13 +3682,6 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get trafficRulesSettings => 'Настройки';
-
-  @override
-  String get trafficRulesRuDnsTitle => 'DNS для .RU без VPN';
-
-  @override
-  String get trafficRulesRuDnsSubtitle =>
-      'Используется только для российских доменов, которые правило отправляет напрямую. По умолчанию: udp://77.88.8.8.';
 
   @override
   String get trafficRulesDefaultRoute => 'Всё остальное';

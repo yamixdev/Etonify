@@ -1247,7 +1247,6 @@ SingboxConfigCoordinatorSnapshot _snapshot({
     proxyMixedPort: 2080,
     dnsDirectResolver: 'local',
     dnsProxyResolver: 'https://dns.google/dns-query',
-    russiaDnsDirectResolver: defaultRussiaDnsDirectResolver,
     urlTestUrl: defaultUrlTestUrl,
     urlTestIntervalSeconds: 300,
     urlTestTimeoutSeconds: 5,

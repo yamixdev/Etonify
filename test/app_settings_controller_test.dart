@@ -236,7 +236,7 @@ void main() {
       expect(directChange.configReason, isNull);
       expect(proxyChange.changed, isTrue);
       expect(proxyChange.configReason, isNull);
-      expect(controller.dnsDirectResolver, 'udp://1.1.1.1');
+      expect(controller.dnsDirectResolver, defaultDnsDirectResolver);
       expect(
         controller.dnsProxyResolver,
         'https://dns.cloudflare.com/dns-query',
@@ -250,14 +250,10 @@ void main() {
     final directChange = controller.setDnsDirectResolver(' 1.1.1.1 ');
     final proxyChange = controller.setDnsProxyResolver('dns.google:5353');
 
-    expect(directChange.changed, isFalse);
+    expect(directChange.changed, isTrue);
     expect(controller.dnsDirectResolver, 'udp://1.1.1.1');
     expect(proxyChange.changed, isTrue);
     expect(controller.dnsProxyResolver, 'udp://dns.google:5353');
-    expect(
-      AppSettingsController.normalizedRussiaDnsDirectResolver('77.88.8.1'),
-      'udp://77.88.8.1',
-    );
     expect(normalizeDnsResolverInput('8.8.8.8:5353'), 'udp://8.8.8.8:5353');
     expect(
       normalizeDnsResolverInput('2606:4700:4700::1111'),
@@ -431,11 +427,10 @@ void main() {
 
     expect(change.changed, isTrue);
     expect(change.restartRuntime, isTrue);
-    expect(controller.dnsDirectPreset, 'cloudflare_dot');
-    expect(controller.dnsDirectResolver, defaultSecureDnsDirectResolver);
+    expect(controller.dnsDirectPreset, 'yandex_doh');
+    expect(controller.dnsDirectResolver, yandexDohResolver);
     expect(controller.dnsProxyPreset, 'cloudflare_doh');
     expect(controller.dnsProxyResolver, defaultSecureDnsProxyResolver);
-    expect(controller.russiaDnsDirectResolver, defaultSecureDnsDirectResolver);
 
     controller.setDnsDirectResolver('udp://8.8.8.8');
     controller.setDnsProxyResolver('device://network');

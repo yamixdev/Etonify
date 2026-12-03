@@ -3,6 +3,7 @@ import 'package:meow_client/core/base64.dart';
 import 'package:meow_client/data/subscription/import_key_normalizer.dart';
 import 'package:meow_client/data/subscription/outbound_schema.dart';
 import 'package:meow_client/data/subscription/parsers/cert_pin_utils.dart';
+import 'package:meow_client/data/subscription/parsers/xray_finalmask.dart';
 
 /// Thrown when a link names a transport the core cannot be configured with.
 ///
@@ -43,6 +44,13 @@ class LinkParser {
   static Map<String, dynamic>? tryParse(String line) {
     line = line.trim();
     if (line.isEmpty || line.startsWith('#')) return null;
+    final schemeEnd = line.indexOf('://');
+    if (schemeEnd < 0) return null;
+    final scheme = line.substring(0, schemeEnd);
+    final lowercaseScheme = scheme.toLowerCase();
+    if (scheme != lowercaseScheme) {
+      line = lowercaseScheme + line.substring(schemeEnd);
+    }
 
     try {
       if (line.startsWith('vless://')) return _parseVless(line);
@@ -113,6 +121,7 @@ class LinkParser {
     }
 
     result['_name'] = name.isNotEmpty ? name : '${uri.host}:$port';
+    _addXrayLinkFragment(result, p);
     return result;
   }
 
@@ -219,7 +228,22 @@ class LinkParser {
     if (transport != null) result['transport'] = transport;
 
     result['_name'] = name.isNotEmpty ? name : '${uri.host}:$port';
+    _addXrayLinkFragment(result, {...p, 'security': security});
     return result;
+  }
+
+  static void _addXrayLinkFragment(
+    Map<String, dynamic> result,
+    Map<String, String> query,
+  ) {
+    final network = (query['type'] ?? query['net'] ?? query['network'] ?? 'tcp')
+        .trim()
+        .toLowerCase();
+    final fragment = parseXrayLinkFragment(
+      query,
+      network: network.isEmpty ? 'tcp' : network,
+    );
+    if (fragment != null) result[xrayFragmentKey] = fragment;
   }
 
   // ━━━━━━━━━━━━━━━━━━━━━━━━━━━ Shadowsocks (SIP002 + legacy) ━━━━━━━━━━━

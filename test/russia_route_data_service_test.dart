@@ -14,6 +14,29 @@ final _routeZipFixture = base64Decode(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('retains usable rule paths and repairs an incomplete bundle', () async {
+    await _withIsolatedRouteStorage(() async {
+      final service = RussiaRouteDataService.instance;
+      final installed = await service.ensureBundledInstalled();
+      await File(installed.geoipRuWhitelistPath!).delete();
+
+      final partial = await service.loadStatus();
+      expect(partial.available, isFalse);
+      expect(partial.geoipRuWhitelistPath, isNull);
+      expect(partial.geoipRuPath, installed.geoipRuPath);
+      expect(partial.geositeRuBlockedPath, installed.geositeRuBlockedPath);
+      expect(partial.geoipRuBlockedPath, installed.geoipRuBlockedPath);
+
+      final repaired = await service.ensureBundledInstalled();
+      expect(repaired.available, isTrue);
+      expect(File(repaired.geoipRuWhitelistPath!).existsSync(), isTrue);
+      expect(
+        repaired.geoipRuWhitelistPath,
+        isNot(installed.geoipRuWhitelistPath),
+      );
+    });
+  });
+
   test('rate-limited release API falls back to the public release tag', () async {
     await _withIsolatedRouteStorage(() async {
       final service = RussiaRouteDataService.instance;

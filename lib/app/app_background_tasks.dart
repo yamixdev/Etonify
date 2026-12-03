@@ -356,7 +356,6 @@ class SingboxConfigBuildInput {
     required this.dnsProxyResolver,
     this.dnsSecureOnly = false,
     this.dnsDirectThroughProxy = false,
-    this.russiaDnsDirectResolver = defaultRussiaDnsDirectResolver,
     required this.urlTestUrl,
     required this.urlTestIntervalSeconds,
     required this.urlTestTimeoutSeconds,
@@ -414,7 +413,6 @@ class SingboxConfigBuildInput {
   final String dnsProxyResolver;
   final bool dnsSecureOnly;
   final bool dnsDirectThroughProxy;
-  final String russiaDnsDirectResolver;
   final String urlTestUrl;
   final int urlTestIntervalSeconds;
   final int urlTestTimeoutSeconds;
@@ -1015,7 +1013,6 @@ _buildSingboxConfig(SingboxConfigBuildInput input) {
     dnsProxyResolver: input.dnsProxyResolver,
     dnsSecureOnly: input.dnsSecureOnly,
     dnsDirectThroughProxy: input.dnsDirectThroughProxy,
-    russiaDnsDirectResolver: input.russiaDnsDirectResolver,
     urlTestUrl: input.urlTestUrl,
     urlTestIntervalSeconds: input.urlTestIntervalSeconds,
     urlTestTimeoutSeconds: input.urlTestTimeoutSeconds,

@@ -14,12 +14,12 @@ class SingboxConfigParser {
     try {
       final json = jsonDecode(content);
       if (json is Map) {
-        return _isSingboxConfigMap(Map<String, dynamic>.from(json));
+        return isConfigMap(Map<String, dynamic>.from(json));
       }
       if (json is List) {
         return json.any((entry) {
           if (entry is! Map) return false;
-          return _isSingboxConfigMap(Map<String, dynamic>.from(entry));
+          return isConfigMap(Map<String, dynamic>.from(entry));
         });
       }
       return false;
@@ -39,27 +39,38 @@ class SingboxConfigParser {
     List<Map<String, dynamic>> outbounds,
     List<Map<String, dynamic>> groups,
   })
-  parseWithGroups(String content) {
+  parseWithGroups(String content) => parseDocument(jsonDecode(content));
+
+  static ({
+    List<Map<String, dynamic>> outbounds,
+    List<Map<String, dynamic>> groups,
+  })
+  parseDocument(Object? json, {int scopeIndex = 0, int orderOffset = 0}) {
     final results = <Map<String, dynamic>>[];
     final groups = <Map<String, dynamic>>[];
-    final json = jsonDecode(content);
 
-    if (json is Map) {
-      _appendParsedConfig(Map<String, dynamic>.from(json), results, groups, 0);
+    if (json is Map<String, dynamic>) {
+      _appendParsedConfig(
+        json,
+        results,
+        groups,
+        scopeIndex,
+        orderOffset: orderOffset,
+      );
     } else if (json is List) {
-      var orderOffset = 0;
+      var offset = orderOffset;
       for (var i = 0; i < json.length; i++) {
         final entry = json[i];
-        if (entry is! Map) continue;
+        if (entry is! Map<String, dynamic> || !isConfigMap(entry)) continue;
         _appendParsedConfig(
-          Map<String, dynamic>.from(entry),
+          entry,
           results,
           groups,
-          i,
-          orderOffset: orderOffset,
+          scopeIndex + i,
+          orderOffset: offset,
         );
         if (entry['outbounds'] is List) {
-          orderOffset += (entry['outbounds'] as List).length;
+          offset += (entry['outbounds'] as List).length;
         }
       }
     }
@@ -67,16 +78,12 @@ class SingboxConfigParser {
     return (outbounds: results, groups: groups);
   }
 
-  static bool _isSingboxConfigMap(Map<String, dynamic> json) {
-    if (!json.containsKey('outbounds') || json['outbounds'] is! List) {
-      return false;
-    }
-    final outbounds = json['outbounds'] as List;
-    if (outbounds.isEmpty) {
-      return false;
-    }
-    final first = outbounds.first;
-    return first is Map && first.containsKey('type');
+  static bool isConfigMap(Map<String, dynamic> json) {
+    final outbounds = json['outbounds'];
+    return outbounds is List &&
+        outbounds.whereType<Map<String, dynamic>>().any(
+          (entry) => entry['type'] is String && entry['protocol'] is! String,
+        );
   }
 
   static void _appendParsedConfig(
@@ -107,10 +114,14 @@ class SingboxConfigParser {
         : null;
     for (var i = 0; i < outbounds.length; i++) {
       final entry = outbounds[i];
-      if (entry is! Map) continue;
+      if (entry is! Map<String, dynamic> ||
+          entry['type'] is! String ||
+          entry['protocol'] is String) {
+        continue;
+      }
       final ob = Map<String, dynamic>.from(entry);
 
-      final type = (ob['type'] ?? '') as String;
+      final type = ob['type'] as String;
       final tag = ob['tag']?.toString() ?? '';
       if (type == 'selector' || type == 'urltest') {
         final references = ob['outbounds'];

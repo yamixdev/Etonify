@@ -10,6 +10,7 @@ import 'package:meow_client/data/subscription/parsers/link_parser.dart';
 import 'package:meow_client/data/subscription/parsers/singbox_config_parser.dart';
 import 'package:meow_client/data/subscription/parsers/html_subscription_parser.dart';
 import 'package:meow_client/data/subscription/parsers/sip008_parser.dart';
+import 'package:meow_client/data/subscription/parsers/subscription_json.dart';
 import 'package:meow_client/data/subscription/parsers/wireguard_config_parser.dart';
 import 'package:meow_client/data/subscription/parsers/xray_config_parser.dart';
 
@@ -182,6 +183,24 @@ class ParsedOutboundGroup {
 /// Detects the format of subscription content and parses it into
 /// a list of sing-box outbound configurations.
 class SubscriptionParser {
+  static final _xrayMaskLink = RegExp(
+    r'(?:vless|trojan)://[^\s#]*[?&](?:fm|finalmask|fragment)=',
+  );
+  static final _xrayFinalmaskKey = RegExp(
+    r'"finalmask"\s*:',
+    caseSensitive: false,
+  );
+
+  static bool couldContainXrayFinalmask(String raw) {
+    final trimmed = raw.trim();
+    final content = _looksLikeJson(trimmed) || trimmed.contains('://')
+        ? trimmed
+        : _tryBase64Decode(trimmed) ?? trimmed;
+    return _looksLikeJson(content)
+        ? _xrayFinalmaskKey.hasMatch(content)
+        : _xrayMaskLink.hasMatch(content);
+  }
+
   SubscriptionParser._();
 
   static final RegExp _base64WhitespacePattern = RegExp(r'\s');
@@ -214,21 +233,13 @@ class SubscriptionParser {
     caseSensitive: false,
   );
 
-  static Future<ParseResult> parseInBackground(String content) async {
-    final payload = await compute(_parseSubscriptionContent, content);
-    return ParseResult.fromMap(Map<String, dynamic>.from(payload));
-  }
+  static Future<ParseResult> parseInBackground(String content) =>
+      compute(parse, content);
 
   /// Parses [content] by trying all known formats in priority order.
   ///
-  /// Priority:
-  /// 1. Sing-box JSON config (has "outbounds" with "type")
-  /// 2. Xray JSON config (has "outbounds" with "protocol")
-  /// 3. SIP008 JSON (has "servers" array)
-  /// 4. Clash YAML (has "proxies:" key)
-  /// 5. WireGuard .conf (has [Interface] + [Peer])
-  /// 6. Base64-decoded proxy links
-  /// 7. Raw proxy links (one per line)
+  /// Dispatches JSON entries individually, then tries Clash, WireGuard and
+  /// share links. Base64 subscriptions can contain either JSON or links.
   static ParseResult parse(String content) {
     content = content.trim();
     if (content.isEmpty) {
@@ -279,7 +290,10 @@ class SubscriptionParser {
     // ── 4. Try base64 decode → then parse links ──
     final decoded = _tryBase64Decode(content);
     if (decoded != null) {
-      final decodedJson = _parseJson(decoded);
+      final decodedJson = _parseJson(
+        decoded,
+        linksFormat: SubscriptionFormat.base64Links,
+      );
       if (decodedJson != null) return decodedJson;
       final bodyMeta = _extractBodyMeta(decoded);
       final links = _parseLinks(decoded);
@@ -324,16 +338,19 @@ class SubscriptionParser {
     Map<String, String> bodyMeta = const {},
     List<String> warnings = const [],
   }) {
-    final unsupportedWireGuardCount = parsedOutbounds
-        .where(isWireGuardOutboundConfig)
-        .length;
+    var unsupportedWireGuardCount = 0;
+    final normalized = <Map<String, dynamic>>[];
+    for (final outbound in parsedOutbounds) {
+      if (isWireGuardOutboundConfig(outbound)) unsupportedWireGuardCount++;
+      if (!isSupportedOutboundConfig(outbound)) continue;
+      final config = ParsedOutboundSchema.sanitize(
+        _normalizeOutbound(outbound),
+      );
+      if (config != null) normalized.add(config);
+    }
     return ParseResult(
       format: format,
-      outbounds: _normalizeOutbounds(
-        parsedOutbounds
-            .where(isSupportedOutboundConfig)
-            .toList(growable: false),
-      ),
+      outbounds: normalized,
       groups: groups,
       bodyMeta: bodyMeta,
       unsupportedWireGuardCount: unsupportedWireGuardCount,
@@ -353,37 +370,78 @@ class SubscriptionParser {
     return decoded != null && _looksLikeJson(decoded) ? decoded : null;
   }
 
-  static ParseResult? _parseJson(String content) {
-    if (!_looksLikeJson(content)) return null;
-    if (SingboxConfigParser.canParse(content)) {
-      final parsed = SingboxConfigParser.parseWithGroups(content);
-      return _buildResult(
-        format: SubscriptionFormat.singboxConfig,
-        parsedOutbounds: parsed.outbounds,
-        groups: parsed.groups.map(ParsedOutboundGroup.fromMap).toList(),
-      );
+  static Object? jsonDocumentValue(String content) =>
+      decodeSubscriptionJson(content) ??
+      decodeSubscriptionJson(_tryBase64Decode(content.trim()) ?? '');
+
+  static ParseResult? _parseJson(
+    String content, {
+    SubscriptionFormat linksFormat = SubscriptionFormat.rawLinks,
+  }) {
+    final document = decodeSubscriptionJson(content);
+    if (document is! Map<String, dynamic> && document is! List) return null;
+
+    final entries = document is List ? document : [document];
+    final outbounds = <Map<String, dynamic>>[];
+    final groups = <ParsedOutboundGroup>[];
+    final warnings = <String>[];
+    final bodyMeta = <String, String>{};
+    var format = SubscriptionFormat.unknown;
+    var singboxOrderOffset = 0;
+    for (var i = 0; i < entries.length; i++) {
+      final entry = entries[i];
+      if (entry is String && entry.contains('://')) {
+        final links = _parseLinks(entry, scopePrefix: 'json-$i-');
+        if (links.isNotEmpty) {
+          if (format == SubscriptionFormat.unknown) format = linksFormat;
+          outbounds.addAll(links);
+          bodyMeta.addAll(_extractBodyMeta(entry));
+        }
+      } else if (entry is Map<String, dynamic>) {
+        final isSingbox = SingboxConfigParser.isConfigMap(entry);
+        final isXray = XrayConfigParser.isConfigMap(entry);
+        if (isSingbox) {
+          final parsed = SingboxConfigParser.parseDocument(
+            entry,
+            scopeIndex: i,
+            orderOffset: singboxOrderOffset,
+          );
+          singboxOrderOffset += (entry['outbounds'] as List).length;
+          outbounds.addAll(parsed.outbounds);
+          groups.addAll(parsed.groups.map(ParsedOutboundGroup.fromMap));
+          if (format != SubscriptionFormat.xrayConfig) {
+            format = SubscriptionFormat.singboxConfig;
+          }
+        }
+        if (isXray) {
+          final parsed = XrayConfigParser.parseDocument(entry, scopeIndex: i);
+          outbounds.addAll(parsed.outbounds);
+          groups.addAll(parsed.groups.map(ParsedOutboundGroup.fromMap));
+          warnings.addAll(parsed.warnings);
+          format = SubscriptionFormat.xrayConfig;
+        }
+        if (!isSingbox && !isXray && Sip008Parser.isConfigMap(entry)) {
+          outbounds.addAll(Sip008Parser.parseDocument(entry));
+          if (format == SubscriptionFormat.unknown || format == linksFormat) {
+            format = SubscriptionFormat.sip008;
+          }
+        }
+      }
     }
-    if (XrayConfigParser.canParse(content)) {
-      final parsed = XrayConfigParser.parseWithGroups(content);
-      return _buildResult(
-        format: SubscriptionFormat.xrayConfig,
-        parsedOutbounds: parsed.outbounds,
-        warnings: parsed.warnings,
-        groups: parsed.groups.map(ParsedOutboundGroup.fromMap).toList(),
-      );
-    }
-    if (Sip008Parser.canParse(content)) {
-      return _buildResult(
-        format: SubscriptionFormat.sip008,
-        parsedOutbounds: Sip008Parser.parse(content),
-      );
-    }
-    return null;
+    if (format == SubscriptionFormat.unknown) return null;
+    return _buildResult(
+      format: format,
+      parsedOutbounds: outbounds,
+      groups: groups,
+      bodyMeta: bodyMeta,
+      warnings: warnings,
+    );
   }
 
   /// Tries to base64-decode the entire content.
   /// Returns the decoded string or null if it fails or produces garbage.
   static String? _tryBase64Decode(String input) {
+    if (input.contains('://')) return null;
     // Remove whitespace (base64 can be multi-line)
     final clean = input.replaceAll(_base64WhitespacePattern, '');
 
@@ -398,7 +456,11 @@ class SubscriptionParser {
       // or comment lines
       if (_looksLikeJson(decoded) ||
           _containsProxyScheme(decoded) ||
-          decoded.contains('#profile-')) {
+          decoded.contains('#profile-') ||
+          ((decoded.startsWith('//') ||
+                  decoded.startsWith('/*') ||
+                  decoded.startsWith('#')) &&
+              decoded.contains('{'))) {
         return decoded;
       }
       return null;
@@ -408,43 +470,26 @@ class SubscriptionParser {
   }
 
   static bool _containsProxyScheme(String s) {
-    return s.contains('://') &&
-        (s.contains('vless://') ||
-            s.contains('vmess://') ||
-            s.contains('trojan://') ||
-            s.contains('ss://') ||
-            s.contains('ssr://') ||
-            s.contains('socks://') ||
-            s.contains('socks4://') ||
-            s.contains('socks4a://') ||
-            s.contains('socks5://') ||
-            s.contains('socks5h://') ||
-            s.contains('naive+https://') ||
-            s.contains('naive+quic://') ||
-            s.contains('http://') ||
-            s.contains('https://') ||
-            s.contains('hysteria2://') ||
-            s.contains('hy2://') ||
-            s.contains('hysteria://') ||
-            s.contains('hy://') ||
-            s.contains('tuic://') ||
-            s.contains('anytls://'));
+    return s.contains('://') && _proxyLinkSchemePattern.hasMatch(s);
   }
 
   /// Parses each line as a proxy link, skipping comment lines and blanks.
-  static List<Map<String, dynamic>> _parseLinks(String content) {
+  static List<Map<String, dynamic>> _parseLinks(
+    String content, {
+    String scopePrefix = '',
+  }) {
     final results = <Map<String, dynamic>>[];
     var proxyChainIndex = 0;
     for (final line in content.split('\n')) {
       final trimmed = line.trim();
       if (trimmed.isEmpty) continue;
-      if (trimmed.startsWith('#')) continue; // comment / metadata line
+      if (trimmed.startsWith('#') || trimmed.startsWith('//')) continue;
 
       final chainParts = _splitProxyChainLinks(trimmed);
       if (chainParts.length > 1) {
         final chainOutbounds = _parseProxyChainLinks(
           chainParts,
-          'proxy-chain-${proxyChainIndex++}',
+          '${scopePrefix}proxy-chain-${proxyChainIndex++}',
         );
         if (chainOutbounds != null) {
           results.addAll(chainOutbounds);
@@ -502,16 +547,6 @@ class SubscriptionParser {
       parsed.add(outbound);
     }
     return parsed;
-  }
-
-  static List<Map<String, dynamic>> _normalizeOutbounds(
-    List<Map<String, dynamic>> outbounds,
-  ) {
-    return outbounds
-        .map(_normalizeOutbound)
-        .map(ParsedOutboundSchema.sanitize)
-        .whereType<Map<String, dynamic>>()
-        .toList(growable: false);
   }
 
   static Map<String, dynamic> _normalizeOutbound(
@@ -597,20 +632,19 @@ class SubscriptionParser {
       return [line];
     }
     final firstStart = matches.current.start;
-    if (!matches.moveNext()) {
-      return [line];
-    }
-
     final parts = <String>[];
     var start = firstStart;
-    do {
+    while (matches.moveNext()) {
       final nextStart = matches.current.start;
+      // An unescaped URI can be the value of a transport option.
+      if (line.codeUnitAt(nextStart - 1) == 0x3d) continue;
       final part = line.substring(start, nextStart).trim();
       if (part.isNotEmpty) {
         parts.add(part);
       }
       start = nextStart;
-    } while (matches.moveNext());
+    }
+    if (parts.isEmpty) return [line];
     final lastPart = line.substring(start).trim();
     if (lastPart.isNotEmpty) {
       parts.add(lastPart);
@@ -660,8 +694,4 @@ class SubscriptionParser {
     'per-app-proxy-mode',
     'per-app-proxy-list',
   };
-}
-
-Map<String, dynamic> _parseSubscriptionContent(String content) {
-  return SubscriptionParser.parse(content).toMap();
 }

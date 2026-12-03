@@ -2,7 +2,6 @@ import 'package:gap/gap.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meow_client/core/network/remote_download_error_message.dart';
 import 'package:meow_client/core/widgets/app_notice.dart';
-import 'package:meow_client/core/widgets/input_formatters.dart';
 import 'package:meow_client/data/local/app_settings_store.dart';
 import 'package:meow_client/data/routing/russia_route_data_service.dart';
 import 'package:meow_client/data/routing/traffic_route_inspector.dart';
@@ -19,10 +18,8 @@ class TrafficRulesPage extends StatefulWidget {
     super.key,
     required this.currentPreset,
     required this.currentStatus,
-    required this.currentRussiaDnsDirectResolver,
     required this.onPrepareRuleData,
     required this.onPresetChanged,
-    required this.onRussiaDnsDirectResolverChanged,
     this.splitRoutingMode = SplitRoutingMode.disabled,
     this.trafficRuleOverrides = const [],
     this.onTrafficRuleOverridesChanged,
@@ -31,11 +28,9 @@ class TrafficRulesPage extends StatefulWidget {
 
   final TrafficRulePreset currentPreset;
   final RussiaRouteDataStatus currentStatus;
-  final String currentRussiaDnsDirectResolver;
   final Future<RussiaRouteDataStatus> Function(TrafficRulePreset preset)
   onPrepareRuleData;
   final ValueChanged<TrafficRulePreset> onPresetChanged;
-  final ValueChanged<String> onRussiaDnsDirectResolverChanged;
   final SplitRoutingMode splitRoutingMode;
   final List<TrafficRuleOverride> trafficRuleOverrides;
   final ValueChanged<List<TrafficRuleOverride>>? onTrafficRuleOverridesChanged;
@@ -82,6 +77,16 @@ class _TrafficRulesPageState extends State<TrafficRulesPage> {
       final status = await widget.onPrepareRuleData(TrafficRulePreset.none);
       if (mounted) {
         setState(() => _status = status);
+      }
+    } catch (error) {
+      if (mounted) {
+        final l10n = AppLocalizations.of(context);
+        AppNotice.show(
+          context,
+          remoteDownloadErrorMessage(l10n, error) ??
+              l10n.trafficRulesPrepareFailed,
+          tone: AppNoticeTone.error,
+        );
       }
     } finally {
       if (mounted) {
@@ -170,9 +175,6 @@ class _TrafficRulesPageState extends State<TrafficRulesPage> {
           definition: definition,
           selectedPreset: _currentPreset,
           onApply: _applyPreset,
-          currentRussiaDnsDirectResolver: widget.currentRussiaDnsDirectResolver,
-          onRussiaDnsDirectResolverChanged:
-              widget.onRussiaDnsDirectResolverChanged,
         ),
       ),
     );
@@ -231,6 +233,22 @@ class _TrafficRulesPageState extends State<TrafficRulesPage> {
                       },
               ),
             ),
+            if (!_busy &&
+                _currentPreset == TrafficRulePreset.russianServicesDirect &&
+                !_status.available) ...[
+              const Gap(settingsIslandGap),
+              SettingsTileGroup(
+                children: [
+                  ListTile(
+                    leading: const Icon(Icons.sync_rounded),
+                    title: Text(l10n.trafficRulesDataMissing),
+                    subtitle: Text(l10n.trafficRulesUpdateData),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: _prepareBundledRuleData,
+                  ),
+                ],
+              ),
+            ],
             if (_busy) ...[
               const Gap(settingsIslandGap),
               const LinearProgressIndicator(),
@@ -391,15 +409,11 @@ class _TrafficRuleDetailsPage extends StatefulWidget {
     required this.definition,
     required this.selectedPreset,
     required this.onApply,
-    required this.currentRussiaDnsDirectResolver,
-    required this.onRussiaDnsDirectResolverChanged,
   });
 
   final TrafficRulePresetDefinition definition;
   final TrafficRulePreset selectedPreset;
   final Future<bool> Function(TrafficRulePreset preset) onApply;
-  final String currentRussiaDnsDirectResolver;
-  final ValueChanged<String> onRussiaDnsDirectResolverChanged;
 
   @override
   State<_TrafficRuleDetailsPage> createState() =>
@@ -408,69 +422,7 @@ class _TrafficRuleDetailsPage extends StatefulWidget {
 
 class _TrafficRuleDetailsPageState extends State<_TrafficRuleDetailsPage> {
   bool _busy = false;
-  late final TextEditingController _russiaDnsController;
-  late final FocusNode _russiaDnsFocusNode;
-
   bool get _selected => widget.selectedPreset == widget.definition.preset;
-  bool get _usesRussiaDirectDns =>
-      widget.definition.preset == TrafficRulePreset.russianServicesDirect;
-
-  @override
-  void initState() {
-    super.initState();
-    _russiaDnsController = TextEditingController(
-      text: _dnsResolverFieldText(widget.currentRussiaDnsDirectResolver),
-    );
-    _russiaDnsFocusNode = FocusNode(debugLabel: 'russiaTrafficRuleDns')
-      ..addListener(_handleRussiaDnsFocusChanged);
-  }
-
-  @override
-  void didUpdateWidget(covariant _TrafficRuleDetailsPage oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (_russiaDnsFocusNode.hasFocus) {
-      return;
-    }
-    final current = normalizeDnsResolverInput(_russiaDnsController.text);
-    final updated = normalizeDnsResolverInput(
-      widget.currentRussiaDnsDirectResolver,
-    );
-    if (current != updated) {
-      _russiaDnsController.text = _dnsResolverFieldText(
-        widget.currentRussiaDnsDirectResolver,
-      );
-    }
-  }
-
-  @override
-  void dispose() {
-    _russiaDnsFocusNode
-      ..removeListener(_handleRussiaDnsFocusChanged)
-      ..dispose();
-    _russiaDnsController.dispose();
-    super.dispose();
-  }
-
-  void _handleRussiaDnsFocusChanged() {
-    if (!_russiaDnsFocusNode.hasFocus) {
-      _commitRussiaDnsResolver();
-    }
-  }
-
-  void _commitRussiaDnsResolver() {
-    final value = _russiaDnsController.text.trim();
-    if (value.isEmpty) {
-      _russiaDnsController.text = _dnsResolverFieldText(
-        defaultRussiaDnsDirectResolver,
-      );
-      widget.onRussiaDnsDirectResolverChanged(defaultRussiaDnsDirectResolver);
-      return;
-    }
-    if (normalizeDnsResolverInput(value) !=
-        normalizeDnsResolverInput(widget.currentRussiaDnsDirectResolver)) {
-      widget.onRussiaDnsDirectResolverChanged(value);
-    }
-  }
 
   Future<void> _apply() async {
     if (_busy) return;
@@ -583,25 +535,6 @@ class _TrafficRuleDetailsPageState extends State<_TrafficRuleDetailsPage> {
                         ],
                       ),
                     ),
-                    if (_usesRussiaDirectDns) ...[
-                      const Gap(settingsIslandGap),
-                      _DetailsSection(
-                        label: l10n.trafficRulesRuDnsTitle,
-                        child: TextField(
-                          controller: _russiaDnsController,
-                          focusNode: _russiaDnsFocusNode,
-                          textInputAction: TextInputAction.done,
-                          onTapOutside: (_) => _russiaDnsFocusNode.unfocus(),
-                          onSubmitted: (_) => _russiaDnsFocusNode.unfocus(),
-                          inputFormatters: [noNewlineInputFormatter],
-                          decoration: InputDecoration(
-                            labelText: l10n.dnsResolverTitle,
-                            helperText: l10n.trafficRulesRuDnsSubtitle,
-                            hintText: defaultRussiaDnsDirectResolver,
-                          ),
-                        ),
-                      ),
-                    ],
                   ],
                 ),
               ),
@@ -980,18 +913,6 @@ class _RulePreview {
   final String title;
   final IconData icon;
   final List<String> items;
-}
-
-String _dnsResolverFieldText(String value) {
-  final trimmed = value.trim();
-  if (!trimmed.toLowerCase().startsWith('udp://')) {
-    return trimmed;
-  }
-  final endpoint = trimmed.substring('udp://'.length);
-  if (endpoint.startsWith('[') && endpoint.endsWith(']')) {
-    return endpoint.substring(1, endpoint.length - 1);
-  }
-  return endpoint;
 }
 
 _RulePreview _previewFor(AppLocalizations l10n, TrafficRulePreset preset) {

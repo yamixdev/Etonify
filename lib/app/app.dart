@@ -676,7 +676,6 @@ class _MeowClientState extends ConsumerState<MeowClient>
   String get _dnsProxyResolver => _settings.dnsProxyResolver;
   bool get _dnsSecureOnly => _settings.dnsSecureOnly;
   bool get _dnsDirectThroughProxy => _settings.dnsDirectThroughProxy;
-  String get _russiaDnsDirectResolver => _settings.russiaDnsDirectResolver;
   String get _urlTestUrl => _settings.urlTestUrl;
   int get _urlTestIntervalSeconds => _settings.urlTestIntervalSeconds;
   int get _urlTestTimeoutSeconds => _settings.urlTestTimeoutSeconds;
@@ -1900,7 +1899,9 @@ class _MeowClientState extends ConsumerState<MeowClient>
       port: outbound.port,
       detailText: '$protocolLabel · $endpointLabel',
       ip: outbound.info.externalIp?.trim() ?? '',
-      latency: runtimeLatency ?? outbound.info.latestPing,
+      latency: _proxyRuntime.isLatencyCleared(outbound.tag)
+          ? null
+          : runtimeLatency ?? outbound.info.latestPing,
       latencyFresh: !latencyInvalidated && runtimeLatency != null,
       latencyChecking: _latencyCheckingForTag(outbound.tag),
       latencyUnavailable: latencyUnavailable,
@@ -2162,7 +2163,9 @@ class _MeowClientState extends ConsumerState<MeowClient>
     final highlightedByLowest =
         isLowestProxyTag(_selectedProxyTag) &&
         _activeRuntimeLowestOutboundTag() == proxy.tag;
-    final shouldClearLatency = runtimeLatency == null && latencyUnavailable;
+    final shouldClearLatency =
+        runtimeLatency == null &&
+        (latencyUnavailable || _proxyRuntime.isLatencyCleared(proxy.tag));
     final activeIpMatches =
         _connected && _activeProxyIp.outboundTag == proxy.tag;
     final activeIpOverride = activeIpMatches && _activeProxyIp.hasKnownIp
@@ -2521,7 +2524,6 @@ class _MeowClientState extends ConsumerState<MeowClient>
       setTrafficRuleOverrides: _setTrafficRuleOverrides,
       inspectTrafficRoute: _inspectTrafficRoute,
       prepareTrafficRuleData: _prepareTrafficRuleData,
-      setRussiaDnsDirectResolver: _setRussiaDnsDirectResolver,
       setBypassLocalNetwork: _setBypassLocalNetwork,
       setSplitRoutingMode: _setSplitRoutingMode,
       setSplitRoutingPackages: _setSplitRoutingPackages,
@@ -6694,10 +6696,6 @@ class _MeowClientState extends ConsumerState<MeowClient>
     _applySettingsChange(() => _settings.setDnsDirectThroughProxy(value));
   }
 
-  void _setRussiaDnsDirectResolver(String value) {
-    _applySettingsChange(() => _settings.setRussiaDnsDirectResolver(value));
-  }
-
   void _setUrlTestUrl(String value) {
     _applySettingsChange(() => _settings.setUrlTestUrl(value));
   }
@@ -9295,7 +9293,6 @@ class _MeowClientState extends ConsumerState<MeowClient>
       dnsProxyResolver: _dnsProxyResolver,
       dnsSecureOnly: _dnsSecureOnly,
       dnsDirectThroughProxy: _dnsDirectThroughProxy,
-      russiaDnsDirectResolver: _russiaDnsDirectResolver,
       urlTestUrl: _urlTestUrl,
       urlTestIntervalSeconds: _urlTestIntervalSeconds,
       urlTestTimeoutSeconds: _urlTestTimeoutSeconds,

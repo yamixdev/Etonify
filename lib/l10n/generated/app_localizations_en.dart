@@ -2124,7 +2124,13 @@ class AppLocalizationsEn extends AppLocalizations {
       'Looks up IP addresses for sites that use the proxy. The queries go through your selected proxy.';
 
   @override
-  String get dnsDirectPresetSubtitle => 'Recommended: udp://1.1.1.1';
+  String get dnsDirectPresetSubtitle => 'Default: Yandex DNS';
+
+  @override
+  String get dnsYandexPreset => 'Yandex DNS';
+
+  @override
+  String get dnsYandexDohPreset => 'Yandex DoH';
 
   @override
   String get dnsDirectResolverSubtitle =>
@@ -3673,13 +3679,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get trafficRulesSettings => 'Settings';
-
-  @override
-  String get trafficRulesRuDnsTitle => 'DNS for .RU without VPN';
-
-  @override
-  String get trafficRulesRuDnsSubtitle =>
-      'Used only for Russian domains that this rule sends directly. Default: udp://77.88.8.8.';
 
   @override
   String get trafficRulesDefaultRoute => 'Everything else';

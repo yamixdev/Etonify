@@ -62,6 +62,11 @@ String? _outboundShareLink(Outbound outbound) {
     if (hosts.any((value) => _stringValue(value).contains(','))) return null;
   }
   final type = (config['type'] as String? ?? '').toLowerCase();
+  if (config.containsKey(xrayFragmentKey) &&
+      (!const {'vless', 'trojan'}.contains(type) ||
+          !isValidXrayFragment(config[xrayFragmentKey]))) {
+    return null;
+  }
   return switch (type) {
     'vless' => _vlessShareLink(outbound),
     'vmess' => _vmessShareLink(outbound),
@@ -89,8 +94,14 @@ String? _vlessShareLink(Outbound outbound) {
   _putQuery(query, 'encryption', _stringValue(c['encryption']));
   _putQuery(query, 'flow', _stringValue(c['flow']));
   _putQuery(query, 'packetEncoding', _stringValue(c['packet_encoding']));
-  _appendTlsQuery(query, c['tls'], includeAlpn: _isRawTcpHttp(c['transport']));
+  _appendTlsQuery(
+    query,
+    c['tls'],
+    includeAlpn:
+        _isRawTcpHttp(c['transport']) || c.containsKey(xrayFragmentKey),
+  );
   _appendTransportQuery(query, c['transport']);
+  _putQuery(query, 'fm', encodeXrayLinkFragment(c[xrayFragmentKey]) ?? '');
   return _uriWithQuery(
     scheme: 'vless',
     userInfo: uuid,
@@ -113,9 +124,10 @@ String? _trojanShareLink(Outbound outbound) {
     query,
     c['tls'],
     defaultSecurity: rawTcpHttp ? 'none' : 'tls',
-    includeAlpn: rawTcpHttp,
+    includeAlpn: rawTcpHttp || c.containsKey(xrayFragmentKey),
   );
   _appendTransportQuery(query, c['transport']);
+  _putQuery(query, 'fm', encodeXrayLinkFragment(c[xrayFragmentKey]) ?? '');
   return _uriWithQuery(
     scheme: 'trojan',
     userInfo: password,

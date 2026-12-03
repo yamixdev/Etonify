@@ -232,7 +232,7 @@ class SubscriptionFetcher {
         _validateProviderAccessHeaders(response.headers.value);
         throw SubscriptionHttpStatusException(response.statusCode, uri: uri);
       }
-      final rawContent = await _readUtf8Body(response);
+      final (rawContent, receivedBytes) = await _readUtf8Body(response);
       final result = _buildFetchedResponse(
         rawContent: rawContent,
         headerValue: (name) {
@@ -242,7 +242,7 @@ class SubscriptionFetcher {
       );
       AppLogStore.info(
         'subscription',
-        'fetch complete path=app bytes=${utf8.encode(rawContent).length}',
+        'fetch complete path=app bytes=$receivedBytes',
       );
       return result;
     } catch (error) {
@@ -564,7 +564,9 @@ class SubscriptionFetcher {
     );
   }
 
-  static Future<String> _readUtf8Body(HttpClientResponse response) async {
+  static Future<(String, int)> _readUtf8Body(
+    HttpClientResponse response,
+  ) async {
     final declaredLength = response.contentLength;
     if (declaredLength > _maxSubscriptionResponseBytes) {
       throw const SubscriptionContentException(
@@ -583,7 +585,7 @@ class SubscriptionFetcher {
       builder.add(chunk);
     }
     try {
-      return utf8.decode(builder.takeBytes());
+      return (utf8.decode(builder.takeBytes()), totalBytes);
     } on FormatException {
       throw const SubscriptionContentException(
         SubscriptionContentFailureKind.invalidContent,

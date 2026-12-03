@@ -1,6 +1,5 @@
-import 'dart:convert';
-
 import 'package:meow_client/data/subscription/outbound_support.dart';
+import 'package:meow_client/data/subscription/parsers/xray_config_parser.dart';
 import 'package:meow_client/data/subscription/subscription_parser.dart';
 import 'package:meow_client/core/proxy_selection_catalog.dart';
 import 'package:meow_client/models/subscription.dart';
@@ -299,17 +298,17 @@ class SubscriptionServerCatalog {
         )
         .firstOrNull;
     final raw = source?.snapshot.rawContent ?? _subscription.rawContent;
-    final text = SubscriptionParser.jsonDocumentText(raw);
-    if (text == null) throw const SubscriptionServerExportException();
-    final document = jsonDecode(text);
-    final entry = document is List && index < document.length
+    final document = SubscriptionParser.jsonDocumentValue(raw);
+    final rawEntry = document is List && index < document.length
         ? document[index]
         : document is Map && index == 0
         ? document
         : null;
-    if (entry is! Map<String, dynamic> || entry['outbounds'] is! List) {
+    if (rawEntry is! Map<String, dynamic> ||
+        !XrayConfigParser.isConfigMap(rawEntry)) {
       throw const SubscriptionServerExportException();
     }
+    final entry = XrayConfigParser.normalizeDocument(rawEntry);
     final storedGroup = _subscription.groups.firstWhere(
       (group) => group.tag == root.tag,
     );

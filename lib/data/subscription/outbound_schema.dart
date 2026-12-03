@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:meow_client/data/subscription/import_key_normalizer.dart';
+import 'package:meow_client/data/subscription/parsers/xray_finalmask.dart';
 
 /// Shared sing-box outbound sanitization and validation used by
 /// subscription import flows.
@@ -94,6 +95,7 @@ class ParsedOutboundSchema {
     'network_type',
     'fallback_network_type',
     'fallback_delay',
+    xrayFragmentKey,
     'server',
     'server_port',
     'network',
@@ -447,6 +449,11 @@ class ParsedOutboundSchema {
     }
     if (type == 'shadowsocksr') {
       return 'unsupported outbound type: shadowsocksr';
+    }
+    if (config.containsKey(xrayFragmentKey) &&
+        (!const {'vless', 'vmess', 'trojan'}.contains(type) ||
+            !isValidXrayFragment(config[xrayFragmentKey]))) {
+      return 'invalid Xray TCP fragment settings';
     }
 
     if (_requiresServer(type)) {

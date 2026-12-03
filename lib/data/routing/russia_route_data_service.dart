@@ -617,8 +617,12 @@ class RussiaRouteDataService implements RussiaRouteUpdateActivity {
       for (final entry in _releaseZipEntries.entries)
         entry.value: File('$runetBase/${entry.key}'),
     };
-    final runetAvailable =
-        validRunetDirectory && runetFiles.values.every(_hasUsableRuleSet);
+    final runetPaths = <String, String>{
+      if (validRunetDirectory)
+        for (final entry in runetFiles.entries)
+          if (_hasUsableRuleSet(entry.value)) entry.key: entry.value.path,
+    };
+    final runetAvailable = runetPaths.length == runetFiles.length;
     final compiled = {
       for (final bundle in _domainListFileNames.keys)
         bundle: _compiledPath(paths, metadata, bundle),
@@ -648,9 +652,6 @@ class RussiaRouteDataService implements RussiaRouteUpdateActivity {
           legacyCheckedAt: checkedAt,
         ),
     };
-    String? runetPath(String key) =>
-        runetAvailable ? runetFiles[key]!.path : null;
-
     return RussiaRouteDataStatus(
       available: runetAvailable,
       sourceName: metadata['sourceName']?.toString() ?? sourceName,
@@ -665,14 +666,13 @@ class RussiaRouteDataService implements RussiaRouteUpdateActivity {
       assetSizeBytes: _metadataTimestamp(metadata, 'assetSizeBytes'),
       verifiedAtMillis: _metadataTimestamp(metadata, 'verifiedAtMillis'),
       verifiedFiles: _stringListFromJson(metadata['verifiedFiles']),
-      geositeRuBlockedPath: runetPath('geositeRuBlocked'),
-      geositeRuAvailableOnlyInsidePath: runetPath(
-        'geositeRuAvailableOnlyInside',
-      ),
-      geositeCategoryRuPath: runetPath('geositeCategoryRu'),
-      geoipRuBlockedPath: runetPath('geoipRuBlocked'),
-      geoipRuWhitelistPath: runetPath('geoipRuWhitelist'),
-      geoipRuPath: runetPath('geoipRu'),
+      geositeRuBlockedPath: runetPaths['geositeRuBlocked'],
+      geositeRuAvailableOnlyInsidePath:
+          runetPaths['geositeRuAvailableOnlyInside'],
+      geositeCategoryRuPath: runetPaths['geositeCategoryRu'],
+      geoipRuBlockedPath: runetPaths['geoipRuBlocked'],
+      geoipRuWhitelistPath: runetPaths['geoipRuWhitelist'],
+      geoipRuPath: runetPaths['geoipRu'],
       curatedDirectServicesPath: compiled[RussiaRouteBundle.curatedDirect],
       aiServicesPath: compiled[RussiaRouteBundle.ai],
       socialServicesPath: compiled[RussiaRouteBundle.social],

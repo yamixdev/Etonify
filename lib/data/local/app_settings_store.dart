@@ -36,7 +36,9 @@ enum TlsFragmentationMode { disabled, record, fragment }
 const int maxSplitRoutingPackageCount = 128;
 const String defaultUrlTestUrl = 'http://cp.cloudflare.com/';
 const int defaultUrlTestTimeoutSeconds = 5;
-const String defaultRussiaDnsDirectResolver = 'udp://77.88.8.8';
+const String defaultDnsDirectPreset = 'yandex';
+const String defaultDnsDirectResolver = 'udp://77.88.8.8';
+const String yandexDohResolver = 'https://common.dot.dns.yandex.net/dns-query';
 const String defaultProxyUsername = 'etonify';
 const int proxyUsernameMaxLength = 64;
 const int proxyPasswordLength = 24;
@@ -204,7 +206,6 @@ class AppSettingsState {
     required this.dnsProxyResolver,
     this.dnsSecureOnly = false,
     this.dnsDirectThroughProxy = false,
-    this.russiaDnsDirectResolver = defaultRussiaDnsDirectResolver,
     required this.urlTestUrl,
     required this.urlTestIntervalSeconds,
     required this.urlTestTimeoutSeconds,
@@ -290,7 +291,6 @@ class AppSettingsState {
   final String dnsProxyResolver;
   final bool dnsSecureOnly;
   final bool dnsDirectThroughProxy;
-  final String russiaDnsDirectResolver;
   final String urlTestUrl;
   final int urlTestIntervalSeconds;
   final int urlTestTimeoutSeconds;
@@ -376,7 +376,6 @@ class AppSettingsState {
     String? dnsProxyResolver,
     bool? dnsSecureOnly,
     bool? dnsDirectThroughProxy,
-    String? russiaDnsDirectResolver,
     String? urlTestUrl,
     int? urlTestIntervalSeconds,
     int? urlTestTimeoutSeconds,
@@ -481,8 +480,6 @@ class AppSettingsState {
       dnsSecureOnly: dnsSecureOnly ?? this.dnsSecureOnly,
       dnsDirectThroughProxy:
           dnsDirectThroughProxy ?? this.dnsDirectThroughProxy,
-      russiaDnsDirectResolver:
-          russiaDnsDirectResolver ?? this.russiaDnsDirectResolver,
       urlTestUrl: urlTestUrl ?? this.urlTestUrl,
       urlTestIntervalSeconds:
           urlTestIntervalSeconds ?? this.urlTestIntervalSeconds,
@@ -799,6 +796,11 @@ abstract class AppSettingsStore {
   }
 
   AppSettingsState mapState(Map<String, dynamic> map) {
+    bool boolValue(String key, {required bool defaultValue}) {
+      final raw = map[key]?.toString();
+      return raw == null ? defaultValue : raw == '1';
+    }
+
     final exclusions = <String, ProxyExclusionRules>{};
     try {
       final raw = map[_proxyExclusionsByProfileKey];
@@ -825,6 +827,44 @@ abstract class AppSettingsStore {
         : legacyRussiaRules == null || legacyRussiaRules == '1'
         ? TrafficRulePreset.russianServicesDirect
         : TrafficRulePreset.none;
+    final storedDirectPreset = map[_dnsDirectPresetKey]?.toString();
+    final storedDirectResolver =
+        _resolverValue(map[_dnsDirectResolverKey]?.toString(), '') ?? '';
+    final legacyRussiaResolver =
+        _resolverValue(map[_russiaDnsDirectResolverKey]?.toString(), '') ?? '';
+    final directThroughProxy = boolValue(
+      _dnsDirectThroughProxyKey,
+      defaultValue: false,
+    );
+    // Keep an explicit direct resolver when merging the two old settings.
+    final useLegacyRussiaResolver =
+        trafficRulePreset == TrafficRulePreset.russianServicesDirect &&
+        legacyRussiaResolver.isNotEmpty &&
+        !(legacyRussiaResolver == 'device://network' && directThroughProxy) &&
+        (storedDirectResolver.isEmpty ||
+            (storedDirectResolver == 'udp://1.1.1.1' &&
+                (storedDirectPreset == null ||
+                    storedDirectPreset == 'cloudflare')));
+    final directResolver = useLegacyRussiaResolver
+        ? legacyRussiaResolver
+        : storedDirectResolver.isEmpty
+        ? defaultDnsDirectResolver
+        : storedDirectResolver;
+    final inferredDirectPreset = switch (directResolver) {
+      defaultDnsDirectResolver => defaultDnsDirectPreset,
+      yandexDohResolver => 'yandex_doh',
+      'device://network' => 'device',
+      'udp://1.1.1.1' => 'cloudflare',
+      defaultSecureDnsDirectResolver => 'cloudflare_dot',
+      defaultSecureDnsProxyResolver => 'cloudflare_doh',
+      _ => 'custom',
+    };
+    final directPreset =
+        storedDirectPreset == 'custom' &&
+            !useLegacyRussiaResolver &&
+            storedDirectResolver.isNotEmpty
+        ? 'custom'
+        : inferredDirectPreset;
     Map<String, Object?> stringMap(Object? raw) {
       if (raw is String) {
         try {
@@ -841,13 +881,6 @@ abstract class AppSettingsStore {
     }
 
     final windows = stringMap(map['windows']);
-    bool boolValue(String key, {required bool defaultValue}) {
-      final raw = map[key]?.toString();
-      if (raw == null) {
-        return defaultValue;
-      }
-      return raw == '1';
-    }
 
     List<String> packageListValue(String key) {
       final raw = map[key]?.toString() ?? '';
@@ -1033,13 +1066,8 @@ abstract class AppSettingsStore {
         map[_proxyUsernameKey]?.toString() ?? '',
       ),
       proxyPassword: map[_proxyPasswordKey]?.toString() ?? '',
-      dnsDirectPreset: map[_dnsDirectPresetKey]?.toString() ?? 'cloudflare',
-      dnsDirectResolver:
-          _resolverValue(
-            map[_dnsDirectResolverKey]?.toString(),
-            'udp://1.1.1.1',
-          ) ??
-          'udp://1.1.1.1',
+      dnsDirectPreset: directPreset,
+      dnsDirectResolver: directResolver,
       dnsProxyPreset: map[_dnsProxyPresetKey]?.toString() ?? 'cloudflare',
       dnsProxyResolver:
           _resolverValue(
@@ -1048,16 +1076,8 @@ abstract class AppSettingsStore {
           ) ??
           'https://dns.cloudflare.com/dns-query',
       dnsSecureOnly: boolValue(_dnsSecureOnlyKey, defaultValue: false),
-      dnsDirectThroughProxy: boolValue(
-        _dnsDirectThroughProxyKey,
-        defaultValue: false,
-      ),
-      russiaDnsDirectResolver:
-          _resolverValue(
-            map[_russiaDnsDirectResolverKey]?.toString(),
-            defaultRussiaDnsDirectResolver,
-          ) ??
-          defaultRussiaDnsDirectResolver,
+      dnsDirectThroughProxy:
+          directThroughProxy && directResolver != 'device://network',
       urlTestUrl: _migrateUrlTestUrl(map[_urlTestUrlKey]?.toString()),
       urlTestIntervalSeconds:
           urlTestInterval == null ||
@@ -1241,7 +1261,6 @@ abstract class AppSettingsStore {
       _dnsProxyResolverKey: state.dnsProxyResolver,
       _dnsSecureOnlyKey: state.dnsSecureOnly ? '1' : '0',
       _dnsDirectThroughProxyKey: state.dnsDirectThroughProxy ? '1' : '0',
-      _russiaDnsDirectResolverKey: state.russiaDnsDirectResolver,
       _urlTestUrlKey: state.urlTestUrl,
       _urlTestIntervalSecondsKey: state.urlTestIntervalSeconds.toString(),
       _urlTestTimeoutSecondsKey: state.urlTestTimeoutSeconds.toString(),
@@ -1499,7 +1518,13 @@ class HiveAppSettingsStore extends AppSettingsStore {
     if (toPut.isNotEmpty) {
       await _box.putAll(toPut);
     }
-    if (toPut.isNotEmpty || shouldDeletePerfMode) {
+    final hasLegacyRussiaDns = _box.containsKey(
+      AppSettingsStore._russiaDnsDirectResolverKey,
+    );
+    if (hasLegacyRussiaDns) {
+      await _box.delete(AppSettingsStore._russiaDnsDirectResolverKey);
+    }
+    if (toPut.isNotEmpty || shouldDeletePerfMode || hasLegacyRussiaDns) {
       await _box.flush();
     }
   }
@@ -1606,11 +1631,10 @@ class MemoryAppSettingsStore extends AppSettingsStore {
             proxyAllowLan: false,
             proxyMixedListen: '127.0.0.1',
             proxyMixedPort: 1080,
-            dnsDirectPreset: 'cloudflare',
-            dnsDirectResolver: 'udp://1.1.1.1',
+            dnsDirectPreset: defaultDnsDirectPreset,
+            dnsDirectResolver: defaultDnsDirectResolver,
             dnsProxyPreset: 'cloudflare',
             dnsProxyResolver: 'https://dns.cloudflare.com/dns-query',
-            russiaDnsDirectResolver: defaultRussiaDnsDirectResolver,
             urlTestUrl: defaultUrlTestUrl,
             urlTestIntervalSeconds: 1800,
             urlTestTimeoutSeconds: defaultUrlTestTimeoutSeconds,

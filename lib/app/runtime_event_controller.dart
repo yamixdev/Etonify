@@ -182,7 +182,12 @@ class PendingRuntimeGroups {
         if (tag == null) continue;
         final previousTime = items[tag]?['time'] as num? ?? 0;
         final time = item['time'] as num? ?? 0;
-        if (time >= previousTime) items[tag] = item;
+        // A group can switch to a leaf with no result and clear its alias
+        // without a measurement timestamp. Keep that update in stream order.
+        if (time >= previousTime ||
+            (time <= 0 && item['status'] == 'cleared')) {
+          items[tag] = item;
+        }
       }
     }
   }

@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:meow_client/data/subscription/import_key_normalizer.dart';
 import 'package:meow_client/data/subscription/outbound_schema.dart';
 import 'package:meow_client/data/subscription/parsers/cert_pin_utils.dart';
+import 'package:meow_client/data/subscription/parsers/subscription_json.dart';
+import 'package:meow_client/data/subscription/parsers/xray_finalmask.dart';
 import 'package:meow_client/models/xray_provider_profile.dart';
 
 /// Extracts outbounds from an Xray / V2Ray JSON configuration and
@@ -26,21 +28,10 @@ class XrayConfigParser {
 
   /// Returns `true` if [content] looks like an Xray/V2Ray config.
   static bool canParse(String content) {
-    try {
-      final json = jsonDecode(content);
-      if (json is Map) {
-        return _isXrayConfigMap(Map<String, dynamic>.from(json));
-      }
-      if (json is List) {
-        return json.any((entry) {
-          if (entry is! Map) return false;
-          return _isXrayConfigMap(Map<String, dynamic>.from(entry));
-        });
-      }
-      return false;
-    } catch (_) {
-      return false;
-    }
+    final document = decodeSubscriptionJson(content);
+    return document is List
+        ? document.whereType<Map<String, dynamic>>().any(isConfigMap)
+        : document is Map<String, dynamic> && isConfigMap(document);
   }
 
   /// Parses Xray JSON config and returns sing-box outbound maps.
@@ -48,32 +39,36 @@ class XrayConfigParser {
     return parseWithGroups(content).outbounds;
   }
 
-  static XrayConfigParseResult parseWithGroups(String content) {
+  static XrayConfigParseResult parseWithGroups(String content) =>
+      parseDocument(decodeSubscriptionJson(content));
+
+  static XrayConfigParseResult parseDocument(
+    Object? json, {
+    int scopeIndex = 0,
+  }) {
     final outbounds = <Map<String, dynamic>>[];
     final groups = <Map<String, dynamic>>[];
     final warnings = <String>[];
-    final json = jsonDecode(content);
-
-    if (json is Map) {
+    if (json is Map<String, dynamic>) {
       _appendParsedConfig(
-        Map<String, dynamic>.from(json),
+        normalizeDocument(json),
         outbounds,
         groups,
         warnings,
-        sourceScope: _sourceScope(0),
+        sourceScope: _sourceScope(scopeIndex),
       );
     }
 
     if (json is List) {
       for (var i = 0; i < json.length; i++) {
         final entry = json[i];
-        if (entry is! Map) continue;
+        if (entry is! Map<String, dynamic> || !isConfigMap(entry)) continue;
         _appendParsedConfig(
-          Map<String, dynamic>.from(entry),
+          normalizeDocument(entry),
           outbounds,
           groups,
           warnings,
-          sourceScope: _sourceScope(i),
+          sourceScope: _sourceScope(scopeIndex + i),
         );
       }
     }
@@ -87,14 +82,79 @@ class XrayConfigParser {
 
   static const _skipProtocols = {'freedom', 'blackhole', 'dns', 'loopback'};
 
-  static bool _isXrayConfigMap(Map<String, dynamic> json) {
-    if (!json.containsKey('outbounds') || json['outbounds'] is! List) {
-      return false;
+  static bool isConfigMap(Map<String, dynamic> json) {
+    final outbounds = _field(json, 'outbounds');
+    return outbounds is List &&
+        outbounds.whereType<Map<String, dynamic>>().any(
+          (entry) => _field(entry, 'protocol') is String,
+        );
+  }
+
+  static Object? _field(Map<String, dynamic> json, String key) {
+    if (json.containsKey(key)) return json[key];
+    for (final entry in json.entries) {
+      if (entry.key.toLowerCase() == key) return entry.value;
     }
-    final outbounds = json['outbounds'] as List;
-    if (outbounds.isEmpty) return false;
-    final first = outbounds.first;
-    return first is Map && first.containsKey('protocol');
+    return null;
+  }
+
+  static final _knownXrayKeys = {
+    for (final key
+        in '''
+      remarks outbounds inbounds tag protocol settings streamSettings
+      network method security sockopt dialerProxy proxySettings transportLayer
+      address port id flow encryption packetEncoding vnext users servers
+      password user level version auth obfs email seed udpIdleTimeout
+      realitySettings tlsSettings rawSettings tcpSettings wsSettings grpcSettings
+      httpSettings httpupgradeSettings xhttpSettings splithttpSettings
+      kcpSettings hysteriaSettings headers host path serviceName header request
+      response tls fingerprint serverName publicKey shortId spiderX mldsa65Verify
+      allowInsecure alpn minVersion maxVersion verifyPeerCertByName
+      pinnedPeerCertSha256 certificates curvePreferences echConfigList
+      finalmask tcp udp quicParams congestion lengths delays length delay packets
+      maxSplit udpHop interval ports bbrProfile packetSize
+      routing rules balancers selector strategy fallbackTag inboundTag outboundTag
+      balancerTag domainStrategy domain domains ip sourcePort
+      observatory burstObservatory subjectSelector probeUrl probeInterval
+      pingConfig destination sampling sampleCount costs expected baselines maxRTT
+      tolerance match regexp value mux enabled concurrency xudpProxyUDP443
+      noGRPCHeader noSSEHeader uplinkHTTPMethod extra mode downloadSettings h2Params
+      type source
+    '''
+            .trim()
+            .split(RegExp(r'\s+')))
+      key.toLowerCase(): key,
+  };
+
+  static Map<String, dynamic> normalizeDocument(Map<String, dynamic> json) =>
+      _normalizeJson(json) as Map<String, dynamic>;
+
+  static Object? _normalizeJson(Object? value) {
+    if (value is List) {
+      List<dynamic>? result;
+      for (var index = 0; index < value.length; index++) {
+        final item = _normalizeJson(value[index]);
+        if (identical(item, value[index])) continue;
+        (result ??= List<dynamic>.of(value))[index] = item;
+      }
+      return result ?? value;
+    }
+    if (value is! Map<String, dynamic>) return value;
+    Map<String, dynamic>? result;
+    for (final entry in value.entries) {
+      final key = _knownXrayKeys[entry.key.toLowerCase()] ?? entry.key;
+      final item = const {'headers', 'hosts'}.contains(key)
+          ? entry.value
+          : _normalizeJson(entry.value);
+      if (key == entry.key && identical(item, entry.value)) continue;
+      final output = result ??= Map<String, dynamic>.of(value);
+      if (key != entry.key) {
+        output.remove(entry.key);
+        if (value.containsKey(key)) continue;
+      }
+      output[key] = item;
+    }
+    return result ?? value;
   }
 
   static void _appendParsedConfig(
@@ -114,7 +174,7 @@ class XrayConfigParser {
         .where((entry) {
           if (entry is! Map) return false;
           final protocol = _s(entry['protocol']).toLowerCase();
-          return !_skipProtocols.contains(protocol);
+          return protocol.isNotEmpty && !_skipProtocols.contains(protocol);
         })
         .toList(growable: false);
     final singleProxyDisplayName =
@@ -134,7 +194,7 @@ class XrayConfigParser {
       final ob = Map<String, dynamic>.from(entry);
 
       final protocol = _s(ob['protocol']).toLowerCase();
-      if (_skipProtocols.contains(protocol)) continue;
+      if (protocol.isEmpty || _skipProtocols.contains(protocol)) continue;
 
       final sourceTag = _sourceTag(ob, proxyIndex, sourceScope);
       proxyIndex++;
@@ -960,6 +1020,14 @@ class XrayConfigParser {
     }
     Map<String, dynamic>? obfs;
     String? bbrProfile;
+    Map<String, dynamic>? fragment;
+    final alpn = _stringList(_map(stream['tlsSettings'])['alpn']);
+    final xhttp3 =
+        const {'xhttp', 'splithttp'}.contains(network) &&
+        security == 'tls' &&
+        alpn.length == 1 &&
+        alpn.single == 'h3';
+    final tcpCarrier = xrayUsesTcp(network, xhttp3: xhttp3);
     for (final entry in stream.entries) {
       if (entry.key.toLowerCase() != 'finalmask' || entry.value == null) {
         continue;
@@ -971,23 +1039,41 @@ class XrayConfigParser {
       for (final option in mask.entries) {
         final key = option.key.toString().toLowerCase();
         if (key == 'udp' && !_isEmptyMaskList(option.value)) {
+          final udp = option.value;
+          if (tcpCarrier &&
+              udp is List &&
+              udp.every((entry) => entry is Map && entry['type'] is String)) {
+            continue;
+          }
           if (protocol == 'hysteria' && network == 'hysteria' && obfs == null) {
             obfs = _hysteriaSalamanderMask(option.value);
             if (obfs != null) continue;
           }
-          throw const FormatException('Xray finalmask is unsupported');
+          throw const FormatException(
+            'Xray finalmask is unsupported: UDP mask',
+          );
         }
         if (key == 'quicparams' && option.value != null) {
+          if (tcpCarrier && option.value is Map) continue;
           if (protocol == 'hysteria' &&
               network == 'hysteria' &&
               bbrProfile == null) {
             bbrProfile = _hysteriaBbrProfile(option.value);
             if (bbrProfile != null) continue;
           }
-          throw const FormatException('Xray finalmask is unsupported');
+          throw const FormatException(
+            'Xray finalmask is unsupported: QUIC parameters',
+          );
         }
         if (key == 'tcp' && !_isEmptyMaskList(option.value)) {
-          throw const FormatException('Xray finalmask is unsupported');
+          if (!tcpCarrier ||
+              !const {'vless', 'vmess', 'trojan'}.contains(protocol) ||
+              fragment != null) {
+            throw const FormatException(
+              'Xray finalmask is unsupported: TCP mask for this outbound',
+            );
+          }
+          fragment = parseXrayTcpMask(option.value);
         }
       }
     }
@@ -999,30 +1085,26 @@ class XrayConfigParser {
       );
     }
 
-    switch (protocol) {
-      case 'vmess':
-        return _convertVmess(tag, settings, stream);
-      case 'vless':
-        return _convertVless(tag, settings, stream);
-      case 'trojan':
-        return _convertTrojan(tag, settings, stream);
-      case 'hysteria':
-        return _convertHysteria(
-          tag,
-          settings,
-          stream,
-          obfs: obfs,
-          bbrProfile: bbrProfile,
-        );
-      case 'shadowsocks':
-        return _convertShadowsocks(tag, settings, stream);
-      case 'socks':
-        return _convertSocks(tag, settings, stream);
-      case 'http':
-        return _convertHttp(tag, settings, stream);
-      default:
-        return null;
+    final converted = switch (protocol) {
+      'vmess' => _convertVmess(tag, settings, stream),
+      'vless' => _convertVless(tag, settings, stream),
+      'trojan' => _convertTrojan(tag, settings, stream),
+      'hysteria' => _convertHysteria(
+        tag,
+        settings,
+        stream,
+        obfs: obfs,
+        bbrProfile: bbrProfile,
+      ),
+      'shadowsocks' => _convertShadowsocks(tag, settings, stream),
+      'socks' => _convertSocks(tag, settings, stream),
+      'http' => _convertHttp(tag, settings, stream),
+      _ => null,
+    };
+    if (converted != null && fragment != null) {
+      converted[xrayFragmentKey] = fragment;
     }
+    return converted;
   }
 
   static String? _hysteriaBbrProfile(Object? value) {

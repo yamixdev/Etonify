@@ -39,6 +39,49 @@ void main() {
     expect(cleared.requiresRootRebuild, isTrue);
   });
 
+  test('a cleared history item removes the ping without a probe failure', () {
+    final controller = ProxyRuntimeController();
+    addTearDown(controller.dispose);
+    final older = {
+      'tag': 'vless-1',
+      'time': 100,
+      'delay': 0,
+      'status': 'cleared',
+    };
+    void update(Map<String, Object> item) {
+      final result = controller.applyGroupUpdates(
+        _input(
+          rawGroups: [
+            {
+              'tag': 'select',
+              'selected': 'vless-1',
+              'items': [item],
+            },
+          ],
+        ),
+      );
+      if (item['status'] == 'cleared') {
+        expect(result.latencyEvents, isEmpty);
+      }
+    }
+
+    update({'tag': 'vless-1', 'time': 101, 'delay': 42});
+    update(older);
+    expect(controller.runtimeLatencies['vless-1'], 42);
+    update({...older, 'time': 101});
+    expect(controller.runtimeLatencies, isEmpty);
+    expect(controller.lowestLatency, isNull);
+    expect(controller.isLatencyInvalidated('vless-1'), isTrue);
+    expect(controller.isLatencyCleared('vless-1'), isTrue);
+    expect(controller.unavailableLatencyTags, isEmpty);
+    expect(controller.latencyErrors, isEmpty);
+    expect(controller.latencyFailureCounts, isEmpty);
+    update({'tag': 'vless-1', 'time': 101, 'delay': 1});
+    expect(controller.runtimeLatencies['vless-1'], 1);
+    expect(controller.isLatencyInvalidated('vless-1'), isFalse);
+    expect(controller.isLatencyCleared('vless-1'), isFalse);
+  });
+
   test('rejections keep successful pings and allow a later recovery', () {
     final controller = ProxyRuntimeController();
     addTearDown(controller.dispose);

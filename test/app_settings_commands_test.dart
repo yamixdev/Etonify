@@ -16,7 +16,6 @@ void main() {
       var refreshed = false;
       var trafficPreset = TrafficRulePreset.none;
       var preparedPreset = TrafficRulePreset.none;
-      var directResolver = '';
       var bypassLocal = false;
       var splitMode = SplitRoutingMode.disabled;
       List<String>? splitPackages;
@@ -43,7 +42,6 @@ void main() {
           preparedPreset = preset;
           return const RussiaRouteDataStatus.unavailable();
         },
-        setRussiaDnsDirectResolver: (String value) => directResolver = value,
         setBypassLocalNetwork: (bool value) => bypassLocal = value,
         setSplitRoutingMode: (SplitRoutingMode value) => splitMode = value,
         setSplitRoutingPackages: (List<String> value) => splitPackages = value,
@@ -75,9 +73,6 @@ void main() {
 
       await commands.prepareTrafficRuleData(TrafficRulePreset.socialViaVpn);
       expect(preparedPreset, TrafficRulePreset.socialViaVpn);
-
-      commands.setRussiaDnsDirectResolver('udp://1.1.1.1');
-      expect(directResolver, 'udp://1.1.1.1');
 
       commands.setBypassLocalNetwork(true);
       expect(bypassLocal, isTrue);

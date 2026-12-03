@@ -19,6 +19,7 @@ import 'package:meow_client/models/xray_provider_profile.dart';
 
 import 'package:meow_client/data/subscription/location_aliases.dart';
 import 'package:meow_client/data/subscription/outbound_schema.dart';
+import 'package:meow_client/data/subscription/parsers/xray_finalmask.dart';
 import 'package:meow_client/data/subscription/subscription_failure.dart';
 import 'package:meow_client/data/subscription/subscription_fetcher.dart';
 import 'package:meow_client/data/subscription/subscription_parser.dart';
@@ -74,7 +75,8 @@ class SubscriptionStore {
   static const _storageSchemaVersionKey = '__etonify_storage_schema_version__';
   static const _storageSchemaVersion = 2;
   // Increment when stored Xray profiles need to be parsed with new rules.
-  static const _providerProfileParserVersion = 3;
+  static const _legacyXrayProfileParserVersion = 3;
+  static const _providerProfileParserVersion = 5;
   static const _localFileImportScheme = 'meow-file';
   static Box<dynamic>? _metaBox;
   static LazyBox<dynamic>? _payloadBox;
@@ -2849,14 +2851,25 @@ class SubscriptionStore {
         sample.contains('"protocol"');
   }
 
-  static bool _shouldReparseStoredProviderProfile(Subscription subscription) =>
-      subscription.providerProfileParserVersion <
-          _providerProfileParserVersion &&
-      subscription.rawContent.trim().isNotEmpty &&
-      (_couldContainLegacyXray(subscription.rawContent) ||
-          subscription.groups.any(
-            (group) => group.config[xrayProfileKey] == true,
-          ));
+  static bool _shouldReparseStoredProviderProfile(Subscription subscription) {
+    final version = subscription.providerProfileParserVersion;
+    final raw = subscription.rawContent;
+    if (version >= _providerProfileParserVersion || raw.trim().isEmpty) {
+      return false;
+    }
+    if (version < _legacyXrayProfileParserVersion &&
+        (_couldContainLegacyXray(raw) ||
+            subscription.groups.any(
+              (group) => group.config[xrayProfileKey] == true,
+            ))) {
+      return true;
+    }
+    return SubscriptionParser.couldContainXrayFinalmask(raw);
+  }
+
+  static bool _isProviderProfileMigrationResult(ParseResult result) =>
+      result.format == SubscriptionFormat.xrayConfig ||
+      result.outbounds.any((outbound) => outbound.containsKey(xrayFragmentKey));
 
   static bool _needsProviderProfileMigration(Subscription subscription) {
     if (subscription.providerProfileParserVersion >=
@@ -2952,7 +2965,7 @@ class SubscriptionStore {
           source.snapshot.rawContent,
         );
         if (migrateProviderProfiles &&
-            result.format != SubscriptionFormat.xrayConfig) {
+            !_isProviderProfileMigrationResult(result)) {
           continue;
         }
         final payload = await _buildSubscriptionPayloadAsync(
@@ -3015,7 +3028,7 @@ class SubscriptionStore {
 
     final parseResult = await SubscriptionParser.parseInBackground(rawContent);
     if (migrateProviderProfiles &&
-        parseResult.format != SubscriptionFormat.xrayConfig) {
+        !_isProviderProfileMigrationResult(parseResult)) {
       return _withSubscriptionWriteLock(id, () async {
         final existing = await _getUnlocked(id);
         if (existing == null ||

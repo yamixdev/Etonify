@@ -57,6 +57,17 @@ class SettingsDnsPage extends ConsumerWidget {
     final l10n = AppLocalizations.of(context);
     final secureOnly = settings.dnsSecureOnly;
     final allowSystem = direct && !settings.dnsDirectThroughProxy;
+    final presets = [
+      if (direct) ...[
+        _DnsPreset(
+          defaultDnsDirectPreset,
+          l10n.dnsYandexPreset,
+          defaultDnsDirectResolver,
+        ),
+        _DnsPreset('yandex_doh', l10n.dnsYandexDohPreset, yandexDohResolver),
+      ],
+      ..._presets,
+    ];
     final current = direct
         ? settings.dnsDirectResolver
         : settings.dnsProxyResolver;
@@ -71,9 +82,14 @@ class SettingsDnsPage extends ConsumerWidget {
             ? l10n.dnsDirectResolverHelp
             : l10n.dnsProxyResolverHelp,
         resolver: current,
+        resolverHint: direct
+            ? (secureOnly
+                  ? yandexDohResolver
+                  : dnsResolverFieldText(defaultDnsDirectResolver))
+            : (secureOnly ? defaultSecureDnsProxyResolver : '1.1.1.1'),
         secureOnly: secureOnly,
         allowSystem: allowSystem,
-        presets: _presets.where(
+        presets: presets.where(
           (preset) =>
               (allowSystem || preset.id != 'device') &&
               (!secureOnly || isEncryptedDnsResolver(preset.value)),
@@ -87,7 +103,7 @@ class SettingsDnsPage extends ConsumerWidget {
             (!direct || latest.dnsDirectThroughProxy))) {
       return;
     }
-    final preset = _presets.where((item) => item.value == result).firstOrNull;
+    final preset = presets.where((item) => item.value == result).firstOrNull;
     final commands = ref.read(appSettingsCommandsProvider);
     // Selecting a preset already applies its matching resolver. The address
     // setter repairs previously saved preset/address mismatches as well.
@@ -242,6 +258,7 @@ class _DnsResolverSheet extends StatefulWidget {
     required this.title,
     required this.helpText,
     required this.resolver,
+    required this.resolverHint,
     required this.secureOnly,
     required this.allowSystem,
     required this.presets,
@@ -250,6 +267,7 @@ class _DnsResolverSheet extends StatefulWidget {
   final String title;
   final String helpText;
   final String resolver;
+  final String resolverHint;
   final bool secureOnly;
   final bool allowSystem;
   final Iterable<_DnsPreset> presets;
@@ -362,9 +380,7 @@ class _DnsResolverSheetState extends State<_DnsResolverSheet> {
                 onSubmitted: (_) => FocusScope.of(context).unfocus(),
                 decoration: InputDecoration(
                   labelText: l10n.dnsResolverTitle,
-                  hintText: widget.secureOnly
-                      ? defaultSecureDnsProxyResolver
-                      : '1.1.1.1',
+                  hintText: widget.resolverHint,
                   errorText: _error,
                   errorMaxLines: 3,
                 ),

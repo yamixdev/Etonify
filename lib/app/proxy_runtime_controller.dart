@@ -80,6 +80,7 @@ class ProxyRuntimeLatencyEvent {
 
 class ProxyRuntimeController {
   static const urlTestStatusUnavailable = 'unavailable';
+  static const _urlTestStatusCleared = 'cleared';
   static const startupUrlTestNoDataError =
       'No URLTest result received after VPN startup';
 
@@ -108,6 +109,7 @@ class ProxyRuntimeController {
   final Map<String, int> runtimeLatencyRevisions = <String, int>{};
   final Set<String> unavailableLatencyTags = <String>{};
   final Set<String> invalidatedLatencyTags = <String>{};
+  final Set<String> _clearedLatencyTags = <String>{};
   final Map<String, String> latencyErrors = <String, String>{};
   final Map<String, int> latencyFailureCounts = <String, int>{};
   final Map<String, String> runtimeGroupSelections = <String, String>{};
@@ -147,6 +149,7 @@ class ProxyRuntimeController {
     runtimeLatencyRevisions.clear();
     unavailableLatencyTags.clear();
     invalidatedLatencyTags.clear();
+    _clearedLatencyTags.clear();
     latencyErrors.clear();
     latencyFailureCounts.clear();
     runtimeGroupSelections.clear();
@@ -266,6 +269,8 @@ class ProxyRuntimeController {
     return invalidatedLatencyTags.contains(tag.trim());
   }
 
+  bool isLatencyCleared(String tag) => _clearedLatencyTags.contains(tag);
+
   /// Applies one compact URLTest v3 result. Revisions are monotonic across the
   /// native runtime, so a result is never rejected merely because two probes
   /// completed during the same wall-clock second.
@@ -294,6 +299,7 @@ class ProxyRuntimeController {
     final previousDelay = runtimeLatencies[normalizedTag];
     invalidatedLatencyTags.remove(normalizedTag);
     if (available) {
+      _clearedLatencyTags.remove(normalizedTag);
       runtimeLatencies[normalizedTag] = delay;
       unavailableLatencyTags.remove(normalizedTag);
       latencyErrors.remove(normalizedTag);
@@ -417,6 +423,13 @@ class ProxyRuntimeController {
         final currentTime =
             updatedTimes[itemTag] ?? runtimeLatencyTimes[itemTag];
         final nextTime = time != null && time > 0 ? time : null;
+        final cleared = status == _urlTestStatusCleared;
+        if (cleared &&
+            nextTime != null &&
+            currentTime != null &&
+            nextTime < currentTime) {
+          continue;
+        }
         final positiveDelay = delay != null && delay > 0;
         final terminalFailure =
             status == urlTestStatusUnavailable ||
@@ -451,7 +464,9 @@ class ProxyRuntimeController {
         } else {
           errors.remove(itemTag);
         }
-        if (nextTime != null && (positiveDelay || terminalFailure)) {
+        if (cleared) {
+          updatedTimes.remove(itemTag);
+        } else if (nextTime != null && hasTerminalTelemetry) {
           updatedTimes[itemTag] = nextTime;
         }
         delays[itemTag] = delay != null && delay > 0 ? delay : null;
@@ -568,6 +583,27 @@ class ProxyRuntimeController {
       final terminalFailure =
           status == urlTestStatusUnavailable ||
           (error.isNotEmpty && !hasPositiveDelay);
+      if (status == _urlTestStatusCleared) {
+        // Keep the direct URLTest revision fence. This snapshot invalidates
+        // display history without finishing a probe or creating an error.
+        latencyCollectionsChanged =
+            runtimeLatencies.remove(tag) != null || latencyCollectionsChanged;
+        latencyCollectionsChanged =
+            runtimeLatencyTimes.remove(tag) != null ||
+            latencyCollectionsChanged;
+        latencyCollectionsChanged =
+            unavailableLatencyTags.remove(tag) || latencyCollectionsChanged;
+        latencyCollectionsChanged =
+            latencyErrors.remove(tag) != null || latencyCollectionsChanged;
+        latencyCollectionsChanged =
+            latencyFailureCounts.remove(tag) != null ||
+            latencyCollectionsChanged;
+        latencyCollectionsChanged =
+            invalidatedLatencyTags.add(tag) || latencyCollectionsChanged;
+        latencyCollectionsChanged =
+            _clearedLatencyTags.add(tag) || latencyCollectionsChanged;
+        continue;
+      }
       if (terminalFailure) {
         latencyCollectionsChanged =
             invalidatedLatencyTags.remove(tag) || latencyCollectionsChanged;
@@ -594,6 +630,8 @@ class ProxyRuntimeController {
       }
       latencyCollectionsChanged =
           invalidatedLatencyTags.remove(tag) || latencyCollectionsChanged;
+      latencyCollectionsChanged =
+          _clearedLatencyTags.remove(tag) || latencyCollectionsChanged;
       if (runtimeLatencies[tag] != delay) {
         runtimeLatencies[tag] = delay;
         latencyCollectionsChanged = true;

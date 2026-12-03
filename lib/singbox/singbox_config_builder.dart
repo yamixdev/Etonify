@@ -9,6 +9,7 @@ import 'package:meow_client/data/routing/traffic_rule_override.dart';
 import 'package:meow_client/data/routing/traffic_rule_preset.dart';
 import 'package:meow_client/data/subscription/outbound_support.dart';
 import 'package:meow_client/data/subscription/outbound_schema.dart';
+import 'package:meow_client/data/subscription/parsers/xray_finalmask.dart';
 import 'package:meow_client/models/subscription.dart';
 import 'package:meow_client/models/xray_provider_profile.dart';
 import 'package:meow_client/models/core_settings.dart';
@@ -62,7 +63,6 @@ class SingboxConfigBuilder {
     required this.dnsProxyResolver,
     this.dnsSecureOnly = false,
     this.dnsDirectThroughProxy = false,
-    this.russiaDnsDirectResolver = defaultRussiaDnsDirectResolver,
     required this.urlTestUrl,
     required this.urlTestIntervalSeconds,
     required this.urlTestTimeoutSeconds,
@@ -117,7 +117,6 @@ class SingboxConfigBuilder {
   final String dnsProxyResolver;
   final bool dnsSecureOnly;
   final bool dnsDirectThroughProxy;
-  final String russiaDnsDirectResolver;
   final String urlTestUrl;
   final int urlTestIntervalSeconds;
   final int urlTestTimeoutSeconds;
@@ -221,17 +220,37 @@ class SingboxConfigBuilder {
         trafficRulePreset == TrafficRulePreset.none && useRussiaRouteData
         ? TrafficRulePreset.russianServicesDirect
         : trafficRulePreset;
+    final russiaRuleSets = <String, String?>{
+      if (requestedTrafficRulePreset ==
+          TrafficRulePreset.russianServicesDirect) ...{
+        'ru-geosite-ru-blocked': russiaGeositeRuBlockedPath,
+        'ru-geoip-ru-blocked': russiaGeoipRuBlockedPath,
+        'ru-geosite-ru-available-only-inside':
+            russiaGeositeRuAvailableOnlyInsidePath,
+        'ru-geosite-category-ru': russiaGeositeCategoryRuPath,
+        'ru-direct-services': russiaCuratedDirectServicesPath,
+        'ru-geoip-ru-whitelist': russiaGeoipRuWhitelistPath,
+        'ru-geoip-ru': russiaGeoipRuPath,
+      },
+    }..removeWhere((_, path) => !_validRuleSetPath(path));
+    // Both exclusion lists are needed before sending Russian traffic direct.
     final russiaRouteDataActive =
-        requestedTrafficRulePreset == TrafficRulePreset.russianServicesDirect &&
-        _validRuleSetPath(russiaGeositeRuBlockedPath) &&
-        _validRuleSetPath(russiaGeositeRuAvailableOnlyInsidePath) &&
-        _validRuleSetPath(russiaGeositeCategoryRuPath) &&
-        _validRuleSetPath(russiaGeoipRuBlockedPath) &&
-        _validRuleSetPath(russiaGeoipRuWhitelistPath) &&
-        _validRuleSetPath(russiaGeoipRuPath);
+        russiaRuleSets.containsKey('ru-geosite-ru-blocked') &&
+        russiaRuleSets.containsKey('ru-geoip-ru-blocked');
     final russiaCuratedDirectServicesActive =
         russiaRouteDataActive &&
-        _validRuleSetPath(russiaCuratedDirectServicesPath);
+        russiaRuleSets.containsKey('ru-direct-services');
+    final russiaInsideActive =
+        russiaRouteDataActive &&
+        russiaRuleSets.containsKey('ru-geosite-ru-available-only-inside');
+    final russiaDomainsActive =
+        russiaRouteDataActive &&
+        russiaRuleSets.containsKey('ru-geosite-category-ru');
+    final russiaDirectIpSets = [
+      if (russiaRouteDataActive)
+        for (final tag in ['ru-geoip-ru-whitelist', 'ru-geoip-ru'])
+          if (russiaRuleSets.containsKey(tag)) tag,
+    ];
     final aiServicesActive =
         requestedTrafficRulePreset == TrafficRulePreset.aiViaVpn &&
         _validRuleSetPath(russiaAiServicesPath);
@@ -289,6 +308,9 @@ class SingboxConfigBuilder {
         experimentalFakeIpEnabled &&
         vpnInboundEnabled &&
         splitRoutingMode == SplitRoutingMode.disabled;
+    final fakeIpQueryTypes = ['A', if (vpnEnableIpv6) 'AAAA'];
+    final fakeIpNeedsGeoIp =
+        fakeIpActive && hasProxies && russiaDirectIpSets.isNotEmpty;
     final tunIncludePackages =
         splitRoutingMode == SplitRoutingMode.proxySelected && vpnInboundEnabled
         ? <String>{
@@ -352,14 +374,9 @@ class SingboxConfigBuilder {
     );
     final effectiveDnsDirectResolver = _effectiveSecureDnsResolver(
       dnsDirectResolver,
-      defaultSecureDnsDirectResolver,
-    );
-    final effectiveRussiaDnsDirectResolver = _effectiveSecureDnsResolver(
-      _normalizedResolver(
-        russiaDnsDirectResolver,
-        defaultRussiaDnsDirectResolver,
-      ),
-      defaultSecureDnsDirectResolver,
+      normalizeDnsResolverInput(dnsDirectResolver) == defaultDnsDirectResolver
+          ? yandexDohResolver
+          : defaultSecureDnsDirectResolver,
     );
 
     final routeRulesBeforePreset = <Map<String, Object>>[
@@ -455,12 +472,6 @@ class SingboxConfigBuilder {
               value: effectiveDnsDirectResolver,
               detour: dnsDirectDetour,
             ),
-            if (russiaRouteDataActive)
-              _buildDnsServer(
-                tag: 'dns-ru-direct',
-                value: effectiveRussiaDnsDirectResolver,
-                detour: dnsDirectDetour,
-              ),
             if (fakeIpActive)
               <String, Object>{
                 'type': 'fakeip',
@@ -471,7 +482,6 @@ class SingboxConfigBuilder {
             const <String, Object>{'type': 'local', 'tag': 'dns-local'},
           ],
           if (russiaRouteDataActive ||
-              russiaCuratedDirectServicesActive ||
               aiServicesActive ||
               socialServicesActive ||
               dnsRulesBeforePreset.isNotEmpty ||
@@ -488,27 +498,25 @@ class SingboxConfigBuilder {
                 {
                   'domain_suffix': _russiaDirectDomainSuffixes,
                   'action': 'route',
-                  'server': 'dns-ru-direct',
+                  'server': 'dns-direct',
                 },
               if (russiaCuratedDirectServicesActive)
                 {
                   'rule_set': 'ru-direct-services',
                   'action': 'route',
-                  'server': russiaRouteDataActive
-                      ? 'dns-ru-direct'
-                      : 'dns-direct',
+                  'server': 'dns-direct',
                 },
-              if (russiaRouteDataActive)
+              if (russiaInsideActive)
                 {
                   'rule_set': 'ru-geosite-ru-available-only-inside',
                   'action': 'route',
-                  'server': 'dns-ru-direct',
+                  'server': 'dns-direct',
                 },
-              if (russiaRouteDataActive)
+              if (russiaDomainsActive)
                 {
                   'rule_set': 'ru-geosite-category-ru',
                   'action': 'route',
-                  'server': 'dns-ru-direct',
+                  'server': 'dns-direct',
                 },
               if (aiServicesActive)
                 {
@@ -522,12 +530,24 @@ class SingboxConfigBuilder {
                   'action': 'route',
                   'server': hasProxies ? 'dns-remote' : 'dns-direct',
                 },
+              if (fakeIpNeedsGeoIp) ...[
+                {
+                  'query_type': fakeIpQueryTypes,
+                  'action': 'evaluate',
+                  'server': dnsFinal,
+                },
+                {
+                  'match_response': true,
+                  'rule_set': russiaDirectIpSets,
+                  'action': 'respond',
+                },
+              ],
               // Keep explicit DNS rules above this catch-all. FakeIP must not
               // become the default resolver because the core itself also
               // resolves proxy endpoints and bootstrap hostnames.
               if (fakeIpActive)
                 {
-                  'query_type': ['A', if (vpnEnableIpv6) 'AAAA'],
+                  'query_type': fakeIpQueryTypes,
                   'action': 'route',
                   'server': 'dns-fakeip',
                 },
@@ -610,56 +630,18 @@ class SingboxConfigBuilder {
           // user DNS choices still handle routed application queries above.
           'default_domain_resolver': 'dns-local',
           if (russiaRouteDataActive ||
-              russiaCuratedDirectServicesActive ||
               aiServicesActive ||
               socialServicesActive ||
               adBlockActive)
             'rule_set': [
-              if (russiaCuratedDirectServicesActive)
-                {
-                  'type': 'local',
-                  'tag': 'ru-direct-services',
-                  'format': 'binary',
-                  'path': russiaCuratedDirectServicesPath,
-                },
-              if (russiaRouteDataActive) ...[
-                {
-                  'type': 'local',
-                  'tag': 'ru-geosite-ru-blocked',
-                  'format': 'binary',
-                  'path': russiaGeositeRuBlockedPath,
-                },
-                {
-                  'type': 'local',
-                  'tag': 'ru-geosite-ru-available-only-inside',
-                  'format': 'binary',
-                  'path': russiaGeositeRuAvailableOnlyInsidePath,
-                },
-                {
-                  'type': 'local',
-                  'tag': 'ru-geosite-category-ru',
-                  'format': 'binary',
-                  'path': russiaGeositeCategoryRuPath,
-                },
-                {
-                  'type': 'local',
-                  'tag': 'ru-geoip-ru-blocked',
-                  'format': 'binary',
-                  'path': russiaGeoipRuBlockedPath,
-                },
-                {
-                  'type': 'local',
-                  'tag': 'ru-geoip-ru-whitelist',
-                  'format': 'binary',
-                  'path': russiaGeoipRuWhitelistPath,
-                },
-                {
-                  'type': 'local',
-                  'tag': 'ru-geoip-ru',
-                  'format': 'binary',
-                  'path': russiaGeoipRuPath,
-                },
-              ],
+              if (russiaRouteDataActive)
+                for (final entry in russiaRuleSets.entries)
+                  {
+                    'type': 'local',
+                    'tag': entry.key,
+                    'format': 'binary',
+                    'path': entry.value,
+                  },
               if (aiServicesActive)
                 {
                   'type': 'local',
@@ -709,20 +691,17 @@ class SingboxConfigBuilder {
                 'domain_suffix': _russiaDirectDomainSuffixes,
                 'outbound': 'direct',
               },
-            if (russiaRouteDataActive)
+            if (russiaInsideActive)
               {
                 'rule_set': 'ru-geosite-ru-available-only-inside',
                 'outbound': 'direct',
               },
-            if (russiaRouteDataActive)
+            if (russiaDomainsActive)
               {'rule_set': 'ru-geosite-category-ru', 'outbound': 'direct'},
             if (russiaCuratedDirectServicesActive)
               {'rule_set': 'ru-direct-services', 'outbound': 'direct'},
-            if (russiaRouteDataActive)
-              {
-                'rule_set': ['ru-geoip-ru-whitelist', 'ru-geoip-ru'],
-                'outbound': 'direct',
-              },
+            if (russiaDirectIpSets.isNotEmpty)
+              {'rule_set': russiaDirectIpSets, 'outbound': 'direct'},
           ],
           'final': routeFinal,
         },
@@ -831,6 +810,10 @@ class SingboxConfigBuilder {
     LibboxCapabilities capabilities,
   ) {
     if (!capabilities.isCompatible) return 'Incompatible libbox';
+    if (config.containsKey(xrayFragmentKey) &&
+        !capabilities.supportsXrayTcpFragment) {
+      return 'Xray TCP fragment requires an updated core';
+    }
     final type = config['type']?.toString().trim().toLowerCase() ?? '';
     if (type == 'vless') {
       final rawEncryption = config['encryption']?.toString().trim() ?? '';
@@ -1553,7 +1536,8 @@ class SingboxConfigBuilder {
     Map<String, dynamic> config,
     TlsFragmentationMode mode,
   ) {
-    if (mode == TlsFragmentationMode.disabled) {
+    if (mode == TlsFragmentationMode.disabled ||
+        config.containsKey(xrayFragmentKey)) {
       return;
     }
     final tls = config['tls'];

@@ -28,15 +28,19 @@ class Sip008Parser {
     try {
       final json = jsonDecode(content);
       if (json is! Map) return false;
-      return json.containsKey('servers') && json['servers'] is List;
+      return isConfigMap(Map<String, dynamic>.from(json));
     } catch (_) {
       return false;
     }
   }
 
   /// Parses [content] as SIP008 JSON and returns sing-box outbound maps.
-  static List<Map<String, dynamic>> parse(String content) {
-    final json = jsonDecode(content) as Map<String, dynamic>;
+  static bool isConfigMap(Map<String, dynamic> json) => json['servers'] is List;
+
+  static List<Map<String, dynamic>> parse(String content) =>
+      parseDocument(jsonDecode(content) as Map<String, dynamic>);
+
+  static List<Map<String, dynamic>> parseDocument(Map<String, dynamic> json) {
     final servers = json['servers'] as List;
     final results = <Map<String, dynamic>>[];
 
@@ -44,13 +48,20 @@ class Sip008Parser {
       if (entry is! Map) continue;
       final s = Map<String, dynamic>.from(entry);
 
-      final server = (s['server'] ?? '') as String;
+      final server = s['server'];
       final port = s['server_port'] ?? s['port'] ?? 0;
-      final method = (s['method'] ?? '') as String;
-      final password = (s['password'] ?? '') as String;
-      final name = (s['remarks'] ?? s['name'] ?? '') as String;
+      final method = s['method'];
+      final password = s['password'] ?? '';
+      final rawName = s['remarks'] ?? s['name'];
+      final name = rawName is String ? rawName : '';
 
-      if (server.isEmpty || method.isEmpty) continue;
+      if (server is! String ||
+          server.isEmpty ||
+          method is! String ||
+          method.isEmpty ||
+          password is! String) {
+        continue;
+      }
 
       final result = <String, dynamic>{
         'type': 'shadowsocks',
@@ -61,12 +72,13 @@ class Sip008Parser {
         'password': password,
       };
 
-      final plugin = (s['plugin'] ?? '') as String;
-      if (plugin.isNotEmpty) {
+      final plugin = s['plugin'];
+      if (plugin is String && plugin.isNotEmpty) {
         result['plugin'] = plugin;
-        final pluginOpts =
-            (s['plugin_opts'] ?? s['plugin_args'] ?? '') as String;
-        if (pluginOpts.isNotEmpty) result['plugin_opts'] = pluginOpts;
+        final pluginOpts = s['plugin_opts'] ?? s['plugin_args'];
+        if (pluginOpts is String && pluginOpts.isNotEmpty) {
+          result['plugin_opts'] = pluginOpts;
+        }
       }
 
       result['_name'] = name.isNotEmpty ? name : '$server:$port';

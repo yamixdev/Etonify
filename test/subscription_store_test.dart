@@ -45,6 +45,48 @@ void main() {
     }
   });
 
+  test('restores a FinalMask link from a previous parser version', () async {
+    const uuid = '00000000-0000-4000-8000-000000000001';
+    final raw = base64.encode(
+      utf8.encode(
+        'vless://$uuid@one.example:443#First\n'
+        'vless://$uuid@two.example:443?fragment=2,0,tlshello#Second',
+      ),
+    );
+    final old = Subscription(
+      id: 'legacy-finalmask-link',
+      name: 'Stored subscription',
+      url: 'https://subscription.example/list',
+      rawContent: raw,
+      providerProfileParserVersion: 3,
+      selectedProxyTag: 'original',
+      outbounds: [
+        Outbound(
+          tag: 'original',
+          name: 'First',
+          config: {
+            'type': 'vless',
+            'server': 'one.example',
+            'server_port': 443,
+            'uuid': uuid,
+          },
+        ),
+      ],
+    );
+    await SubscriptionStore.save(old);
+    await SubscriptionStore.ensureProviderProfileMigration(old.id);
+    final migrated = (await SubscriptionStore.get(old.id))!;
+    expect(migrated.providerProfileParserVersion, 5);
+    expect(migrated.outbounds.map((node) => node.name), ['First', 'Second']);
+    expect(migrated.outbounds.last.config['xray_fragment'], isNotNull);
+    expect(
+      migrated.outbounds
+          .singleWhere((node) => node.tag == migrated.selectedProxyTag)
+          .name,
+      'First',
+    );
+  });
+
   test(
     'upgrades a stored Xray balancer and preserves its selection and pin',
     () async {
@@ -132,7 +174,7 @@ void main() {
       expect(migrated.selectedProxyTag, profile.tag);
       expect(migrated.proxyPins, contains(profile.tag));
       expect(migrated.showGroupMembers, isFalse);
-      expect(migrated.providerProfileParserVersion, 3);
+      expect(migrated.providerProfileParserVersion, 5);
       expect(
         (await SubscriptionStore.get(old.id))!.payloadRevision,
         migrated.payloadRevision,
@@ -287,7 +329,7 @@ void main() {
         expect(migratedProfile.config[xrayProfileUnsupportedKey], isNull);
         expect(
           migrated.providerProfileParserVersion,
-          otherSource == 'unusable' ? 1 : 3,
+          otherSource == 'unusable' ? 1 : 5,
         );
         expect(migrated.selectedProxyTag, profile.tag);
         expect(migrated.proxyPins, contains(profile.tag));
@@ -296,7 +338,7 @@ void main() {
         if (withSources) {
           expect(
             migrated.sources.first.snapshot.providerProfileParserVersion,
-            3,
+            5,
           );
           expect(migrated.sources.last.enabled, isFalse);
           expect(migrated.sources.last.snapshot.rawContent, stored!.rawContent);
