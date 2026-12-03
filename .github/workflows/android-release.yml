@@ -275,7 +275,7 @@ jobs:
               else
                 status=${PIPESTATUS[0]}
               fi
-              if [[ "$attempt" == 3 ]] || ! grep -Eq 'could not resolve plugin artifact .org[.]gradle[.]kotlin[.]kotlin-dsl:|Received status code (429|500|502|503|504) from server' "$log_file"; then
+              if [[ "$attempt" == 3 ]] || ! grep -Eq 'could not resolve plugin artifact .(org[.]gradle[.]kotlin[.]kotlin-dsl:|org[.]jetbrains[.]kotlin:kotlin-gradle-plugin:)|Received status code (429|500|502|503|504) from server' "$log_file"; then
                 rm -f "$log_file"
                 return "$((status == 0 ? 1 : status))"
               fi

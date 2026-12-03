@@ -2,6 +2,15 @@
 gradle.beforeSettings { settings ->
     if (settings.settingsDir.name == 'gradle' &&
         settings.settingsDir.parentFile.name == 'flutter_tools') {
+        settings.pluginManagement.resolutionStrategy.eachPlugin {
+            if (requested.id.id == 'org.jetbrains.kotlin.jvm') {
+                // Flutter 3.50 requests 2.2.20 in its included build. Resolve
+                // the new implementation from Maven Central without a marker.
+                def kotlinVersion = '2.5.0'
+                useVersion(kotlinVersion)
+                useModule("org.jetbrains.kotlin:kotlin-gradle-plugin:${kotlinVersion}")
+            }
+        }
         settings.pluginManagement.repositories {
             // These plugin markers and their implementation are published on
             // the portal. A Maven Central error must not block their lookup.
