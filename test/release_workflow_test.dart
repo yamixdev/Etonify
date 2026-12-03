@@ -37,7 +37,6 @@ void main() {
   test('Flutter workflows use the release SDK version', () {
     for (final path in const [
       '.github/workflows/ci.yml',
-      '.github/workflows/codeql.yml',
       '.github/workflows/android-release.yml',
       '.github/workflows/windows-ci.yml',
     ]) {

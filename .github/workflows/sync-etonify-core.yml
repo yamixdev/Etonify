@@ -289,6 +289,3 @@ jobs:
           set -euo pipefail
           # A push made with GITHUB_TOKEN does not fire push workflows.
           gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME"
-          if [[ "$GITHUB_REF_NAME" == master ]]; then
-            gh workflow run codeql.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME"
-          fi

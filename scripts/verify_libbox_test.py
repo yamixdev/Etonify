@@ -29,7 +29,7 @@ class SingTunProvenanceTests(unittest.TestCase):
                 verify_libbox.main()
     def test_verifier_workflows_initialize_recorded_core_first(self):
         root=Path(__file__).resolve().parents[1]
-        for name in ("ci.yml","android-release.yml","codeql.yml"):
+        for name in ("ci.yml","android-release.yml"):
             text=(root/".github/workflows"/name).read_text()
             with self.subTest(workflow=name):
                 command="git submodule update --init --depth 1 -- etonify-core"
