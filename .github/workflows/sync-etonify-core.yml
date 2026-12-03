@@ -7,8 +7,6 @@ on:
       - master
     paths:
       - etonify-core
-      - scripts/verify_libbox.py
-      - .github/workflows/sync-etonify-core.yml
   workflow_dispatch:
     inputs:
       expected_core_version:
@@ -17,6 +15,7 @@ on:
         type: string
 
 permissions:
+  actions: write
   contents: write
 
 concurrency:
@@ -224,8 +223,10 @@ jobs:
           retention-days: 14
 
       - name: Commit verified core update
+        id: publish
         shell: bash
         env:
+          CORE_COMMIT: ${{ steps.core_metadata.outputs.commit }}
           CORE_VERSION: ${{ steps.core_metadata.outputs.version }}
         run: |
           set -euo pipefail
@@ -257,4 +258,37 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "build(core): update libbox to ${CORE_VERSION}"
-          git push origin "HEAD:${GITHUB_REF_NAME}"
+
+          for attempt in 1 2 3; do
+            git fetch --no-tags origin "refs/heads/${GITHUB_REF_NAME}"
+            branch_head="$(git rev-parse FETCH_HEAD)"
+            if [[ "$(git rev-parse "${branch_head}:etonify-core")" != "$CORE_COMMIT" ]]; then
+              echo "::notice::The branch now pins a different core commit. Leaving its libbox to the next sync."
+              exit 0
+            fi
+            if ! git merge-base --is-ancestor "$GITHUB_SHA" "$branch_head"; then
+              echo "::error::The branch history changed during the sync. Start a new sync from its current tip."
+              exit 1
+            fi
+            git rebase "$branch_head"
+            python3 scripts/verify_libbox.py
+            if git push origin "HEAD:refs/heads/${GITHUB_REF_NAME}"; then
+              echo "published=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "::warning::Could not publish libbox on attempt $attempt."
+          done
+          exit 1
+
+      - name: Start client checks on the synced branch
+        if: steps.publish.outputs.published == 'true' && (github.ref_name == 'master' || github.ref_name == 'main')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # A push made with GITHUB_TOKEN does not fire push workflows.
+          gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME"
+          if [[ "$GITHUB_REF_NAME" == master ]]; then
+            gh workflow run codeql.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME"
+          fi

@@ -48,8 +48,13 @@ env:
   JAVA_VERSION: "21"
 
 jobs:
+  libbox:
+    uses: ./.github/workflows/check-libbox-pin.yml
+
   actions:
     name: GitHub Actions
+    needs: libbox
+    if: needs.libbox.outputs.ready == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -71,6 +76,8 @@ jobs:
 
   android:
     name: Android Java/Kotlin
+    needs: libbox
+    if: needs.libbox.outputs.ready == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
@@ -121,7 +128,10 @@ jobs:
 
       - name: Build Android debug sources
         working-directory: android
-        run: bash ./gradlew --init-script gradle/flutter-plugins.init.gradle --no-daemon :app:assembleDebug
+        # CodeQL supports Kotlin 2.4.2x. Keep this override in the analysis build.
+        run: >-
+          bash ./gradlew --init-script gradle/flutter-plugins.init.gradle --no-daemon
+          -Petonify.codeqlKotlinVersion=2.4.21 :app:assembleDebug
 
       - name: Analyze
         uses: github/codeql-action/analyze@a35ac6e6798d72df5475948b28efb89edc2e19ca # v4.37.9

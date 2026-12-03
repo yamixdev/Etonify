@@ -1,12 +1,23 @@
-// Flutter's included Gradle build resolves plugins separately from the app.
 gradle.beforeSettings { settings ->
+    // CodeQL cannot extract Kotlin 2.5 yet. Only its build sets this override.
+    def codeqlKotlinVersion = settings.providers.gradleProperty('etonify.codeqlKotlinVersion').orNull
+    if (codeqlKotlinVersion != null) {
+        settings.pluginManagement.resolutionStrategy.eachPlugin {
+            if (requested.id.id == 'org.jetbrains.kotlin.android') {
+                useVersion(codeqlKotlinVersion)
+                useModule("org.jetbrains.kotlin:kotlin-gradle-plugin:${codeqlKotlinVersion}")
+            }
+        }
+    }
+
+    // Flutter's included Gradle build resolves plugins separately from the app.
     if (settings.settingsDir.name == 'gradle' &&
         settings.settingsDir.parentFile.name == 'flutter_tools') {
         settings.pluginManagement.resolutionStrategy.eachPlugin {
             if (requested.id.id == 'org.jetbrains.kotlin.jvm') {
-                // Flutter 3.50 requests 2.2.20 in its included build. Resolve
-                // the new implementation from Maven Central without a marker.
-                def kotlinVersion = '2.5.0'
+                // Match the Kotlin version used by Gradle 9.8.1's kotlin-dsl.
+                // Resolve it directly on Maven Central to avoid the marker.
+                def kotlinVersion = '2.4.10'
                 useVersion(kotlinVersion)
                 useModule("org.jetbrains.kotlin:kotlin-gradle-plugin:${kotlinVersion}")
             }

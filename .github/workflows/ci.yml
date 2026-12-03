@@ -8,6 +8,8 @@ on:
       - develop
     tags-ignore:
       - "**"
+    paths-ignore:
+      - etonify-core
   pull_request:
   workflow_dispatch:
 
@@ -23,8 +25,13 @@ env:
   JAVA_VERSION: "21"
 
 jobs:
+  libbox:
+    uses: ./.github/workflows/check-libbox-pin.yml
+
   flutter-checks:
     name: Flutter checks
+    needs: libbox
+    if: needs.libbox.outputs.ready == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
