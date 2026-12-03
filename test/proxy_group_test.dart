@@ -4321,8 +4321,9 @@ void main() {
         routeRules
             .sublist(0, 6)
             .map((rule) => rule['action'] ?? rule['outbound']),
-        ['sniff', 'hijack-dns', 'reject', 'reject', 'direct', 'reject'],
+        ['sniff', 'reject', 'hijack-dns', 'reject', 'direct', 'reject'],
       );
+      expect(routeRules[1], {'protocol': 'stun', 'action': 'reject'});
       expect(plan.trafficRuleOverridesByRouteIndex, {
         6: rules[0],
         7: rules[1],

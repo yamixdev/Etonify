@@ -1835,7 +1835,7 @@ abstract class AppLocalizations {
   /// No description provided for @documentationDiagnosticsBody.
   ///
   /// In en, this message translates to:
-  /// **'In About → Resources & diagnostics, check the VPN state and export logs after the issue. Include the client version, network type, and what you did before the error. Review the file and remove private data before sharing.'**
+  /// **'Open About → Resources & diagnostics and export logs after the issue. The file includes client version, device details, and network type. Review it before sharing and describe what happened.'**
   String get documentationDiagnosticsBody;
 
   /// No description provided for @documentationDnsTitle.
@@ -1979,7 +1979,7 @@ abstract class AppLocalizations {
   /// No description provided for @legalPrivacyBody.
   ///
   /// In en, this message translates to:
-  /// **'# Etonify Privacy Policy\n\n## Summary\n\nEtonify has **no advertising, analytics SDKs, or hidden tracking**. MeowTeam does not sell user data or automatically receive your VPN keys.\n\n## Data stored on the device\n\nSubscriptions, profiles, selected servers, settings, diagnostic logs, and downloaded rule files are stored locally. Backups and exports may contain access keys, so keep them private.\n\n## Network requests\n\n- Subscription imports and refreshes contact the address supplied by the user. That server can see normal request information, including the IP address.\n- Client and routing-rule update checks contact GitHub and the sources named in the interface.\n- HWID is sent to a subscription service only for profiles where the user enables it.\n\n## Android permissions\n\n- **VPN service** creates the system VPN tunnel.\n- **QUERY_ALL_PACKAGES** is used only to display installed apps for split tunneling. The app list is not sent to MeowTeam.\n- **Camera** is used only to scan QR codes.\n- **Notifications** display VPN service state.\n- **APK installation** is used only for user-approved updates. Android shows a separate system confirmation.\n\n## Logs and messages\n\nLogs are stored locally until the user exports or sends them. Review exported files before sharing publicly. Information voluntarily sent through Telegram is handled under Telegram\'s rules.\n\nPrivacy questions can be sent directly to the developers: **https://t.me/etonify?direct**.'**
+  /// **'# Etonify Privacy Policy\n\n## Summary\n\nEtonify has **no advertising, analytics SDKs, or hidden tracking**. MeowTeam does not sell user data or automatically receive your VPN keys.\n\n## Data stored on the device\n\nSubscriptions, profiles, selected servers, settings, diagnostic logs, and downloaded rule files are stored locally. Backups and exports may contain access keys, so keep them private.\n\n## Network requests\n\n- Subscription imports and refreshes contact the address supplied by the user. That server can see normal request information, including the IP address.\n- Client and routing-rule update checks contact GitHub and the sources named in the interface.\n- HWID is sent to a subscription service only for profiles where the user enables it.\n\n## Android permissions\n\n- **VPN service** creates the system VPN tunnel.\n- **QUERY_ALL_PACKAGES** is used only to display installed apps for split tunneling. The app list is not sent to MeowTeam.\n- **Camera** is used only to scan QR codes.\n- **Notifications** display VPN service state.\n- **APK installation** is used only for user-approved updates. Android shows a separate system confirmation.\n\n## Logs and messages\n\nLogs stay on your device. Starting with version 0.4.1, Android log exports include the export time, app and core versions, device manufacturer and model, Android version, architecture, network type, and VPN status. The file may include crash or out-of-memory reports and technical details from the log. Etonify saves the file on request. A recipient gets it only if you choose to share it. Review the file before sending it. Information voluntarily sent through Telegram is handled under Telegram\'s rules.\n\nPrivacy questions can be sent directly to the developers: **https://t.me/etonify?direct**.'**
   String get legalPrivacyBody;
 
   /// No description provided for @coreVersionLabel.
@@ -4214,7 +4214,7 @@ abstract class AppLocalizations {
   /// No description provided for @clearLogsTitle.
   ///
   /// In en, this message translates to:
-  /// **'Clear logs'**
+  /// **'Clear app log'**
   String get clearLogsTitle;
 
   /// No description provided for @logsFilterTitle.
@@ -4270,6 +4270,54 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No logs yet'**
   String get noLogsTitle;
+
+  /// No description provided for @logsNoMatches.
+  ///
+  /// In en, this message translates to:
+  /// **'No entries at this level'**
+  String get logsNoMatches;
+
+  /// No description provided for @logsExportTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Export logs'**
+  String get logsExportTitle;
+
+  /// No description provided for @logsExportPrivacyTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Privacy policy updated'**
+  String get logsExportPrivacyTitle;
+
+  /// No description provided for @logsExportDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Diagnostic exports include Etonify and core versions, your device model, Android version, network type and VPN status. Etonify saves the report on request. Sending it is up to you.'**
+  String get logsExportDescription;
+
+  /// No description provided for @logsExportPrivacyDecline.
+  ///
+  /// In en, this message translates to:
+  /// **'Not now'**
+  String get logsExportPrivacyDecline;
+
+  /// No description provided for @logsExportPrivacyAccept.
+  ///
+  /// In en, this message translates to:
+  /// **'Agree and export'**
+  String get logsExportPrivacyAccept;
+
+  /// No description provided for @logsExportSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'Log file saved'**
+  String get logsExportSaved;
+
+  /// No description provided for @logsExportFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not save logs'**
+  String get logsExportFailed;
 
   /// No description provided for @continueLabel.
   ///
@@ -5907,13 +5955,13 @@ abstract class AppLocalizations {
   /// No description provided for @blockLeaksTitle.
   ///
   /// In en, this message translates to:
-  /// **'Fix some leaks'**
+  /// **'Block STUN'**
   String get blockLeaksTitle;
 
   /// No description provided for @blockLeaksSubtitle.
   ///
   /// In en, this message translates to:
-  /// **'Blocks only STUN/WebRTC traffic that may bypass the proxy'**
+  /// **'Blocks detected UDP STUN traffic routed through Etonify. This may affect calls and other apps that use WebRTC.'**
   String get blockLeaksSubtitle;
 
   /// No description provided for @addSubscriptionCaption.
@@ -7041,13 +7089,13 @@ abstract class AppLocalizations {
   /// No description provided for @routingBlockLeaksCompact.
   ///
   /// In en, this message translates to:
-  /// **'Block STUN/WebRTC'**
+  /// **'Block STUN'**
   String get routingBlockLeaksCompact;
 
   /// No description provided for @routingBlockLeaksSummary.
   ///
   /// In en, this message translates to:
-  /// **'Reduce WebRTC traffic bypassing the proxy'**
+  /// **'Restricts STUN traffic routed through Etonify'**
   String get routingBlockLeaksSummary;
 
   /// No description provided for @routingBypassLocalSummary.

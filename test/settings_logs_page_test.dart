@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -8,6 +9,7 @@ import 'package:meow_client/app/providers/app_settings_provider.dart';
 import 'package:meow_client/features/settings/settings_logs_page.dart';
 import 'package:meow_client/l10n/app_localizations.dart';
 import 'package:meow_client/logging/app_log_store.dart';
+import 'package:meow_client/singbox/singbox_api.g.dart';
 
 Widget _logsApp({
   String singBoxLogLevel = 'warning',
@@ -113,6 +115,70 @@ void main() {
 
     expect(find.textContaining('test-tag'), findsOneWidget);
     expect(find.textContaining('Sample log message here'), findsOneWidget);
+    await tester.tap(find.text('Sample log message here'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SelectableText), findsOneWidget);
+  });
+
+  testWidgets('declining prevents export and agreeing is remembered', (
+    tester,
+  ) async {
+    var accepted = false;
+    var saves = 0;
+    var exports = 0;
+    final messenger = tester.binding.defaultBinaryMessenger;
+    void mock(String method, List<Object?> Function() respond) {
+      final channel = BasicMessageChannel<Object?>(
+        'dev.flutter.pigeon.meow_client.SingboxHostApi.$method',
+        SingboxHostApi.pigeonChannelCodec,
+      );
+      messenger.setMockDecodedMessageHandler(channel, (_) async => respond());
+      addTearDown(() => messenger.setMockDecodedMessageHandler(channel, null));
+    }
+
+    mock('hasAcceptedLogExportPrivacy', () => [accepted]);
+    mock('acceptLogExportPrivacy', () {
+      saves++;
+      accepted = true;
+      return [null];
+    });
+    mock('exportLogs', () {
+      expect(accepted, isTrue);
+      exports++;
+      return [null]; // The user cancelled the system file picker.
+    });
+
+    await tester.pumpWidget(_logsApp());
+    await tester.pumpAndSettle();
+    Future<void> startExport() async {
+      await tester.tap(find.byTooltip('Export logs'));
+      await tester.pumpAndSettle();
+    }
+
+    await startExport();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.text('Privacy policy updated'), findsOneWidget);
+    expect(find.textContaining('device model'), findsOneWidget);
+    expect(find.textContaining('network type'), findsOneWidget);
+    await tester.tap(find.text('Not now'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(saves, 0);
+    expect(exports, 0);
+
+    await startExport();
+    await tester.tap(find.text('Agree and export'));
+    await tester.pumpAndSettle();
+    expect(saves, 1);
+    expect(exports, 1);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(_logsApp());
+    await tester.pumpAndSettle();
+    await startExport();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(saves, 1);
+    expect(exports, 2);
   });
 
   testWidgets('can pick a new sing-box log level from menu', (tester) async {

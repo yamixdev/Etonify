@@ -381,6 +381,12 @@ object MeowDefaultNetworkMonitor {
     internal fun upstreamServerNetwork(): ServerNetwork? =
         resolveBestNetwork()?.let(::serverNetworkType)
 
+    internal fun diagnosticTransport(): String {
+        val network = selectedVpnUpstream() ?: resolveBestNetwork() ?: return "unavailable"
+        return MeowApplication.connectivity.getNetworkCapabilities(network)
+            ?.let(::describeTransports) ?: "unknown"
+    }
+
     internal fun clearWifiFailover() {
         val changed = synchronized(lock) {
             if (wifiFailover == null) false else {

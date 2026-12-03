@@ -426,14 +426,6 @@ class MeowVpnPlatformInterface(
                 append(excludedPackages.size)
                 append(" appliedDisallowed=")
                 append(appliedExcludedPackages.size)
-                if (appliedIncludedPackages.isNotEmpty()) {
-                    append(" allowedPackages=")
-                    append(appliedIncludedPackages.joinToString(","))
-                }
-                if (appliedExcludedPackages.isNotEmpty()) {
-                    append(" disallowedPackages=")
-                    append(appliedExcludedPackages.joinToString(","))
-                }
             }
             MeowDiagnostics.log(
                 "MeowVpnPlatform",

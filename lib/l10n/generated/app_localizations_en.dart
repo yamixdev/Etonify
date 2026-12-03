@@ -986,7 +986,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get documentationDiagnosticsBody =>
-      'In About → Resources & diagnostics, check the VPN state and export logs after the issue. Include the client version, network type, and what you did before the error. Review the file and remove private data before sharing.';
+      'Open About → Resources & diagnostics and export logs after the issue. The file includes client version, device details, and network type. Review it before sharing and describe what happened.';
 
   @override
   String get documentationDnsTitle => 'DNS and split tunneling';
@@ -1071,7 +1071,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get legalPrivacyBody =>
-      '# Etonify Privacy Policy\n\n## Summary\n\nEtonify has **no advertising, analytics SDKs, or hidden tracking**. MeowTeam does not sell user data or automatically receive your VPN keys.\n\n## Data stored on the device\n\nSubscriptions, profiles, selected servers, settings, diagnostic logs, and downloaded rule files are stored locally. Backups and exports may contain access keys, so keep them private.\n\n## Network requests\n\n- Subscription imports and refreshes contact the address supplied by the user. That server can see normal request information, including the IP address.\n- Client and routing-rule update checks contact GitHub and the sources named in the interface.\n- HWID is sent to a subscription service only for profiles where the user enables it.\n\n## Android permissions\n\n- **VPN service** creates the system VPN tunnel.\n- **QUERY_ALL_PACKAGES** is used only to display installed apps for split tunneling. The app list is not sent to MeowTeam.\n- **Camera** is used only to scan QR codes.\n- **Notifications** display VPN service state.\n- **APK installation** is used only for user-approved updates. Android shows a separate system confirmation.\n\n## Logs and messages\n\nLogs are stored locally until the user exports or sends them. Review exported files before sharing publicly. Information voluntarily sent through Telegram is handled under Telegram\'s rules.\n\nPrivacy questions can be sent directly to the developers: **https://t.me/etonify?direct**.';
+      '# Etonify Privacy Policy\n\n## Summary\n\nEtonify has **no advertising, analytics SDKs, or hidden tracking**. MeowTeam does not sell user data or automatically receive your VPN keys.\n\n## Data stored on the device\n\nSubscriptions, profiles, selected servers, settings, diagnostic logs, and downloaded rule files are stored locally. Backups and exports may contain access keys, so keep them private.\n\n## Network requests\n\n- Subscription imports and refreshes contact the address supplied by the user. That server can see normal request information, including the IP address.\n- Client and routing-rule update checks contact GitHub and the sources named in the interface.\n- HWID is sent to a subscription service only for profiles where the user enables it.\n\n## Android permissions\n\n- **VPN service** creates the system VPN tunnel.\n- **QUERY_ALL_PACKAGES** is used only to display installed apps for split tunneling. The app list is not sent to MeowTeam.\n- **Camera** is used only to scan QR codes.\n- **Notifications** display VPN service state.\n- **APK installation** is used only for user-approved updates. Android shows a separate system confirmation.\n\n## Logs and messages\n\nLogs stay on your device. Starting with version 0.4.1, Android log exports include the export time, app and core versions, device manufacturer and model, Android version, architecture, network type, and VPN status. The file may include crash or out-of-memory reports and technical details from the log. Etonify saves the file on request. A recipient gets it only if you choose to share it. Review the file before sending it. Information voluntarily sent through Telegram is handled under Telegram\'s rules.\n\nPrivacy questions can be sent directly to the developers: **https://t.me/etonify?direct**.';
 
   @override
   String get coreVersionLabel => 'Core version';
@@ -2335,7 +2335,7 @@ class AppLocalizationsEn extends AppLocalizations {
       'VPN did not stop completely. Open logs and try again.';
 
   @override
-  String get clearLogsTitle => 'Clear logs';
+  String get clearLogsTitle => 'Clear app log';
 
   @override
   String get logsFilterTitle => 'Filter';
@@ -2363,6 +2363,31 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get noLogsTitle => 'No logs yet';
+
+  @override
+  String get logsNoMatches => 'No entries at this level';
+
+  @override
+  String get logsExportTitle => 'Export logs';
+
+  @override
+  String get logsExportPrivacyTitle => 'Privacy policy updated';
+
+  @override
+  String get logsExportDescription =>
+      'Diagnostic exports include Etonify and core versions, your device model, Android version, network type and VPN status. Etonify saves the report on request. Sending it is up to you.';
+
+  @override
+  String get logsExportPrivacyDecline => 'Not now';
+
+  @override
+  String get logsExportPrivacyAccept => 'Agree and export';
+
+  @override
+  String get logsExportSaved => 'Log file saved';
+
+  @override
+  String get logsExportFailed => 'Could not save logs';
 
   @override
   String get continueLabel => 'Get started';
@@ -3339,11 +3364,11 @@ class AppLocalizationsEn extends AppLocalizations {
       'More aggressive mode with a 300 ms fallback delay.';
 
   @override
-  String get blockLeaksTitle => 'Fix some leaks';
+  String get blockLeaksTitle => 'Block STUN';
 
   @override
   String get blockLeaksSubtitle =>
-      'Blocks only STUN/WebRTC traffic that may bypass the proxy';
+      'Blocks detected UDP STUN traffic routed through Etonify. This may affect calls and other apps that use WebRTC.';
 
   @override
   String get addSubscriptionCaption => 'Add a subscription from a link or file';
@@ -3971,11 +3996,11 @@ class AppLocalizationsEn extends AppLocalizations {
       'Could not apply or save settings. Check your connection and try again.';
 
   @override
-  String get routingBlockLeaksCompact => 'Block STUN/WebRTC';
+  String get routingBlockLeaksCompact => 'Block STUN';
 
   @override
   String get routingBlockLeaksSummary =>
-      'Reduce WebRTC traffic bypassing the proxy';
+      'Restricts STUN traffic routed through Etonify';
 
   @override
   String get routingBypassLocalSummary => 'Local addresses connect directly';

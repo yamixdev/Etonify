@@ -5,9 +5,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meow_client/app/providers/app_settings_commands_provider.dart';
 import 'package:meow_client/app/providers/app_settings_provider.dart';
 import 'package:meow_client/core/widgets/app_notice.dart';
+import 'package:meow_client/features/settings/diagnostic_report_export.dart';
 import 'package:meow_client/l10n/generated/app_localizations.dart';
 import 'package:meow_client/logging/app_log_store.dart';
-import 'package:meow_client/singbox/singbox_runtime.dart';
 import 'package:meow_client/widgets/progressive_blur_scaffold.dart';
 
 class SettingsLogsPage extends ConsumerStatefulWidget {
@@ -30,6 +30,7 @@ class _SettingsLogsPageState extends ConsumerState<SettingsLogsPage> {
     'error',
   ];
   String _levelFilter = 'all';
+  bool _exporting = false;
   final ScrollController _scrollController = ScrollController();
 
   @override
@@ -57,39 +58,34 @@ class _SettingsLogsPageState extends ConsumerState<SettingsLogsPage> {
     'debug',
   ];
 
-  Future<void> _exportVisibleLogs(BuildContext context) async {
-    final output = _buildVisibleLogsText();
-    String? exportUri;
+  Future<void> _exportLogs(BuildContext context) async {
+    if (_exporting) return;
+    final l10n = AppLocalizations.of(context);
+    setState(() => _exporting = true);
     try {
-      exportUri = await SingboxRuntime.instance.exportLogs(
-        content: output,
-        suggestedName: 'meow-logs-${DateTime.now().millisecondsSinceEpoch}.txt',
+      final exportUri = await exportDiagnosticReport(
+        context,
+        readContent: AppLogStore.dumpForExport,
+        suggestedName:
+            'etonify-logs-${DateTime.now().millisecondsSinceEpoch}.txt',
+      );
+      if (!context.mounted || exportUri == null) return;
+      AppNotice.show(
+        context,
+        l10n.logsExportSaved,
+        tone: AppNoticeTone.success,
       );
     } catch (_) {
-      exportUri = null;
+      if (context.mounted) {
+        AppNotice.show(
+          context,
+          l10n.logsExportFailed,
+          tone: AppNoticeTone.error,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _exporting = false);
     }
-    if (!context.mounted) return;
-    AppNotice.show(
-      context,
-      exportUri == null
-          ? 'Export failed or cancelled'
-          : 'Logs saved: $exportUri',
-      tone: exportUri == null ? AppNoticeTone.error : AppNoticeTone.success,
-    );
-  }
-
-  String _buildVisibleLogsText() {
-    final filtered = AppLogStore.entries.value
-        .where(_matchesFilter)
-        .toList(growable: false);
-    return filtered
-        .map((entry) {
-          return '[${entry.level.toUpperCase()}] '
-              '${entry.timestamp.toIso8601String()} '
-              '${entry.title}\n'
-              '${entry.message}';
-        })
-        .join('\n\n');
   }
 
   bool _matchesFilter(AppLogEntry entry) {
@@ -176,7 +172,7 @@ class _SettingsLogsPageState extends ConsumerState<SettingsLogsPage> {
       },
     );
 
-    if (selected == null || selected == _levelFilter) {
+    if (!mounted || selected == null || selected == _levelFilter) {
       return;
     }
     setState(() {
@@ -234,7 +230,7 @@ class _SettingsLogsPageState extends ConsumerState<SettingsLogsPage> {
       },
     );
 
-    if (selected == null || selected == currentSingBoxLogLevel) {
+    if (!mounted || selected == null || selected == currentSingBoxLogLevel) {
       return;
     }
     ref.read(appSettingsCommandsProvider).setSingBoxLogLevel(selected);
@@ -248,15 +244,13 @@ class _SettingsLogsPageState extends ConsumerState<SettingsLogsPage> {
         await _showSingBoxLogLevelPicker(context);
       case _menuClear:
         AppLogStore.clear();
-        if (mounted) {
-          setState(() {});
-        }
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    final colors = Theme.of(context).colorScheme;
     final currentSingBoxLogLevel = ref
         .watch(appSettingsProvider)
         .controller
@@ -278,9 +272,11 @@ class _SettingsLogsPageState extends ConsumerState<SettingsLogsPage> {
             },
           ),
           IconButton(
-            onPressed: () => _exportVisibleLogs(context),
-            icon: const Icon(Icons.file_upload_outlined),
-            tooltip: 'Export logs',
+            onPressed: _exporting
+                ? null
+                : () => unawaited(_exportLogs(context)),
+            icon: const Icon(Icons.save_alt_rounded),
+            tooltip: l10n.logsExportTitle,
           ),
           PopupMenuButton<String>(
             tooltip: MaterialLocalizations.of(context).showMenuTooltip,
@@ -318,20 +314,20 @@ class _SettingsLogsPageState extends ConsumerState<SettingsLogsPage> {
       body: ValueListenableBuilder<List<AppLogEntry>>(
         valueListenable: AppLogStore.entries,
         builder: (context, entries, _) {
-          final filtered = entries
-              .where(_matchesFilter)
-              .toList(growable: false);
+          final filtered = _levelFilter == 'all'
+              ? entries
+              : entries.where(_matchesFilter).toList(growable: false);
 
           return ColoredBox(
-            color: const Color(0xFF111317),
+            color: colors.surface,
             child: filtered.isEmpty
                 ? Center(
                     child: Padding(
                       padding: const EdgeInsets.all(24),
                       child: Text(
-                        l10n.noLogsTitle,
+                        entries.isEmpty ? l10n.noLogsTitle : l10n.logsNoMatches,
                         style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          color: Colors.white.withValues(alpha: .55),
+                          color: colors.onSurfaceVariant,
                         ),
                       ),
                     ),
@@ -345,20 +341,18 @@ class _SettingsLogsPageState extends ConsumerState<SettingsLogsPage> {
                       appBottomSafePadding(context, 16),
                     ),
                     itemCount: filtered.length,
-                    separatorBuilder: (context, index) => Divider(
-                      height: 1,
-                      color: Colors.white.withValues(alpha: .06),
-                    ),
+                    separatorBuilder: (context, index) =>
+                        Divider(height: 1, color: colors.outlineVariant),
                     itemBuilder: (context, index) {
                       final entry = filtered[index];
                       return _LogEntryRow(
                         entry: entry,
                         levelLabel: _filterLabel(l10n, entry.level),
                         color: switch (entry.level) {
-                          'error' => const Color(0xFFFF8E8E),
-                          'warning' => const Color(0xFFFFC27A),
-                          'debug' => const Color(0xFF8FB4FF),
-                          _ => const Color(0xFF9FD3B3),
+                          'error' => colors.error,
+                          'warning' => colors.tertiary,
+                          'info' => colors.primary,
+                          _ => colors.onSurfaceVariant,
                         },
                         onOpen: () => _openEntryDetails(entry),
                       );
@@ -399,25 +393,19 @@ class _LogEntryRow extends StatelessWidget {
     final titleStyle = theme.textTheme.labelMedium?.copyWith(
       color: color,
       fontFamily: 'monospace',
+      fontWeight: FontWeight.w600,
     );
     final previewStyle = theme.textTheme.bodySmall?.copyWith(
-      color: Colors.white.withValues(alpha: .9),
+      color: theme.colorScheme.onSurface,
       fontFamily: 'monospace',
       height: 1.35,
     );
 
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final textWidth = (constraints.maxWidth - 50).clamp(
-          0.0,
-          constraints.maxWidth,
-        );
-        final expandable =
-            message.contains('\n') ||
-            message.length > preview.length ||
-            _textOverflowsOneLine(context, titleText, titleStyle, textWidth) ||
-            _textOverflowsOneLine(context, preview, previewStyle, textWidth);
-        final content = Padding(
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onOpen,
+        child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 10),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -442,7 +430,7 @@ class _LogEntryRow extends StatelessWidget {
                     const SizedBox(height: 4),
                     Text(
                       preview,
-                      maxLines: 1,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: previewStyle,
                     ),
@@ -450,24 +438,15 @@ class _LogEntryRow extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 8),
-              SizedBox(
-                width: 18,
-                child: expandable
-                    ? Icon(
-                        Icons.chevron_right_rounded,
-                        size: 18,
-                        color: Colors.white.withValues(alpha: .35),
-                      )
-                    : null,
+              Icon(
+                Icons.chevron_right_rounded,
+                size: 18,
+                color: theme.colorScheme.onSurfaceVariant,
               ),
             ],
           ),
-        );
-        if (!expandable) {
-          return content;
-        }
-        return InkWell(onTap: onOpen, child: content);
-      },
+        ),
+      ),
     );
   }
 
@@ -488,26 +467,6 @@ class _LogEntryRow extends StatelessWidget {
     }
     return buffer.toString();
   }
-
-  bool _textOverflowsOneLine(
-    BuildContext context,
-    String text,
-    TextStyle? style,
-    double maxWidth,
-  ) {
-    if (text.isEmpty || maxWidth <= 0) {
-      return false;
-    }
-    final painter = TextPainter(
-      text: TextSpan(text: text, style: style),
-      maxLines: 1,
-      textDirection: Directionality.of(context),
-      textScaler: MediaQuery.textScalerOf(context),
-    )..layout(maxWidth: maxWidth);
-    final exceeded = painter.didExceedMaxLines;
-    painter.dispose();
-    return exceeded;
-  }
 }
 
 class _LogEntryDetailsPage extends StatelessWidget {
@@ -522,7 +481,7 @@ class _LogEntryDetailsPage extends StatelessWidget {
     return ProgressiveBlurScaffold(
       appBar: AppBar(title: Text(entry.title)),
       body: ColoredBox(
-        color: const Color(0xFF111317),
+        color: theme.colorScheme.surface,
         child: ListView(
           padding: EdgeInsets.fromLTRB(
             16,
@@ -534,15 +493,15 @@ class _LogEntryDetailsPage extends StatelessWidget {
             Text(
               '[${entry.level.toUpperCase()}] $timestamp',
               style: theme.textTheme.bodySmall?.copyWith(
-                color: Colors.white.withValues(alpha: .55),
+                color: theme.colorScheme.onSurfaceVariant,
                 fontFamily: 'monospace',
               ),
             ),
             const SizedBox(height: 12),
-            Text(
+            SelectableText(
               entry.message,
               style: theme.textTheme.bodySmall?.copyWith(
-                color: Colors.white.withValues(alpha: .92),
+                color: theme.colorScheme.onSurface,
                 fontFamily: 'monospace',
                 height: 1.35,
               ),

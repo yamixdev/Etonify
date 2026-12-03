@@ -381,6 +381,8 @@ class SingboxConfigBuilder {
 
     final routeRulesBeforePreset = <Map<String, Object>>[
       {'action': 'sniff'},
+      // Recognized STUN must not fall through to the port-based DNS rule.
+      if (blockLeaks) {'protocol': 'stun', 'action': 'reject'},
       {
         'type': 'logical',
         'mode': 'or',
@@ -398,7 +400,6 @@ class SingboxConfigBuilder {
           'action': 'reject',
           'method': 'drop',
         },
-      if (blockLeaks) {'protocol': 'stun', 'action': 'reject'},
       if (bypassLocalNetwork) {'ip_is_private': true, 'outbound': 'direct'},
       if (adBlockActive)
         {..._adBlockRejectionMatch(adBlockAllowActive), 'action': 'reject'},

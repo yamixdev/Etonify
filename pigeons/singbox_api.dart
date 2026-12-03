@@ -414,6 +414,12 @@ abstract class SingboxHostApi {
   NetworkInterfaceStateMessage getNetworkInterfaceState();
 
   @asyncCallback
+  bool hasAcceptedLogExportPrivacy();
+
+  @asyncCallback
+  void acceptLogExportPrivacy();
+
+  @asyncCallback
   String? exportLogs(String content, String suggestedName);
 
   @asyncCallback

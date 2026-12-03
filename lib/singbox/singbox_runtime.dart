@@ -671,15 +671,15 @@ class SingboxRuntime {
     }
   }
 
+  Future<bool> hasAcceptedLogExportPrivacy() =>
+      _hostApi.hasAcceptedLogExportPrivacy();
+
+  Future<void> acceptLogExportPrivacy() => _hostApi.acceptLogExportPrivacy();
+
   Future<String?> exportLogs({
     required String content,
     required String suggestedName,
-  }) {
-    if (!Platform.isAndroid) {
-      return Future<String?>.value(null);
-    }
-    return _hostApi.exportLogs(content, suggestedName);
-  }
+  }) => _hostApi.exportLogs(content, suggestedName);
 
   Future<bool> canInstallApks() async {
     if (!Platform.isAndroid) {

@@ -112,6 +112,7 @@ void main() {
               .cast<Map<String, Object?>>();
           expect(rules.take(5).toList(), [
             {'action': 'sniff'},
+            {'protocol': 'stun', 'action': 'reject'},
             {
               'type': 'logical',
               'mode': 'or',
@@ -128,7 +129,6 @@ void main() {
               'action': 'reject',
               'method': 'drop',
             },
-            {'protocol': 'stun', 'action': 'reject'},
             {'ip_is_private': true, 'outbound': 'direct'},
           ]);
           expect(rules[5], {

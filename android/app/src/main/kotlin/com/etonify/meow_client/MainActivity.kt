@@ -74,6 +74,7 @@ import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 import java.security.MessageDigest
+import java.time.Instant
 import java.util.concurrent.Executors
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -83,6 +84,9 @@ class MainActivity : FlutterFragmentActivity() {
     companion object {
         private const val TAG = "MeowMainActivity"
         private const val QUICK_TILE_LABEL_FILE = "quick_tile_label.txt"
+        // Bump when the diagnostic export disclosure changes materially.
+        private const val LOG_EXPORT_PRIVACY_REVISION = "0.4.1-1"
+        private const val LOG_EXPORT_PRIVACY_REVISION_KEY = "accepted_revision"
         private const val MAX_SUBSCRIPTION_REDIRECTS = 5
         private val SUBSCRIPTION_REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
     }
@@ -465,6 +469,11 @@ class MainActivity : FlutterFragmentActivity() {
             ?.toSet()
             .orEmpty()
 
+    private fun logExportPreferences() = getSharedPreferences("log_export_privacy", MODE_PRIVATE)
+
+    private fun hasAcceptedLogExportPrivacy(): Boolean =
+        logExportPreferences().getString(LOG_EXPORT_PRIVACY_REVISION_KEY, null) == LOG_EXPORT_PRIVACY_REVISION
+
     private fun launchLogExport(
         content: String,
         suggestedName: String,
@@ -476,6 +485,7 @@ class MainActivity : FlutterFragmentActivity() {
         }
         pendingExportResult = result
         ioTasks.execute(task = {
+            check(hasAcceptedLogExportPrivacy()) { "Log export privacy consent is required." }
             logsWithNativeDiagnostics(content).toByteArray(Charsets.UTF_8)
         }) { prepared ->
             if (pendingExportResult !== result) return@execute
@@ -1554,17 +1564,35 @@ class MainActivity : FlutterFragmentActivity() {
         val nativeDiagnostics = MeowDiagnostics.readTail()
         val crashReport = MeowDiagnostics.readCrashReportTail()
         val oomReport = MeowDiagnostics.readLatestOomReportMetadata()
-        val runtimeSnapshot = runCatching { runtimeStatusMap().toString() }.getOrDefault("unavailable")
+        val appVersion = runCatching { getAppVersionInfo() }.getOrDefault(emptyMap())
+        val coreVersion = runCatching { Libbox.version() }.getOrDefault("unknown")
+        val networkTransport = runCatching { MeowDefaultNetworkMonitor.diagnosticTransport() }
+            .getOrDefault("unknown")
+        val runtimeSnapshot = runCatching { runtimeStatusMap() }.getOrDefault(emptyMap())
         val splitSnapshot = MeowVpnPlatformInterface.describeLastTunPackages()
         return MeowLogSanitizer.redact(buildString {
-            append(content)
-            if (content.isNotBlank()) {
-                append("\n\n")
+            appendLine("# Etonify diagnostic report")
+            appendLine("Maintainer: MeowTeam (yamixdev, dudosxdev)")
+            appendLine("App version: ${appVersion["versionName"] ?: "unknown"} (build ${appVersion["versionCode"] ?: "unknown"})")
+            appendLine("Core version: $coreVersion")
+            appendLine("Exported at: ${Instant.now()}")
+            appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL}")
+            appendLine("System: Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+            appendLine("ABI: ${Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"}")
+            appendLine("Network: $networkTransport")
+            appendLine()
+            appendLine("# Runtime snapshot")
+            for (key in listOf(
+                "mode", "running", "runtimeGeneration", "recordedServiceState", "nativeRecoveryPending",
+                "coreMemoryBytes", "coreGoroutines", "connectionsIn", "connectionsOut",
+            )) {
+                runtimeSnapshot[key]?.let { appendLine("$key: $it") }
             }
-            append("# Runtime snapshot\n")
-            append(runtimeSnapshot)
-            append("\n# Split tunnel snapshot\n")
-            append(splitSnapshot)
+            appendLine("Split tunneling: $splitSnapshot")
+            if (content.isNotBlank()) {
+                appendLine()
+                appendLine(content)
+            }
             if (nativeDiagnostics.isNotBlank()) {
                 append("\n# Native diagnostics\n")
                 append(nativeDiagnostics)
@@ -2009,6 +2037,18 @@ class MainActivity : FlutterFragmentActivity() {
                             ),
                         ),
                     )
+                }
+
+                override fun hasAcceptedLogExportPrivacy(callback: (Result<Boolean>) -> Unit) {
+                    ioTasks.execute(task = this@MainActivity::hasAcceptedLogExportPrivacy, callback = callback)
+                }
+
+                override fun acceptLogExportPrivacy(callback: (Result<Unit>) -> Unit) {
+                    ioTasks.execute(task = {
+                        check(logExportPreferences().edit()
+                            .putString(LOG_EXPORT_PRIVACY_REVISION_KEY, LOG_EXPORT_PRIVACY_REVISION)
+                            .commit()) { "Could not save log export privacy consent." }
+                    }, callback = callback)
                 }
 
                 override fun exportLogs(

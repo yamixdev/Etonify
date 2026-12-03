@@ -72,6 +72,25 @@ void main() {
       expect(AppLogStore.normalizeMessage('[32mINFO[0m ready'), 'INFO ready');
     });
 
+    test('exports bounded older warnings and errors with recent logs', () {
+      AppLogStore.warning('old-warning', 'Early warning');
+      AppLogStore.error('old-error', 'Authorization: Bearer private-token');
+      for (var index = 0; index < 130; index++) {
+        AppLogStore.info('recent', 'Message $index');
+      }
+
+      expect(AppLogStore.entries.value, hasLength(120));
+      expect(AppLogStore.dump(), isNot(contains('old-warning')));
+      final export = AppLogStore.dumpForExport();
+      expect(export, contains('# Earlier warnings and errors'));
+      expect(export, contains('old-warning'));
+      expect(export, contains('old-error'));
+      expect(export, contains('Message 129'));
+      expect(export, isNot(contains('private-token')));
+      AppLogStore.clear();
+      expect(AppLogStore.dumpForExport(), isNot(contains('old-warning')));
+    });
+
     test('counts encoded JSON bytes without materializing the full JSON', () {
       final config = <String, dynamic>{
         'name': 'Россия "VPN"',

@@ -1,3 +1,5 @@
+import 'dart:collection';
+
 import 'package:flutter/foundation.dart';
 
 class AppLogEntry {
@@ -18,6 +20,7 @@ class AppLogStore {
   AppLogStore._();
 
   static const _maxEntries = 120;
+  static const _maxPreviousImportantEntries = 40;
   static const _maxEntryMessageChars = 16 * 1024;
   static const _dedupeWindow = Duration(milliseconds: 900);
   static final RegExp _ansiEscapePattern = RegExp(r'\x1B\[[0-9;]*[A-Za-z]');
@@ -46,12 +49,17 @@ class AppLogStore {
     r'\b(uuid|password|private_key|pre_shared_key|server_key|token|access_token|authorization|cookie|x-hwid|custom_hwid)\s*[:=]\s*([^\s,;]+)',
     caseSensitive: false,
   );
+  static final RegExp _authorizationHeaderPattern = RegExp(
+    r'\b(authorization)\s*[:=]\s*(?:bearer|basic)[ \t]+[^\s,;]+',
+    caseSensitive: false,
+  );
   static final RegExp _uuidPattern = RegExp(
     r'\b[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b',
     caseSensitive: false,
   );
   static final ValueNotifier<List<AppLogEntry>> entries =
       ValueNotifier<List<AppLogEntry>>(const []);
+  static final _previousImportantEntries = Queue<AppLogEntry>();
   static AppLogEntry? _lastEntry;
 
   static void info(String title, String message) {
@@ -110,11 +118,7 @@ class AppLogStore {
     if (normalized.isEmpty) {
       return;
     }
-    final next = List<AppLogEntry>.from(entries.value)..addAll(normalized);
-    if (next.length > _maxEntries) {
-      next.removeRange(0, next.length - _maxEntries);
-    }
-    entries.value = List<AppLogEntry>.unmodifiable(next);
+    _publish(List<AppLogEntry>.of(entries.value)..addAll(normalized));
   }
 
   static void ingest(
@@ -183,16 +187,30 @@ class AppLogStore {
   static int jsonUtf8LengthForTest(Object? value) => _jsonUtf8Length(value);
 
   static void clear() {
+    _previousImportantEntries.clear();
     entries.value = const [];
     _lastEntry = null;
   }
 
   static String dump() {
-    return entries.value
-        .map((entry) {
-          final timestamp = entry.timestamp.toIso8601String();
-          return '[$timestamp] ${entry.level.toUpperCase()} ${entry.title}\n${entry.message}';
-        })
+    return _formatEntries(entries.value);
+  }
+
+  static String dumpForExport() {
+    final earlier = _formatEntries(_previousImportantEntries);
+    return [
+      if (earlier.isNotEmpty) '# Earlier warnings and errors\n$earlier',
+      '# Recent app logs\n${dump()}',
+    ].join('\n\n');
+  }
+
+  static String _formatEntries(Iterable<AppLogEntry> source) {
+    return source
+        .map(
+          (entry) =>
+              '[${entry.timestamp.toUtc().toIso8601String()}] '
+              '${entry.level.toUpperCase()} ${entry.title}\n${entry.message}',
+        )
         .join('\n\n');
   }
 
@@ -202,9 +220,21 @@ class AppLogStore {
       return;
     }
     _lastEntry = bounded;
-    final next = List<AppLogEntry>.from(entries.value)..add(bounded);
+    _publish(List<AppLogEntry>.of(entries.value)..add(bounded));
+  }
+
+  static void _publish(List<AppLogEntry> next) {
     if (next.length > _maxEntries) {
-      next.removeRange(0, next.length - _maxEntries);
+      final overflow = next.length - _maxEntries;
+      for (var index = 0; index < overflow; index++) {
+        final entry = next[index];
+        if (entry.level != 'warning' && entry.level != 'error') continue;
+        if (_previousImportantEntries.length == _maxPreviousImportantEntries) {
+          _previousImportantEntries.removeFirst();
+        }
+        _previousImportantEntries.addLast(entry);
+      }
+      next.removeRange(0, overflow);
     }
     entries.value = List<AppLogEntry>.unmodifiable(next);
   }
@@ -278,6 +308,10 @@ class AppLogStore {
       result = result.replaceAllMapped(_jsonSecretPattern, _redactJsonSecret);
     }
     if (result.contains(':') || result.contains('=')) {
+      result = result.replaceAllMapped(
+        _authorizationHeaderPattern,
+        _redactInlineSecret,
+      );
       result = result.replaceAllMapped(
         _inlineSecretPattern,
         _redactInlineSecret,

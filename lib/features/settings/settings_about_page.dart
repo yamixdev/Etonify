@@ -8,6 +8,7 @@ import 'package:meow_client/core/widgets/app_notice.dart';
 import 'package:meow_client/data/local/app_settings_store.dart';
 import 'package:meow_client/data/update/app_update_channel.dart';
 import 'package:meow_client/features/settings/developer_profile_sheet.dart';
+import 'package:meow_client/features/settings/diagnostic_report_export.dart';
 import 'package:meow_client/features/settings/settings_documentation_page.dart';
 import 'package:meow_client/features/settings/settings_ui.dart';
 import 'package:meow_client/features/settings/settings_update_page.dart';
@@ -1206,11 +1207,9 @@ class _RuntimeMeasurementCardState extends State<_RuntimeMeasurementCard> {
     if (_busy || _measurement['reportAvailable'] != true) return;
     setState(() => _busy = true);
     try {
-      final report = await SingboxRuntime.instance
-          .getRuntimeMeasurementReport();
-      if (report.trim().isEmpty) return;
-      final savedPath = await SingboxRuntime.instance.exportLogs(
-        content: report,
+      final savedPath = await exportDiagnosticReport(
+        context,
+        readContent: SingboxRuntime.instance.getRuntimeMeasurementReport,
         suggestedName:
             'etonify-runtime-measurement-${DateTime.now().millisecondsSinceEpoch}.txt',
       );
@@ -1220,6 +1219,14 @@ class _RuntimeMeasurementCardState extends State<_RuntimeMeasurementCard> {
         AppLocalizations.of(context).debugRuntimeMeasurementSaved,
         tone: AppNoticeTone.success,
       );
+    } catch (_) {
+      if (mounted) {
+        AppNotice.show(
+          context,
+          AppLocalizations.of(context).logsExportFailed,
+          tone: AppNoticeTone.error,
+        );
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
