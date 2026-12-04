@@ -95,9 +95,9 @@ void main() {
         );
       });
 
-      test('labels mixed proxy transports before a member is selected', () {
-        final result = _build(homeOnly, [
-          const Outbound(
+      test('uses one protocol label before and after a member is selected', () {
+        const nodes = [
+          Outbound(
             tag: 'a',
             name: 'A',
             config: {
@@ -111,7 +111,7 @@ void main() {
               'transport': {'type': 'grpc'},
             },
           ),
-          const Outbound(
+          Outbound(
             tag: 'b',
             name: 'B',
             config: {
@@ -121,11 +121,18 @@ void main() {
               'tls': {'enabled': true},
             },
           ),
-        ]);
+        ];
+        final result = _build(homeOnly, nodes);
         expect(result.displayProxy!.selectedChildTag, isNull);
         expect(
           result.displayProxy!.protocolLabel,
-          'URLTest · VLESS · REALITY · GRPC / HYSTERIA2 · TLS',
+          'URLTest · VLESS · REALITY · GRPC',
+        );
+        final connected = _build(homeOnly, nodes, selections: {'auto': 'b'});
+        expect(connected.displayProxy!.selectedChildTag, 'b');
+        expect(
+          connected.displayProxy!.protocolLabel,
+          'URLTest · HYSTERIA2 · TLS',
         );
       });
 

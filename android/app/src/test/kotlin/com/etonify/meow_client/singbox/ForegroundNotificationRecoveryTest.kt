@@ -1,5 +1,6 @@
 package com.etonify.meow_client.singbox
 
+import android.app.Notification
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
@@ -99,6 +100,71 @@ class ForegroundNotificationRecoveryTest {
         assertTrue(notification.requestRecoveryProbe(7L, 3L, 0L, { true }, completions::add))
         assertEquals("select", requests.single().groupTag)
         assertEquals("a", requests.single().targetOutboundTag)
+    }
+
+    @Test fun `ping dots cycle and stop when the configured probe times out`() {
+        val main = shadowOf(Looper.getMainLooper())
+        val manager = shadowOf(notificationManager)
+        notification.updatePresentation(mapOf(
+            "detailed" to true, "checkingText" to "Ping …", "unavailableText" to "Ping unavailable",
+            "url" to "https://probe.example/", "timeoutMillis" to 2_500, "deadlineMillis" to 7_500,
+        ))
+        fun text() = manager.getNotification(42).extras.getCharSequence(Notification.EXTRA_TEXT).toString()
+        assertTrue(notification.requestRecoveryProbe(7L, 3L, 0L, { true }, completions::add))
+        assertEquals(2_500, requests.single().timeoutMillis)
+        main.idle()
+        assertTrue(text().contains("Ping ."))
+        main.idleFor(Duration.ofMillis(700))
+        assertTrue(text().contains("Ping .."))
+        main.idleFor(Duration.ofMillis(700))
+        assertTrue(text().contains("Ping ..."))
+        main.idleFor(Duration.ofMillis(700))
+        assertFalse(text().contains("Ping .."))
+        main.idleFor(Duration.ofMillis(1_400))
+        assertTrue(text().contains("Ping unavailable"))
+        assertEquals(listOf(NetworkHandoverProbeOutcome.INCONCLUSIVE), completions)
+        val finished = manager.getNotification(42)
+        main.idleFor(Duration.ofSeconds(2))
+        assertSame(finished, manager.getNotification(42))
+    }
+
+    @Test fun `handover starts the ping when the selector lookup confirms the new target`() {
+        notification.onNetworkGenerationChanged(4L)
+        var completeLookup: ((Result<Map<String, Any?>>) -> Unit)? = null
+        assertTrue(notification.requestRecoveryProbeWhenReady(7L, 4L, { true }, { completeLookup = it }, completions::add))
+        assertTrue(requests.isEmpty())
+        requireNotNull(completeLookup)(Result.success(mapOf(
+            "runtimeGeneration" to 7L, "networkGeneration" to 4L,
+            "selectedOutbounds" to mapOf("select" to "b"),
+        )))
+        assertEquals("b", requests.single().targetOutboundTag)
+    }
+
+    @Test fun `handover discards a late selector lookup from the previous network`() {
+        notification.onNetworkGenerationChanged(4L)
+        var completeLookup: ((Result<Map<String, Any?>>) -> Unit)? = null
+        assertTrue(notification.requestRecoveryProbeWhenReady(7L, 4L, { true }, { completeLookup = it }, completions::add))
+        notification.onNetworkGenerationChanged(5L)
+        requireNotNull(completeLookup)(Result.success(mapOf(
+            "runtimeGeneration" to 7L, "networkGeneration" to 4L,
+            "selectedOutbounds" to mapOf("select" to "b"),
+        )))
+        assertTrue(requests.isEmpty())
+        assertTrue(completions.isEmpty())
+    }
+
+    @Test fun `a fresh runtime snapshot starts the handover probe before the query returns`() {
+        notification.onNetworkGenerationChanged(4L)
+        var completeLookup: ((Result<Map<String, Any?>>) -> Unit)? = null
+        assertTrue(notification.requestRecoveryProbeWhenReady(7L, 4L, { true }, { completeLookup = it }, completions::add))
+        notification.updateGroupsSnapshot(mapOf("select" to "b"), emptyList(), 7L, 4L)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("b", requests.single().targetOutboundTag)
+        requireNotNull(completeLookup)(Result.success(mapOf(
+            "runtimeGeneration" to 7L, "networkGeneration" to 4L,
+            "selectedOutbounds" to mapOf("select" to "a"),
+        )))
+        assertEquals(1, requests.size)
     }
 
     @Test fun `explicit refresh measures only the chosen manual outbound`() {

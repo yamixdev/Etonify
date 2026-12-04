@@ -346,6 +346,57 @@ class XrayConfigParser {
       return;
     }
 
+    final ownOutbounds = _list(
+      json['outbounds'],
+    ).whereType<Map<String, dynamic>>();
+    final declaredInbounds = _list(json['inbounds']);
+    final knownInbounds = <String, String>{
+      for (final inbound in declaredInbounds.whereType<Map<String, dynamic>>())
+        if (_s(inbound['tag']).isNotEmpty)
+          _s(inbound['tag']): _s(inbound['protocol']),
+    };
+    final loopbacks = <String, Map<String, dynamic>>{
+      for (final outbound in ownOutbounds)
+        if (_s(outbound['protocol']) == 'loopback' &&
+            _s(outbound['tag']).isNotEmpty)
+          _s(outbound['tag']): _map(outbound['settings']),
+    };
+    final virtualInbounds =
+        loopbacks.values
+            .map((settings) => _s(settings['inboundTag']))
+            .where((tag) => tag.isNotEmpty)
+            .toSet()
+          ..removeAll(knownInbounds.keys);
+    final fallbackByBalancer = <String, String>{
+      for (final raw in balancers)
+        _s(_map(raw)['tag']): _s(_map(raw)['fallbackTag']),
+    };
+    final resolvedLoopbacks = <String, (String, bool)?>{};
+    (String, bool)? resolveLoopback(String tag) =>
+        resolvedLoopbacks.putIfAbsent(tag, () {
+          final settings = loopbacks[tag]!;
+          if (_map(settings['sniffing'])['enabled'] == true) return null;
+          return _loopbackFallbackTarget(
+            rules,
+            _s(settings['inboundTag']),
+            virtualInbounds,
+          );
+        });
+
+    bool unsafeFallback(String balancerTag, (String, bool)? target) {
+      final visited = {balancerTag};
+      while (target != null && target.$2) {
+        final next = target.$1;
+        if (!visited.add(next) || !fallbackByBalancer.containsKey(next)) {
+          return true;
+        }
+        final fallback = fallbackByBalancer[next]!;
+        if (!loopbacks.containsKey(fallback)) return false;
+        target = resolveLoopback(fallback);
+      }
+      return target == null || loopbacks.containsKey(target.$1);
+    }
+
     final observation = _map(json['observatory']);
     final burst = _map(json['burstObservatory']);
     final pingConfig = _map(burst['pingConfig']);
@@ -357,6 +408,7 @@ class XrayConfigParser {
     final probeInterval = _durationSeconds(observation['probeInterval']);
     final matchingBalancers = <String>{};
     final invalidBalancers = <String>{};
+    final invalidLoopbackBalancers = <String>{};
     final sourceOrder = int.tryParse(sourceScope.substring(5));
     final unavailableTags = <String>{};
 
@@ -380,7 +432,14 @@ class XrayConfigParser {
                 selectors.any((selector) => _tagMatchesSelector(tag, selector)),
           )
           .toList(growable: false);
-      final fallbackTag = _s(balancer['fallbackTag']);
+      final declaredFallback = _s(balancer['fallbackTag']);
+      final isLoopback = loopbacks.containsKey(declaredFallback);
+      final loopbackTarget = isLoopback
+          ? resolveLoopback(declaredFallback)
+          : null;
+      final invalidLoopback =
+          isLoopback && unsafeFallback(sourceTag, loopbackTarget);
+      final fallbackTag = loopbackTarget?.$1 ?? declaredFallback;
       if (memberTags.isEmpty && fallbackTag.isEmpty) {
         unavailableTags.add(sourceTag);
         continue;
@@ -403,6 +462,7 @@ class XrayConfigParser {
           normalizedSettings == null) {
         invalidBalancers.add(sourceTag);
       }
+      if (invalidLoopback) invalidLoopbackBalancers.add(sourceTag);
       final useBurst =
           burst.isNotEmpty &&
           (strategyType == 'leastload' || observation.isEmpty);
@@ -450,8 +510,12 @@ class XrayConfigParser {
           xrayProfileBalancerKey: true,
           if (observedMembers.isEmpty && memberTags.isNotEmpty)
             xrayProfileFallbackOnlyKey: true,
-          if (invalidBalancers.contains(sourceTag))
-            xrayProfileUnsupportedKey: 'unsupported balancer strategy options',
+          if (invalidLoopback || invalidBalancers.contains(sourceTag))
+            xrayProfileUnsupportedKey: invalidLoopback
+                ? 'unsupported Xray loopback fallback'
+                : 'unsupported balancer strategy options',
+          if (!invalidLoopback && loopbackTarget?.$2 == true)
+            xrayProfileFallbackBalancerKey: true,
           xrayProfileBalancerOptionsKey: {
             ...?normalizedSettings,
             if (useBurst)
@@ -471,16 +535,14 @@ class XrayConfigParser {
         'outbounds': observedMembers.isEmpty ? memberTags : observedMembers,
         // Keep the exact fallback reference separate: it is not a selector
         // prefix and must not compete with ordinary URLTest members.
-        if (fallbackTag.isNotEmpty) 'fallback_tag': fallbackTag,
+        if (!invalidLoopback && fallbackTag.isNotEmpty)
+          'fallback_tag': fallbackTag,
         if (destination.isNotEmpty) 'url': destination,
         ...intervalSeconds == null
             ? const <String, dynamic>{}
             : {'interval': intervalSeconds},
       });
     }
-    final ownOutbounds = _list(
-      json['outbounds'],
-    ).whereType<Map<String, dynamic>>();
     final serviceOutbounds = <String, Map<String, dynamic>>{};
     final directSourceTags = <String>{};
     for (final outbound in ownOutbounds) {
@@ -509,12 +571,6 @@ class XrayConfigParser {
     }
 
     final parsedRules = <Map<String, dynamic>>[];
-    final declaredInbounds = _list(json['inbounds']);
-    final knownInbounds = <String, String>{
-      for (final inbound in declaredInbounds.whereType<Map<String, dynamic>>())
-        if (_s(inbound['tag']).isNotEmpty)
-          _s(inbound['tag']): _s(inbound['protocol']),
-    };
     final providerRules = _effectiveProviderRules(rules);
     final appInbounds = knownInbounds.entries
         .where(
@@ -544,7 +600,11 @@ class XrayConfigParser {
                 (rule) => !directSourceTags.contains(_s(rule['outboundTag'])),
               )
               .expand((rule) => _ruleStrings(rule['inboundTag']))
-              .where(implicitAppTags.contains),
+              .where(
+                (tag) =>
+                    implicitAppTags.contains(tag) &&
+                    !virtualInbounds.contains(tag),
+              ),
         );
       }
       for (final rule in providerRules) {
@@ -558,10 +618,13 @@ class XrayConfigParser {
         }
         final inbounds = _ruleStrings(rule['inboundTag']);
         if (inbounds.isNotEmpty) {
+          if (inbounds.every(virtualInbounds.contains)) continue;
           if (appInbounds.isEmpty ||
               !inbounds.every(
                 (tag) =>
-                    knownInbounds.containsKey(tag) || appInbounds.contains(tag),
+                    knownInbounds.containsKey(tag) ||
+                    appInbounds.contains(tag) ||
+                    virtualInbounds.contains(tag),
               )) {
             throw const FormatException('unsupported inbound routing scope');
           }
@@ -572,8 +635,18 @@ class XrayConfigParser {
             );
           }
         }
-        if (outboundTag.isEmpty && invalidBalancers.contains(balancerTag)) {
-          throw const FormatException('unsupported balancer strategy options');
+        if (loopbacks.containsKey(outboundTag)) {
+          throw const FormatException('unsupported Xray loopback route');
+        }
+        if (outboundTag.isEmpty) {
+          if (invalidLoopbackBalancers.contains(balancerTag)) {
+            throw const FormatException('unsupported Xray loopback fallback');
+          }
+          if (invalidBalancers.contains(balancerTag)) {
+            throw const FormatException(
+              'unsupported balancer strategy options',
+            );
+          }
         }
         // The matching Xray site list is not bundled. The optional ad rule
         // can be skipped without changing which proxy or network is used.
@@ -644,6 +717,31 @@ class XrayConfigParser {
         if (serviceOutbounds.isNotEmpty) '_direct_outbounds': serviceOutbounds,
       },
     });
+  }
+
+  static (String, bool)? _loopbackFallbackTarget(
+    List<dynamic> rules,
+    String inbound,
+    Set<String> virtualInbounds,
+  ) {
+    if (!virtualInbounds.contains(inbound)) return null;
+    try {
+      for (final raw in rules) {
+        final rule = _map(raw);
+        final scopes = _ruleStrings(rule['inboundTag']);
+        if (scopes.isNotEmpty && !scopes.contains(inbound)) continue;
+        // A conditional decision cannot be flattened into a single fallback.
+        if (_providerRuleConditions(rule).isNotEmpty) return null;
+        final outbound = _s(rule['outboundTag']);
+        final balancer = _s(rule['balancerTag']);
+        if (outbound.isNotEmpty) return (outbound, false);
+        if (balancer.isNotEmpty) return (balancer, true);
+        return null;
+      }
+    } on FormatException {
+      return null;
+    }
+    return null;
   }
 
   static Iterable<Map<String, dynamic>> _effectiveProviderRules(

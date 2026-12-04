@@ -1410,15 +1410,10 @@ String groupProxyProtocolLabel(
   if (activeProtocol != null && activeProtocol.isNotEmpty) {
     return 'URLTest · $activeProtocol';
   }
-  final protocols = <String>{};
   for (final protocol in memberProtocols.whereType<String>()) {
-    if (protocol.isEmpty || protocols.contains(protocol)) continue;
-    if (protocols.length == 2) return 'URLTest · ${protocols.join(' / ')} / …';
-    protocols.add(protocol);
+    if (protocol.isNotEmpty) return 'URLTest · $protocol';
   }
-  return protocols.isEmpty
-      ? 'URLTest · $memberCount outbounds'
-      : 'URLTest · ${protocols.join(' / ')}';
+  return 'URLTest · $memberCount outbounds';
 }
 
 List<AppProxySummary> _buildProxyChainSummaries(

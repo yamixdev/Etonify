@@ -1575,7 +1575,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
     required Outbound outbound,
     required String name,
   }) {
-    final protocolLabel = _protocolLabel(outbound.config, outbound.type);
+    final protocolLabel = outboundProtocolLabel(outbound);
     final endpointLabel = _endpointLabel(outbound);
     return AppProxySummary(
       tag: proxyChainTargetRef(subscriptionId, outbound.tag),
@@ -1885,7 +1885,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
   }
 
   AppProxySummary _displaySummaryForOutbound(Outbound outbound) {
-    final protocolLabel = _protocolLabel(outbound.config, outbound.type);
+    final protocolLabel = outboundProtocolLabel(outbound);
     final endpointLabel = _endpointLabel(outbound);
     final latencyInvalidated = _proxyRuntime.isLatencyInvalidated(outbound.tag);
     final runtimeLatency = _runtimeLatencies[outbound.tag];
@@ -11331,14 +11331,6 @@ class _MeowClientState extends ConsumerState<MeowClient>
       outbound,
       markAllServersRussia: _markAllServersRussia,
     );
-  }
-
-  String _protocolLabel(Map<String, dynamic> config, String fallbackType) {
-    final parts = <String>[
-      fallbackType.toUpperCase(),
-      ...[_securityLabel(config), _transportLabel(config)].whereType<String>(),
-    ];
-    return parts.join(' · ');
   }
 
   String? _securityLabel(Map<String, dynamic> config) {

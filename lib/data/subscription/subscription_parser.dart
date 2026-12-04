@@ -186,18 +186,18 @@ class SubscriptionParser {
   static final _xrayMaskLink = RegExp(
     r'(?:vless|trojan)://[^\s#]*[?&](?:fm|finalmask|fragment)=',
   );
-  static final _xrayFinalmaskKey = RegExp(
-    r'"finalmask"\s*:',
+  static final _xrayJsonMigrationPattern = RegExp(
+    r'"finalmask"\s*:|"protocol"\s*:\s*"loopback"',
     caseSensitive: false,
   );
 
-  static bool couldContainXrayFinalmask(String raw) {
+  static bool couldContainXrayFinalmaskOrLoopback(String raw) {
     final trimmed = raw.trim();
     final content = _looksLikeJson(trimmed) || trimmed.contains('://')
         ? trimmed
         : _tryBase64Decode(trimmed) ?? trimmed;
     return _looksLikeJson(content)
-        ? _xrayFinalmaskKey.hasMatch(content)
+        ? _xrayJsonMigrationPattern.hasMatch(content)
         : _xrayMaskLink.hasMatch(content);
   }
 

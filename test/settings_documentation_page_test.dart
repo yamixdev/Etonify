@@ -21,12 +21,12 @@ void main() {
   ) async {
     await tester.pumpWidget(_documentationApp(const Locale('ru')));
     expect(find.text('Справка'), findsOneWidget);
-    expect(find.text('Что изменилось в 0.4.1'), findsOneWidget);
+    expect(find.text('Что изменилось в 0.5.0'), findsOneWidget);
     expect(find.text('Если правила профиля несовместимы'), findsNothing);
 
     await tester.tap(find.text('Группы серверов Xray'));
     await tester.pumpAndSettle();
-    expect(find.text('Обновлено в 0.4.1'), findsOneWidget);
+    expect(find.text('Обновлено в 0.5.0'), findsOneWidget);
     expect(find.text('Если правила профиля несовместимы'), findsOneWidget);
     await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
@@ -39,7 +39,7 @@ void main() {
     await tester.pumpWidget(_documentationApp(const Locale('en')));
     await tester.pumpAndSettle();
     expect(find.text('Help'), findsOneWidget);
-    expect(find.text('What changed in 0.4.1'), findsOneWidget);
+    expect(find.text('What changed in 0.5.0'), findsOneWidget);
     await tester.tap(find.text('Import a profile'));
     await tester.pumpAndSettle();
     expect(find.text('Link or file'), findsOneWidget);

@@ -6,6 +6,7 @@ const xrayProfileUnsupportedKey = '_xray_profile_unsupported';
 const xrayProfileSelectionAliasesKey = '_selection_aliases';
 const xrayProfileBalancerOptionsKey = '_xray_balancer_options';
 const xrayProfileFallbackOnlyKey = '_xray_balancer_fallback_only';
+const xrayProfileFallbackBalancerKey = '_xray_fallback_balancer';
 const xraySourceOutboundTagKey = '_xray_source_tag';
 
 const xrayProfileType = 'profile';

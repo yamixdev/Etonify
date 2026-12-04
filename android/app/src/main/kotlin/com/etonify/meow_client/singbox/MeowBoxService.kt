@@ -57,7 +57,7 @@ class MeowBoxService(
         private const val NETWORK_WAIT_MAX_RETRIES = 5
         private const val POST_START_INTERFACE_REASSERT_DELAY_MS = 500L
         private const val RUNTIME_RECOVERY_MIN_INTERVAL_MS = 1_000L
-        private const val NETWORK_HANDOVER_PROBE_DELAY_MS = 2_500L
+        private const val WAKE_PROBE_DELAY_MS = 2_500L
         private const val NETWORK_HANDOVER_PROBE_RETRY_DELAY_MS = 5_000L
         private val NETWORK_SERVER_RETRY_DELAYS_MS = longArrayOf(250L, 750L, 1_500L)
         private const val MIN_SCREEN_OFF_BEFORE_PROBE_MS = 60_000L
@@ -399,8 +399,8 @@ class MeowBoxService(
     private var lastNetworkSelection: Pair<String, String>? = null
     private var networkSelectionWasManual = false
     private var networkSelectionNeedsReconcile = false
-    // Accessed on the service executor with the selector commands.
-    private var networkSelectionRetryNeeded = false
+    // Written on the service executor and read by the recovery dispatcher.
+    @Volatile private var networkSelectionRetryNeeded = false
     private var pendingNetworkSelectionRetry: Pair<Long, ScheduledFuture<*>>? = null
     private var networkSelectionAttempt = 0L
     private var automaticSelectionRuntime = 0L
@@ -1034,8 +1034,8 @@ class MeowBoxService(
                     if (!networkRecoveryCurrent(selected, server)) return@probe
                     selected
                 }
-                if (!MeowDefaultNetworkMonitor.currentInterfaceState().available ||
-                    !MeowDefaultNetworkMonitor.isUpstreamReadyForRecovery()
+                if (networkSelectionRetryNeeded || !MeowDefaultNetworkMonitor.currentInterfaceState().available ||
+                    (wakeAt != null && !MeowDefaultNetworkMonitor.isUpstreamReadyForRecovery())
                 ) {
                     onRecoveryProbeResult(source, context, server, token, wakeAt, retry,
                         NetworkHandoverProbeOutcome.INCONCLUSIVE)
@@ -1046,9 +1046,11 @@ class MeowBoxService(
                         networkRecoveryCurrent(probeContext.copy(selection = foregroundNotification.currentSelectionEpoch), server)
                 }
                 if (!isCurrent()) return@probe
-                val accepted = foregroundNotification.requestRecoveryProbe(
-                    probeContext.runtime, probeContext.network, probeContext.selection,
-                    isCurrent = { isCurrent() && MeowDefaultNetworkMonitor.currentInterfaceState().available },
+                val accepted = foregroundNotification.requestRecoveryProbeWhenReady(
+                    probeContext.runtime, probeContext.network,
+                    isCurrent = {
+                        isCurrent() && !networkSelectionRetryNeeded && MeowDefaultNetworkMonitor.currentInterfaceState().available
+                    },
                 ) { outcome ->
                     if (isCurrent()) {
                         onRecoveryProbeResult(source, context, server, token, wakeAt, retry, outcome)
@@ -1059,7 +1061,11 @@ class MeowBoxService(
                         NetworkHandoverProbeOutcome.INCONCLUSIVE)
                 }
             },
-            delayMillis = if (retry) NETWORK_HANDOVER_PROBE_RETRY_DELAY_MS else NETWORK_HANDOVER_PROBE_DELAY_MS,
+            delayMillis = when {
+                retry -> NETWORK_HANDOVER_PROBE_RETRY_DELAY_MS
+                isNetworkHandoverRecoverySource(source) -> 0L
+                else -> WAKE_PROBE_DELAY_MS
+            },
         )
         if (pendingNetworkHandoverProbe == null) networkHandoverProbeGate.invalidate()
     }
@@ -1103,9 +1109,14 @@ class MeowBoxService(
         }
         if (outcome == NetworkHandoverProbeOutcome.UNHEALTHY && upstreamSocketBinder?.enabled == true) {
             scheduleRetry("wifi_upstream_fallback", task = {
-                MeowDefaultNetworkMonitor.tryWifiFailover(context.network) {
+                val canApply = {
                     upstreamSocketBinder?.enabled == true &&
                         networkRecoveryCurrent(context.copy(selection = foregroundNotification.currentSelectionEpoch), server)
+                }
+                // The handover ping can run as soon as the route is bound. Require
+                // confirmed upstream access before using its failure to switch networks.
+                if (canApply() && MeowDefaultNetworkMonitor.isUpstreamReadyForRecovery()) {
+                    MeowDefaultNetworkMonitor.tryWifiFailover(context.network, canApply)
                 }
             }, delayMillis = 0)
         }

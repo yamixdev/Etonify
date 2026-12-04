@@ -41,6 +41,9 @@ Map<String, dynamic> parseXrayTcpMask(Object? value) {
           'lengths',
           'delay',
           'delays',
+          // Legacy Freedom field copied by some providers into finalmask.
+          // Xray's finalmask reads delay/delays and ignores interval here.
+          'interval',
           'maxSplit',
         }.contains(key),
       )) {

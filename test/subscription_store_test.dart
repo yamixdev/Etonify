@@ -76,7 +76,7 @@ void main() {
     await SubscriptionStore.save(old);
     await SubscriptionStore.ensureProviderProfileMigration(old.id);
     final migrated = (await SubscriptionStore.get(old.id))!;
-    expect(migrated.providerProfileParserVersion, 5);
+    expect(migrated.providerProfileParserVersion, 6);
     expect(migrated.outbounds.map((node) => node.name), ['First', 'Second']);
     expect(migrated.outbounds.last.config['xray_fragment'], isNotNull);
     expect(
@@ -85,6 +85,65 @@ void main() {
           .name,
       'First',
     );
+  });
+
+  test('migrates a cached loopback profile with no FinalMask fields', () async {
+    final raw = jsonEncode({
+      'outbounds': [
+        for (final tag in ['main', 'reserve'])
+          {
+            'tag': tag,
+            'protocol': 'vless',
+            'settings': {
+              'address': '$tag.example',
+              'port': 443,
+              'id': '00000000-0000-4000-8000-000000000001',
+            },
+          },
+        {
+          'tag': 'retry',
+          'protocol': 'loopback',
+          'settings': {'inboundTag': 'retry-scope'},
+        },
+      ],
+      'routing': {
+        'rules': [
+          {
+            'inboundTag': ['retry-scope'],
+            'balancerTag': 'reserve-pool',
+          },
+          {'network': 'tcp,udp', 'balancerTag': 'main-pool'},
+        ],
+        'balancers': [
+          {
+            'tag': 'main-pool',
+            'selector': ['main'],
+            'fallbackTag': 'retry',
+          },
+          {
+            'tag': 'reserve-pool',
+            'selector': ['reserve'],
+          },
+        ],
+      },
+    });
+    final payload = SubscriptionStore.buildSubscriptionPayloadForTest(
+      SubscriptionParser.parse(raw),
+    );
+    final stored = Subscription(
+      id: 'legacy-loopback',
+      name: 'Stored subscription',
+      url: 'https://subscription.example/list',
+      rawContent: raw,
+      providerProfileParserVersion: 5,
+      outbounds: payload.outbounds.map(Outbound.fromMap).toList(),
+    );
+    await SubscriptionStore.save(stored);
+    await SubscriptionStore.ensureProviderProfileMigration(stored.id);
+    final migrated = (await SubscriptionStore.get(stored.id))!;
+    expect(migrated.providerProfileParserVersion, 6);
+    final main = migrated.groups.singleWhere((g) => g.tag == 'group-main-pool');
+    expect(main.fallbackOutboundTags, ['group-reserve-pool']);
   });
 
   test(
@@ -174,7 +233,7 @@ void main() {
       expect(migrated.selectedProxyTag, profile.tag);
       expect(migrated.proxyPins, contains(profile.tag));
       expect(migrated.showGroupMembers, isFalse);
-      expect(migrated.providerProfileParserVersion, 5);
+      expect(migrated.providerProfileParserVersion, 6);
       expect(
         (await SubscriptionStore.get(old.id))!.payloadRevision,
         migrated.payloadRevision,
@@ -329,7 +388,7 @@ void main() {
         expect(migratedProfile.config[xrayProfileUnsupportedKey], isNull);
         expect(
           migrated.providerProfileParserVersion,
-          otherSource == 'unusable' ? 1 : 5,
+          otherSource == 'unusable' ? 1 : 6,
         );
         expect(migrated.selectedProxyTag, profile.tag);
         expect(migrated.proxyPins, contains(profile.tag));
@@ -338,7 +397,7 @@ void main() {
         if (withSources) {
           expect(
             migrated.sources.first.snapshot.providerProfileParserVersion,
-            5,
+            6,
           );
           expect(migrated.sources.last.enabled, isFalse);
           expect(migrated.sources.last.snapshot.rawContent, stored!.rawContent);

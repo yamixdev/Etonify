@@ -43,6 +43,7 @@ internal class MeowForegroundNotification(
         private const val ACTION_STOP_REQUEST_CODE = 4202
         private const val CONTENT_REQUEST_CODE = 4203
         private const val DEFAULT_LATENCY_TIMEOUT_MS = 20_000L
+        private const val LATENCY_DOT_INTERVAL_MS = 700L
         private const val GROUP_LATENCY_CONCURRENCY = 3
         private const val MAX_TEXT_LENGTH = 120
         private const val DEFAULT_TRAFFIC_REFRESH_SECONDS = 2
@@ -229,6 +230,17 @@ internal class MeowForegroundNotification(
     private var lastRenderedTrafficText: String? = null
     private var refreshPending = false
     private var latencyChecking = false
+    private var latencyDots = 1
+    private var latencyDotsQueued = false
+    private val advanceLatencyDots = Runnable {
+        synchronized(this) {
+            latencyDotsQueued = false
+            if (canAnimateLatencyDotsLocked()) {
+                latencyDots = latencyDots % 3 + 1
+                refreshLocked()
+            }
+        }
+    }
     private var latencyActionGeneration = 0L
     private var latencyActionStartedAtSeconds = 0L
     private var latencyActionInFlight = false
@@ -237,6 +249,9 @@ internal class MeowForegroundNotification(
     private var displayedMeasurementMillis = 0L
     private var latencyDeadlineExpired = false
     private var lastGroupsRevision = 0L
+    private class RecoverySelectionLookup(val onReady: () -> Unit) {
+        var readyPosted = false
+    }
     private var pendingSelectionLookup: Any? = null
     private var latencyTimeoutRunnable: Runnable? = null
     private class GroupLatencyAction(val tag: String, val resultsThroughElapsedMillis: Long) {
@@ -250,7 +265,13 @@ internal class MeowForegroundNotification(
     )
     private var latencyActionContext: LatencyActionContext? = null
     private val latencyCompletionObservers = mutableListOf<(NetworkHandoverProbeOutcome) -> Unit>()
-    private var recoveryGroupCompletion: Pair<String, (NetworkHandoverProbeOutcome) -> Unit>? = null
+    private data class RecoveryGroupProbe(
+        val group: String,
+        val requestId: String,
+        val timeout: Runnable,
+        val onComplete: (NetworkHandoverProbeOutcome) -> Unit,
+    )
+    private var recoveryGroupCompletion: RecoveryGroupProbe? = null
     private data class Outbound(
         val type: String,
         val members: List<String>,
@@ -300,6 +321,7 @@ internal class MeowForegroundNotification(
                 notificationGeneration++
             }
             foregroundStarted = true
+            syncLatencyDotsLocked()
             if (trafficWasVisible != trafficVisibleLocked()) resetTrafficRateLocked()
             ensureChannel()
             return buildNotification()
@@ -391,6 +413,7 @@ internal class MeowForegroundNotification(
     fun setScreenInteractive(value: Boolean) {
         if (screenInteractive == value) return
         screenInteractive = value
+        syncLatencyDotsLocked()
         resetTrafficRateLocked()
         refreshTrafficLocked()
     }
@@ -431,6 +454,7 @@ internal class MeowForegroundNotification(
         cancelLatencyObserversLocked()
         pendingSelectionLookup = null
         foregroundStarted = false
+        syncLatencyDotsLocked()
         notificationGeneration++
         refreshPending = false
         latencyChecking = false
@@ -567,17 +591,7 @@ internal class MeowForegroundNotification(
         querySelection { result ->
             val ready = synchronized(this) {
                 if (pendingSelectionLookup !== lookup) return@querySelection
-                val snapshot = result.getOrNull()
-                if (snapshot != null && !selectedOutboundsReady && selectedAutoGroup() == null &&
-                    snapshot["runtimeGeneration"] == startupRuntimeGeneration &&
-                    snapshot["networkGeneration"] == startupNetworkGeneration
-                ) {
-                    val selections = (snapshot["selectedOutbounds"] as? Map<*, *>)?.entries.orEmpty()
-                        .mapNotNull { (tag, member) ->
-                            if (tag is String && member is String) tag to member else null
-                        }.toMap()
-                    updateSelectedOutbounds(selections, startProbe = false)
-                }
+                applyPingSelectionSnapshotLocked(result.getOrNull())
                 (selectedOutboundsReady || selectedAutoGroup() != null).also { ready ->
                     if (!ready) {
                         pendingSelectionLookup = null
@@ -588,6 +602,20 @@ internal class MeowForegroundNotification(
             if (ready) requestLatencyRefresh(explicit = true, selectionLookup = lookup)
         }
         return true
+    }
+
+    private fun applyPingSelectionSnapshotLocked(snapshot: Map<String, Any?>?) {
+        if (snapshot == null || selectedOutboundsReady || selectedAutoGroup() != null ||
+            snapshot["runtimeGeneration"] != startupRuntimeGeneration ||
+            snapshot["networkGeneration"] != startupNetworkGeneration
+        ) return
+        val selections = (snapshot["selectedOutbounds"] as? Map<*, *>)?.entries.orEmpty()
+            .mapNotNull { (tag, member) ->
+                if (tag is String && member is String) tag to member else null
+            }.toMap()
+        val committed = SingboxController.committedNetworkServerTag(startupRuntimeGeneration, startupNetworkGeneration)
+        if (committed != null && selections["select"] != committed) return
+        updateSelectedOutbounds(selections, startProbe = false)
     }
 
     internal fun requestLatencyRefresh(
@@ -667,7 +695,7 @@ internal class MeowForegroundNotification(
         }
         mainHandler.postDelayed(
             timeoutCallback,
-            max(request.deadlineMillis.toLong(), DEFAULT_LATENCY_TIMEOUT_MS) + 1_000L,
+            (if (autoGroup == null) request.timeoutMillis.toLong() else request.deadlineMillis.toLong()) + 1_000L,
         )
         val callback: (Result<Unit>) -> Unit = { result ->
             if (result.isFailure) completeLatencyAction(actionGeneration)
@@ -713,6 +741,48 @@ internal class MeowForegroundNotification(
             foregroundStarted && lifecycleStatus == "Connected" && selectedOutboundsReady &&
                 hasAuthoritativePingTarget() && it.targetOutboundTag.isNotEmpty()
         }
+    }
+
+    internal fun requestRecoveryProbeWhenReady(
+        runtime: Long,
+        network: Long,
+        isCurrent: () -> Boolean,
+        querySelection: ((Result<Map<String, Any?>>) -> Unit) -> Unit = SingboxController::querySelectedOutbounds,
+        onComplete: (NetworkHandoverProbeOutcome) -> Unit,
+    ): Boolean {
+        if (!isCurrent()) return false
+        fun finishLookup(lookup: RecoverySelectionLookup, snapshot: Map<String, Any?>?) {
+            val current = isCurrent()
+            val selection = synchronized(this) {
+                if (pendingSelectionLookup !== lookup) return
+                pendingSelectionLookup = null
+                if (current) applyPingSelectionSnapshotLocked(snapshot)
+                refreshLocked()
+                selectionEpoch
+            }
+            if (current && !requestRecoveryProbe(runtime, network, selection, isCurrent, onComplete) && isCurrent()) {
+                onComplete(NetworkHandoverProbeOutcome.INCONCLUSIVE)
+            }
+        }
+        val lookup = synchronized(this) {
+            if (!foregroundStarted || lifecycleStatus != "Connected" ||
+                runtime != startupRuntimeGeneration || network != startupNetworkGeneration || pendingSelectionLookup != null
+            ) return false
+            if (selectedOutboundsReady || selectedAutoGroup() != null) {
+                null
+            } else {
+                lateinit var lookup: RecoverySelectionLookup
+                lookup = RecoverySelectionLookup { finishLookup(lookup, null) }
+                pendingSelectionLookup = lookup
+                refreshLocked()
+                lookup
+            }
+        }
+        if (lookup == null) {
+            return requestRecoveryProbe(runtime, network, currentSelectionEpoch, isCurrent, onComplete)
+        }
+        querySelection { result -> finishLookup(lookup, result.getOrNull()) }
+        return true
     }
 
     internal fun requestRecoveryProbe(
@@ -767,9 +837,15 @@ internal class MeowForegroundNotification(
         }
         if (!canDispatch()) return false
         synchronized(this) {
-            recoveryGroupCompletion = request.logicalSessionId to { outcome ->
+            if (recoveryGroupCompletion != null) return false
+            val timeout = Runnable {
+                completeRecoveryGroup(request.logicalSessionId, NetworkHandoverProbeOutcome.INCONCLUSIVE, timedOut = true)
+            }
+            recoveryGroupCompletion = RecoveryGroupProbe(request.groupTag, request.logicalSessionId, timeout) { outcome ->
                 if (canDispatch()) onComplete(outcome)
             }
+            mainHandler.postDelayed(timeout, request.deadlineMillis.toLong() + 1_000L)
+            refreshLocked()
         }
         val runner = latencyTestRunner
         if (runner != null) {
@@ -817,10 +893,13 @@ internal class MeowForegroundNotification(
                 context.selection == selectionEpoch && context.target == presentation.urlTestRequest?.targetOutboundTag
             })
 
-    private fun cancelLatencyObserversLocked() {
+    private fun cancelLatencyObserversLocked(preserveRecoveryGroup: Boolean = false) {
         latencyCompletionObservers.clear()
         latencyActionContext = null
-        recoveryGroupCompletion = null
+        if (!preserveRecoveryGroup) {
+            recoveryGroupCompletion?.timeout?.let(mainHandler::removeCallbacks)
+            recoveryGroupCompletion = null
+        }
     }
 
     private fun dispatchLatencyCompletionLocked(outcome: NetworkHandoverProbeOutcome) {
@@ -1009,7 +1088,8 @@ internal class MeowForegroundNotification(
         // An explicit group scan can choose a new leaf while it is in progress.
         // Its measurements remain valid for that group's current leaf.
         if (continuingGroup == null) {
-            cancelLatencyObserversLocked()
+            cancelLatencyObserversLocked(preserveRecoveryGroup = !clearMeasurement &&
+                recoveryGroupCompletion?.group == selectedAutoGroup())
             latencyTimeoutRunnable?.let(mainHandler::removeCallbacks)
             latencyTimeoutRunnable = null
             latencyActionGeneration++
@@ -1089,11 +1169,17 @@ internal class MeowForegroundNotification(
             val previousAutoGroup = selectedAutoGroup()
             selectedOutbounds = selected.toMap()
             val autoGroup = selectedAutoGroup()
-            val groupChanged = previousAutoGroup != autoGroup && latencyActionInFlight
+            val groupChanged = previousAutoGroup != autoGroup &&
+                (latencyActionInFlight || recoveryGroupCompletion != null)
             if (setPingTarget(resolveCurrentPingTarget(), clearMeasurement = groupChanged)) refreshLocked()
             if (wasReady && oldTarget != presentation.urlTestRequest?.targetOutboundTag.orEmpty()) selectionEpoch++
             selectedOutboundsReady = hasAuthoritativePingTarget()
             updateStartupContext()
+            val recoveryLookup = pendingSelectionLookup as? RecoverySelectionLookup
+            if ((selectedOutboundsReady || autoGroup != null) && recoveryLookup != null && !recoveryLookup.readyPosted) {
+                recoveryLookup.readyPosted = true
+                mainHandler.post { recoveryLookup.onReady() }
+            }
             if (startProbe) onGroupsSnapshotReady()
         }
     }
@@ -1274,11 +1360,14 @@ internal class MeowForegroundNotification(
             selection == selectionEpoch && startupOwnership.dispatchNative(token)
     }
 
-    private fun completeRecoveryGroup(requestId: String, outcome: NetworkHandoverProbeOutcome) {
+    private fun completeRecoveryGroup(requestId: String, outcome: NetworkHandoverProbeOutcome, timedOut: Boolean = false) {
         val deliver = synchronized(this) {
-            val pending = recoveryGroupCompletion?.takeIf { it.first == requestId } ?: return
+            val pending = recoveryGroupCompletion?.takeIf { it.requestId == requestId } ?: return
             recoveryGroupCompletion = null
-            pending.second
+            mainHandler.removeCallbacks(pending.timeout)
+            if (timedOut && presentation.latencyMillis == null) latencyDeadlineExpired = true
+            refreshLocked()
+            pending.onComplete
         }
         deliver(outcome)
     }
@@ -1357,6 +1446,7 @@ internal class MeowForegroundNotification(
     }
 
     private fun refreshLocked() {
+        syncLatencyDotsLocked()
         if (!foregroundStarted || refreshPending) {
             return
         }
@@ -1456,12 +1546,9 @@ internal class MeowForegroundNotification(
         val speed = "↓ ${formatRate(displayedDownlink)}  ↑ ${formatRate(displayedUplink)}"
         val totals = "↓ ${formatBytes(downlinkTotal)}  ↑ ${formatBytes(uplinkTotal)}"
         val latency = when {
-            latencyChecking || pendingSelectionLookup != null -> presentation.checkingText
+            isNativeLatencyCheckingLocked() -> latencyCheckingTextLocked()
             presentation.latencyMillis != null -> "${presentation.latencyMillis} мс"
-            clientStartupRequest?.let {
-                it.runtime == startupRuntimeGeneration && it.network == startupNetworkGeneration &&
-                    coversPingTarget(it.group, it.target, it.included, it.excluded)
-            } == true -> presentation.checkingText
+            isClientLatencyCheckingLocked() -> latencyCheckingTextLocked()
             displayedMeasurementMillis > 0L || latencyDeadlineExpired -> presentation.unavailableText
             else -> "—"
         }
@@ -1472,6 +1559,32 @@ internal class MeowForegroundNotification(
             totalLabel = presentation.totalLabel,
             latency = latency,
         )
+    }
+
+    private fun isNativeLatencyCheckingLocked(): Boolean =
+        latencyChecking || pendingSelectionLookup != null ||
+            (recoveryGroupCompletion != null && presentation.latencyMillis == null)
+
+    private fun isClientLatencyCheckingLocked(): Boolean = clientStartupRequest?.let {
+        it.runtime == startupRuntimeGeneration && it.network == startupNetworkGeneration &&
+            coversPingTarget(it.group, it.target, it.included, it.excluded)
+    } == true
+
+    private fun latencyCheckingTextLocked(): String =
+        presentation.checkingText.trimEnd('.', '…') + ".".repeat(latencyDots)
+
+    private fun canAnimateLatencyDotsLocked(): Boolean = trafficVisibleLocked() &&
+        (isNativeLatencyCheckingLocked() || (presentation.latencyMillis == null && isClientLatencyCheckingLocked()))
+
+    private fun syncLatencyDotsLocked() {
+        if (!canAnimateLatencyDotsLocked()) {
+            if (latencyDotsQueued) mainHandler.removeCallbacks(advanceLatencyDots)
+            latencyDotsQueued = false
+            latencyDots = 1
+        } else if (!latencyDotsQueued) {
+            latencyDotsQueued = true
+            mainHandler.postDelayed(advanceLatencyDots, LATENCY_DOT_INTERVAL_MS)
+        }
     }
 
     private fun lifecycleStatusText(status: String): String = when (status) {

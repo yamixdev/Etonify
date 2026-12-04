@@ -76,7 +76,7 @@ class SubscriptionStore {
   static const _storageSchemaVersion = 2;
   // Increment when stored Xray profiles need to be parsed with new rules.
   static const _legacyXrayProfileParserVersion = 3;
-  static const _providerProfileParserVersion = 5;
+  static const _providerProfileParserVersion = 6;
   static const _localFileImportScheme = 'meow-file';
   static Box<dynamic>? _metaBox;
   static LazyBox<dynamic>? _payloadBox;
@@ -2864,7 +2864,7 @@ class SubscriptionStore {
             ))) {
       return true;
     }
-    return SubscriptionParser.couldContainXrayFinalmask(raw);
+    return SubscriptionParser.couldContainXrayFinalmaskOrLoopback(raw);
   }
 
   static bool _isProviderProfileMigrationResult(ParseResult result) =>
@@ -3538,29 +3538,49 @@ class SubscriptionStore {
               : const <String, List<String>>{});
       final memberTags = <String>[];
       final seenMembers = <String>{};
+      final scopedGroups = sourceGroups[group.sourceScope]!;
+      final scopedGroupTags = sourceGroupTags[group.sourceScope]!;
+      final fallbackGroup = group.config[xrayProfileFallbackBalancerKey] == true
+          ? scopedGroupTags[group.sourceFallbackTag]
+          : null;
+      final fallbackTags = group.config[xrayProfileFallbackBalancerKey] == true
+          ? [?fallbackGroup]
+          : sourceTagToTags[group.sourceFallbackTag] ?? const <String>[];
       // Resolve leaves for existing runtime checks, while preserving the direct
       // hierarchy separately for presentation and native sing-box export.
-      final pending = group.sourceOutboundTags.reversed.toList();
-      final visited = <String>{};
-      while (pending.isNotEmpty) {
-        final sourceTag = pending.removeLast();
-        if (!visited.add(sourceTag)) continue;
-        final nested = sourceGroups[group.sourceScope]?[sourceTag];
-        if (nested != null) {
-          pending.addAll(nested.sourceOutboundTags.reversed);
-          continue;
-        }
-        final resolvedTags = sourceTagToTags[sourceTag] ?? const <String>[];
-        for (final resolvedTag in resolvedTags) {
-          if (seenMembers.add(resolvedTag)) {
-            memberTags.add(resolvedTag);
+      void collectMembers(Iterable<String> references) {
+        final pending = references.toList().reversed.toList();
+        final visited = <String>{group.sourceTag};
+        while (pending.isNotEmpty) {
+          final sourceTag = pending.removeLast();
+          if (!visited.add(sourceTag)) continue;
+          final nested = scopedGroups[sourceTag];
+          if (nested != null) {
+            if (nested.sourceOutboundTags.isNotEmpty) {
+              pending.addAll(nested.sourceOutboundTags.reversed);
+            } else if (nested.config[xrayProfileBalancerKey] == true) {
+              if (nested.sourceFallbackTag case final fallback?) {
+                pending.add(fallback);
+              }
+            }
+            continue;
+          }
+          final resolvedTags = sourceTagToTags[sourceTag] ?? const <String>[];
+          for (final resolvedTag in resolvedTags) {
+            if (seenMembers.add(resolvedTag)) memberTags.add(resolvedTag);
           }
         }
       }
-      final fallbackTags =
-          sourceTagToTags[group.sourceFallbackTag] ?? const <String>[];
-      if (memberTags.isEmpty && group.config[xrayProfileBalancerKey] == true) {
-        memberTags.addAll(fallbackTags);
+
+      collectMembers(group.sourceOutboundTags);
+      final fallbackOnly =
+          memberTags.isEmpty && group.config[xrayProfileBalancerKey] == true;
+      if (fallbackOnly) {
+        if (fallbackGroup != null) {
+          collectMembers([group.sourceFallbackTag!]);
+        } else {
+          memberTags.addAll(fallbackTags);
+        }
       }
       if (memberTags.isEmpty) {
         continue;
@@ -3579,12 +3599,11 @@ class SubscriptionStore {
       final tag = groupTags[i];
       final config = Map<String, dynamic>.from(group.config);
       if (config[xrayProfileKey] == true) {
-        final scopedGroups = sourceGroupTags[group.sourceScope]!;
         config['outbounds'] = memberTags.toList(growable: false);
         config[xrayProfileSelectionAliasesKey] = [
           for (final sourceGroup in sourceGroups[group.sourceScope]!.values)
             if (sourceGroup.config[xrayProfileBalancerKey] == true)
-              scopedGroups[sourceGroup.sourceTag]!,
+              scopedGroupTags[sourceGroup.sourceTag]!,
         ];
         config[xrayProfileDefaultKey] =
             sourceTagToTags[config[xrayProfileDefaultKey]]?.firstOrNull ??
@@ -3593,7 +3612,7 @@ class SubscriptionStore {
           for (final rawRule in (config[xrayProfileRulesKey] as List))
             _resolveXrayProfileRule(
               rawRule as Map<dynamic, dynamic>,
-              scopedGroups,
+              scopedGroupTags,
               sourceTagToTags,
             ),
         ];
@@ -3601,7 +3620,7 @@ class SubscriptionStore {
         if (group.sourceFallbackTag != null && fallbackTags.isEmpty) {
           warnings.add('Missing Xray fallback for "$groupName"');
         }
-        if (seenMembers.isEmpty) config[xrayProfileFallbackOnlyKey] = true;
+        if (fallbackOnly) config[xrayProfileFallbackOnlyKey] = true;
       }
       if (directByScope[group.sourceScope]?.isNotEmpty == true) {
         config['_direct_outbounds'] = {

@@ -1305,6 +1305,36 @@ void main() {
       });
     });
 
+    test('accepts the legacy interval field alongside Xray finalmask', () {
+      final result = SubscriptionParser.parse(
+        jsonEncode({
+          'outbounds': [
+            outbound('legacy', {
+              'finalmask': {
+                'tcp': [
+                  {
+                    'type': 'fragment',
+                    'settings': {
+                      'packets': 'tlshello',
+                      'length': '10-20',
+                      'interval': '10-20',
+                    },
+                  },
+                ],
+              },
+            }),
+          ],
+        }),
+      );
+      expect(result.warnings, isEmpty);
+      expect(result.outbounds.single['xray_fragment'], {
+        'tls_hello': true,
+        'lengths': [
+          [10, 20],
+        ],
+      });
+    });
+
     test('accepts empty and reversed Xray fragment ranges', () {
       final result = SubscriptionParser.parse(
         jsonEncode({
@@ -1404,6 +1434,53 @@ void main() {
         );
       }
     });
+
+    test(
+      'rejects conditional or cyclic loopback fallbacks without dropping nodes',
+      () {
+        for (final cyclic in [false, true]) {
+          final result = SubscriptionParser.parse(
+            jsonEncode({
+              'outbounds': [
+                outbound('candidate-1', {}),
+                outbound('candidate-2', {}),
+                {
+                  'tag': 'retry',
+                  'protocol': 'loopback',
+                  'settings': {'inboundTag': 'retry-scope'},
+                },
+              ],
+              'routing': {
+                'rules': [
+                  {
+                    'inboundTag': ['retry-scope'],
+                    if (!cyclic) 'domain': ['domain:example.org'],
+                    'balancerTag': cyclic ? 'primary' : 'reserve',
+                  },
+                  {'network': 'tcp,udp', 'balancerTag': 'primary'},
+                ],
+                'balancers': [
+                  {
+                    'tag': 'primary',
+                    'selector': ['candidate-1'],
+                    'fallbackTag': 'retry',
+                  },
+                  {
+                    'tag': 'reserve',
+                    'selector': ['candidate-2'],
+                  },
+                ],
+              },
+            }),
+          );
+          expect(result.outbounds, hasLength(2));
+          expect(
+            result.warnings.single,
+            contains('unsupported Xray loopback fallback'),
+          );
+        }
+      },
+    );
 
     test(
       'keeps manual selection for declared inbounds with unknown app scope',

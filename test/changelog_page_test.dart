@@ -167,8 +167,8 @@ void main() {
         },
       );
       const info = AppUpdateInfo(
-        version: '0.4.2',
-        tagName: 'v0.4.2',
+        version: '0.5.1',
+        tagName: 'v0.5.1',
         title: 'Release',
         body: 'Release body fallback',
         htmlUrl: 'https://example.org/release',
@@ -184,7 +184,7 @@ void main() {
           supportedLocales: AppLocalizations.supportedLocales,
           localizationsDelegates: appLocalizationsDelegates,
           home: ChangelogPage(
-            currentVersion: '0.4.1',
+            currentVersion: '0.5.0',
             changelog: service,
             onOpenUpdates: () => opened++,
             onCheckUpdates: () async => AppUpdateCheckResult(
@@ -203,14 +203,14 @@ void main() {
       expect(downloads, 0);
       await tester.tap(check);
       await tester.pump();
-      expect(find.text('0.4.2'), findsOneWidget);
+      expect(find.text('0.5.1'), findsOneWidget);
       expect(find.text('Release body fallback'), findsOneWidget);
       expect(downloads, 1);
-      download.complete(_response(uri, body: '## [0.4.2]\nNotes from GitHub'));
+      download.complete(_response(uri, body: '## [0.5.1]\nNotes from GitHub'));
       await tester.pumpAndSettle();
       expect(find.text('Notes from GitHub'), findsOneWidget);
       expect(find.text('Release body fallback'), findsNothing);
-      expect(find.text('0.4.1'), findsOneWidget);
+      expect(find.text('0.5.0'), findsOneWidget);
       expect(find.textContaining('Один профиль Xray'), findsOneWidget);
       await tester.tap(find.text('Open updates'));
       expect(opened, 1);

@@ -1901,6 +1901,73 @@ void main() {
     },
   );
 
+  test('Xray maps a virtual inbound to its fallback balancer', () {
+    final parsed = SubscriptionParser.parse(
+      jsonEncode({
+        'remarks': 'Provider profile',
+        'inbounds': [
+          {'tag': 'socks', 'protocol': 'socks'},
+        ],
+        'outbounds': [
+          _xrayVlessOutbound('primary-1', 'primary.example'),
+          _xrayVlessOutbound('reserve-1', 'reserve.example'),
+          {
+            'tag': 'retry-loop',
+            'protocol': 'loopback',
+            'settings': {'inboundTag': 'retry-in'},
+          },
+        ],
+        'routing': {
+          'rules': [
+            {
+              'inboundTag': ['retry-in'],
+              'balancerTag': 'reserve-pool',
+            },
+            {'network': 'tcp,udp', 'balancerTag': 'primary-pool'},
+          ],
+          'balancers': [
+            {
+              'tag': 'primary-pool',
+              'selector': ['primary-'],
+              'fallbackTag': 'retry-loop',
+            },
+            {
+              'tag': 'reserve-pool',
+              'selector': ['reserve-'],
+            },
+          ],
+        },
+      }),
+    );
+    expect(parsed.warnings, isEmpty);
+    final payload = SubscriptionStore.buildSubscriptionPayloadForTest(parsed);
+    expect(payload.warnings, isEmpty);
+    final subscription = Subscription(
+      id: 'loopback-sub',
+      name: 'Provider',
+      url: 'file:///sub',
+      outbounds: payload.outbounds.map(Outbound.fromMap).toList(),
+      groups: payload.groups.map(SubscriptionGroup.fromMap).toList(),
+    );
+    final config = _defaultBuilder(
+      subscription,
+      capabilities: LibboxCapabilities.parseOrLegacy(
+        '{"api_version":1,"supports_provider_profiles":true}',
+      ),
+    ).build();
+    final outbounds = (config['outbounds'] as List)
+        .cast<Map<String, dynamic>>();
+    final primary = outbounds.singleWhere(
+      (o) => o['tag'] == 'group-primary-pool',
+    );
+    final reserve = outbounds.singleWhere(
+      (o) => o['tag'] == 'group-reserve-pool',
+    );
+    expect(primary['fallback'], reserve['tag']);
+    expect(reserve['type'], xrayProfileBalancerType);
+    expect(outbounds.any((o) => o['tag'] == 'retry-loop'), isFalse);
+  });
+
   test('keeps provider URLTest tuning without generating a global group', () {
     const group = SubscriptionGroup(
       tag: 'group-auto',

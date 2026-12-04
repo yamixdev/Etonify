@@ -5,7 +5,7 @@ import 'package:meow_client/features/settings/settings_ui.dart';
 import 'package:meow_client/l10n/generated/app_localizations.dart';
 import 'package:meow_client/widgets/progressive_blur_scaffold.dart';
 
-const _guideRelease = '0.4.1';
+const _guideRelease = '0.5.0';
 
 enum _GuideTopic {
   importProfile,
