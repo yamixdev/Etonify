@@ -95,6 +95,40 @@ void main() {
         );
       });
 
+      test('labels mixed proxy transports before a member is selected', () {
+        final result = _build(homeOnly, [
+          const Outbound(
+            tag: 'a',
+            name: 'A',
+            config: {
+              'type': 'vless',
+              'server': 'a.example',
+              'server_port': 443,
+              'tls': {
+                'enabled': true,
+                'reality': {'enabled': true},
+              },
+              'transport': {'type': 'grpc'},
+            },
+          ),
+          const Outbound(
+            tag: 'b',
+            name: 'B',
+            config: {
+              'type': 'hysteria2',
+              'server': 'b.example',
+              'server_port': 443,
+              'tls': {'enabled': true},
+            },
+          ),
+        ]);
+        expect(result.displayProxy!.selectedChildTag, isNull);
+        expect(
+          result.displayProxy!.protocolLabel,
+          'URLTest · VLESS · REALITY · GRPC / HYSTERIA2 · TLS',
+        );
+      });
+
       for (final name in [
         'LTE Авто - Швеция',
         'LTE Авто - Швеция #2',

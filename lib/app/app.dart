@@ -93,6 +93,7 @@ import 'package:meow_client/features/settings/settings_logs_page.dart';
 import 'package:meow_client/features/settings/settings_network_servers_page.dart';
 import 'package:meow_client/features/settings/settings_page.dart';
 import 'package:meow_client/features/settings/settings_presentation_builder.dart';
+import 'package:meow_client/features/settings/settings_speed_test_page.dart';
 import 'package:meow_client/features/settings/settings_routing_page.dart';
 import 'package:meow_client/features/settings/settings_security_page.dart';
 import 'package:meow_client/features/settings/settings_subscriptions_page.dart';
@@ -1917,11 +1918,16 @@ class _MeowClientState extends ConsumerState<MeowClient>
     final selectedSummary = selectedChild == null
         ? null
         : _displaySummaryForOutbound(selectedChild);
-    final selectedChildName = selectedSummary?.protocolLabel;
-    final hasSelectedChild =
-        selectedChildName != null && selectedChildName.isNotEmpty;
     final members = _concreteTagsForProxyGroup(group.tag);
     final childCount = members.length;
+    final protocolLabel = groupProxyProtocolLabel(
+      childCount,
+      selectedSummary?.protocolLabel,
+      members.map((tag) {
+        final outbound = _activeOutboundByTagLookup[tag];
+        return outbound == null ? null : outboundProtocolLabel(outbound);
+      }),
+    );
     final groupDelay = !_connected
         ? summarizeMeasuredGroupLatency(
             members,
@@ -1941,9 +1947,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
       type: 'urltest',
       server: '',
       port: 0,
-      detailText: hasSelectedChild
-          ? 'URLTest · $selectedChildName'
-          : 'URLTest · $childCount outbounds',
+      detailText: protocolLabel,
       ip: selectedSummary?.ip ?? '',
       latency: groupDelay?.delay ?? selectedSummary?.latency,
       latencyFresh: groupDelay != null
@@ -1957,9 +1961,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
           selectedSummary?.latencyUnavailable ??
           false,
       latencyError: selectedSummary?.latencyError,
-      protocolLabel: hasSelectedChild
-          ? 'URLTest · $selectedChildName'
-          : 'URLTest · $childCount outbounds',
+      protocolLabel: protocolLabel,
       endpointLabel: selectedSummary?.endpointLabel ?? '',
       isGroup: true,
       membersSelectable: true,
@@ -7338,6 +7340,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
         openExperimental: _showExperimentalSettingsPage,
         openCore: _showCoreSettingsPage,
         openLogs: _showLogsPage,
+        openSpeedTest: Platform.isAndroid ? _showSpeedTestPage : null,
         openAbout: _showAboutSettingsPage,
       ),
     ).build();
@@ -7956,6 +7959,8 @@ class _MeowClientState extends ConsumerState<MeowClient>
       'warn': 3,
       'warning': 3,
       'error': 4,
+      'fatal': 5,
+      'panic': 6,
     };
     final current = priorities[_singBoxLogLevel] ?? 2;
     final incoming = priorities[normalized] ?? 2;
@@ -8081,6 +8086,15 @@ class _MeowClientState extends ConsumerState<MeowClient>
     if (navigator == null) return;
     await navigator.push(
       MaterialPageRoute<void>(builder: (_) => const SettingsLogsPage()),
+    );
+  }
+
+  Future<void> _showSpeedTestPage() async {
+    await _navigatorKey.currentState?.push(
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            SettingsSpeedTestPage(connection: _serverConnectionInfo),
+      ),
     );
   }
 

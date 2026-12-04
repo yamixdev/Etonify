@@ -42,6 +42,7 @@ import com.etonify.meow_client.singbox.OwnProcessMemory
 import com.etonify.meow_client.singbox.PersistentDnsCache
 import com.etonify.meow_client.singbox.RuntimeMeasurement
 import com.etonify.meow_client.singbox.SingboxController
+import com.etonify.meow_client.singbox.SpeedTestChannel
 import com.etonify.meow_client.singbox.VpnServiceLifecyclePolicy
 import com.etonify.meow_client.generated.ApkInspectionMessage
 import com.etonify.meow_client.generated.FlutterError as PigeonFlutterError
@@ -97,6 +98,7 @@ class MainActivity : FlutterFragmentActivity() {
     private val quickSettingsMethodChannelName = "meow_client/quick_settings"
     private val batteryOptimizationMethodChannelName = "meow_client/battery_optimization"
     private var subscriptionRefreshChannel: MethodChannel? = null
+    private var speedTestChannel: SpeedTestChannel? = null
     private var pendingPrepareResult: MethodChannel.Result? = null
     private var pendingExportResult: MethodChannel.Result? = null
     private var pendingExportContent: ByteArray? = null
@@ -2406,6 +2408,7 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun onStop() {
         SubscriptionRefreshJobs.setForeground(applicationContext, false)
+        speedTestChannel?.interrupt()
         super.onStop()
     }
 
@@ -2416,6 +2419,8 @@ class MainActivity : FlutterFragmentActivity() {
         val startup = StartupTaskRunner { command -> mainHandler.post(command) }
         startupTasks = startup
         setupSingboxHostApi(messenger, startup)
+        speedTestChannel?.close()
+        speedTestChannel = SpeedTestChannel(messenger)
         subscriptionRefreshChannel = SubscriptionRefreshJobs.register(applicationContext, messenger)
         NetworkServerHostApi.setUp(messenger, NetworkServerChannel)
 
@@ -2545,6 +2550,8 @@ class MainActivity : FlutterFragmentActivity() {
         cancelActivityFileOperations()
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         subscriptionRefreshChannel?.let(SubscriptionRefreshJobs::unregister)
+        speedTestChannel?.close()
+        speedTestChannel = null
         subscriptionRefreshChannel = null
         listOf(
             batteryOptimizationMethodChannelName,

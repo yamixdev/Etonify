@@ -10,6 +10,22 @@ import 'package:meow_client/l10n/generated/app_localizations.dart';
 import 'package:meow_client/logging/app_log_store.dart';
 import 'package:meow_client/widgets/progressive_blur_scaffold.dart';
 
+Color _logLevelColor(ThemeData theme, String level) {
+  final (light, dark) = switch (level) {
+    'trace' => (0xFF495869, 0xFFA8B7C7),
+    'debug' => (0xFF634597, 0xFFCAB2FF),
+    'info' => (0xFF075C9C, 0xFF8FCAFF),
+    'warning' => (0xFF805100, 0xFFFFC574),
+    'error' => (0xFFA82424, 0xFFFFA99F),
+    'fatal' => (0xFF981651, 0xFFFFA3CF),
+    'panic' => (0xFF71117D, 0xFFF0A3FA),
+    _ => (0, 0),
+  };
+  return light == 0
+      ? theme.colorScheme.onSurfaceVariant
+      : Color(theme.brightness == Brightness.dark ? dark : light);
+}
+
 class SettingsLogsPage extends ConsumerStatefulWidget {
   const SettingsLogsPage({super.key});
 
@@ -52,10 +68,13 @@ class _SettingsLogsPageState extends ConsumerState<SettingsLogsPage> {
 
   static const _visibleLevelOrder = <String>[
     'all',
+    'panic',
+    'fatal',
     'error',
     'warning',
     'info',
     'debug',
+    'trace',
   ];
 
   Future<void> _exportLogs(BuildContext context) async {
@@ -107,7 +126,9 @@ class _SettingsLogsPageState extends ConsumerState<SettingsLogsPage> {
       'warning' => l10n.logLevelWarning,
       'info' => l10n.logLevelInfo,
       'debug' => l10n.logLevelDebug,
-      _ => l10n.logsFilterAll,
+      'trace' => l10n.logLevelTrace,
+      'all' => l10n.logsFilterAll,
+      _ => level.toUpperCase(),
     };
   }
 
@@ -348,12 +369,7 @@ class _SettingsLogsPageState extends ConsumerState<SettingsLogsPage> {
                       return _LogEntryRow(
                         entry: entry,
                         levelLabel: _filterLabel(l10n, entry.level),
-                        color: switch (entry.level) {
-                          'error' => colors.error,
-                          'warning' => colors.tertiary,
-                          'info' => colors.primary,
-                          _ => colors.onSurfaceVariant,
-                        },
+                        color: _logLevelColor(Theme.of(context), entry.level),
                         onOpen: () => _openEntryDetails(entry),
                       );
                     },
@@ -493,7 +509,7 @@ class _LogEntryDetailsPage extends StatelessWidget {
             Text(
               '[${entry.level.toUpperCase()}] $timestamp',
               style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
+                color: _logLevelColor(theme, entry.level),
                 fontFamily: 'monospace',
               ),
             ),

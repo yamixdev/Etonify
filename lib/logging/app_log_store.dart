@@ -134,20 +134,14 @@ class AppLogStore {
     final normalizedLevel = trustFallbackLevel
         ? fallbackLevel
         : (_inferLevel(normalizedMessage) ?? fallbackLevel);
-    switch (normalizedLevel) {
-      case 'error':
-        error(title, normalizedMessage);
-        break;
-      case 'warning':
-        warning(title, normalizedMessage);
-        break;
-      case 'debug':
-        debug(title, normalizedMessage);
-        break;
-      default:
-        info(title, normalizedMessage);
-        break;
-    }
+    _append(
+      AppLogEntry(
+        timestamp: DateTime.now(),
+        level: normalizedLevel,
+        title: title,
+        message: normalizedMessage,
+      ),
+    );
   }
 
   static void config(String reason, Map<String, dynamic> config) {
@@ -228,7 +222,14 @@ class AppLogStore {
       final overflow = next.length - _maxEntries;
       for (var index = 0; index < overflow; index++) {
         final entry = next[index];
-        if (entry.level != 'warning' && entry.level != 'error') continue;
+        if (!const {
+          'warning',
+          'error',
+          'fatal',
+          'panic',
+        }.contains(entry.level)) {
+          continue;
+        }
         if (_previousImportantEntries.length == _maxPreviousImportantEntries) {
           _previousImportantEntries.removeFirst();
         }
@@ -409,19 +410,25 @@ class AppLogStore {
 
   static String? _inferLevel(String message) {
     final upper = message.toUpperCase();
+    if (upper.startsWith('PANIC') || upper.startsWith('[PANIC]')) {
+      return 'panic';
+    }
+    if (upper.startsWith('FATAL') || upper.startsWith('[FATAL]')) {
+      return 'fatal';
+    }
     if (upper.startsWith('ERROR') || upper.startsWith('[ERROR]')) {
       return 'error';
     }
     if (upper.startsWith('WARN') ||
         upper.startsWith('[WARN]') ||
-        upper.startsWith('WARNING')) {
+        upper.startsWith('[WARNING]')) {
       return 'warning';
     }
     if (upper.startsWith('DEBUG') || upper.startsWith('[DEBUG]')) {
       return 'debug';
     }
     if (upper.startsWith('TRACE') || upper.startsWith('[TRACE]')) {
-      return 'debug';
+      return 'trace';
     }
     if (upper.startsWith('INFO') || upper.startsWith('[INFO]')) {
       return 'info';

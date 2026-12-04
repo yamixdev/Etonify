@@ -52,7 +52,7 @@ Map<String, dynamic> parseXrayTcpMask(Object? value) {
   final fragment = <String, dynamic>{
     if (tlsHello) 'tls_hello': true,
     if (!tlsHello && packets.isNotEmpty)
-      'packet_range': _parseRange(packets, min: 1),
+      'packet_range': _parseRange(packets, ordered: true, min: 1),
     'lengths': _parseSegments(settings['lengths'], settings['length']),
     if (settings['delays'] != null || settings['delay'] != null)
       'delays': _parseSegments(
@@ -67,12 +67,23 @@ Map<String, dynamic> parseXrayTcpMask(Object? value) {
   return fragment;
 }
 
-List<int> _parseRange(Object? value, {int min = 0, int max = _maxRange}) {
-  final match = _range.firstMatch((value ?? '').toString().trim());
+List<int> _parseRange(
+  Object? value, {
+  bool ordered = false,
+  int min = 0,
+  int max = _maxRange,
+}) {
+  // Xray's Int32Range treats an empty string as zero and sorts its bounds.
+  // The packets field is parsed separately in Xray and keeps its order.
+  final raw = value?.toString().trim() ?? '';
+  final match = _range.firstMatch(raw.isEmpty ? '0' : raw);
   if (match == null) throw _invalidFragment;
-  final start = int.tryParse(match[1]!);
-  final end = int.tryParse(match[2] ?? match[1]!);
-  if (start == null || end == null || start < min || end < start || end > max) {
+  final left = int.tryParse(match[1]!);
+  final right = int.tryParse(match[2] ?? match[1]!);
+  if (left == null || right == null) throw _invalidFragment;
+  if (ordered && right < left) throw _invalidFragment;
+  final (start, end) = left <= right ? (left, right) : (right, left);
+  if (start < min || end > max) {
     throw _invalidFragment;
   }
   return [start, end];

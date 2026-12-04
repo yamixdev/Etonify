@@ -279,7 +279,7 @@ void main() {
     expect(entry.message, 'default interface unavailable');
   });
 
-  test('logs batch filters debug entries and keeps inferred error level', () {
+  test('logs batch filters by the actual libbox level', () {
     final controller = RuntimeEventController(
       events: const Stream.empty(),
       onState: (_) {},
@@ -293,8 +293,8 @@ void main() {
     controller.dispatch({
       'type': 'logs',
       'logs': [
-        {'level': 0, 'message': 'debug details'},
-        {'level': 4, 'message': 'connection failed'},
+        {'level': 5, 'message': 'dial details'},
+        {'level': 2, 'message': 'connection failed'},
       ],
     });
 
@@ -304,6 +304,39 @@ void main() {
     expect(entries.single.title, 'sing-box');
     expect(entries.single.message, 'connection failed');
     expect(entries.single.timestamp, DateTime.fromMillisecondsSinceEpoch(42));
+  });
+
+  test('preserves all libbox levels and native trace', () {
+    final controller = RuntimeEventController(
+      events: const Stream.empty(),
+      onState: (_) {},
+      onStatus: (_) {},
+      onNetwork: (_) {},
+      onGroups: (_) {},
+      shouldRecordLog: (_) => true,
+    );
+    controller.dispatch({
+      'type': 'logs',
+      'logs': [
+        for (var level = 0; level <= 6; level++)
+          {'level': level, 'message': 'message $level'},
+      ],
+    });
+    controller.dispatch({
+      'type': 'nativeLog',
+      'level': 'trace',
+      'message': 'native details',
+    });
+    expect(AppLogStore.entries.value.map((entry) => entry.level), [
+      'panic',
+      'fatal',
+      'error',
+      'warning',
+      'info',
+      'debug',
+      'trace',
+      'trace',
+    ]);
   });
 
   test('nativeLog reports hard interface dial failures as runtime issues', () {

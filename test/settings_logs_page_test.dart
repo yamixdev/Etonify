@@ -13,6 +13,7 @@ import 'package:meow_client/singbox/singbox_api.g.dart';
 
 Widget _logsApp({
   String singBoxLogLevel = 'warning',
+  Brightness brightness = Brightness.light,
   ValueChanged<String>? onSingBoxLogLevelChanged,
 }) {
   final controller = AppSettingsController()..singBoxLogLevel = singBoxLogLevel;
@@ -34,11 +35,12 @@ Widget _logsApp({
 
   return UncontrolledProviderScope(
     container: container,
-    child: const MaterialApp(
-      locale: Locale('en'),
+    child: MaterialApp(
+      theme: ThemeData(brightness: brightness),
+      locale: const Locale('en'),
       supportedLocales: AppLocalizations.supportedLocales,
       localizationsDelegates: appLocalizationsDelegates,
-      home: SettingsLogsPage(),
+      home: const SettingsLogsPage(),
     ),
   );
 }
@@ -119,6 +121,50 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(SelectableText), findsOneWidget);
   });
+
+  for (final brightness in Brightness.values) {
+    testWidgets(
+      'all severity labels are distinct and readable in $brightness',
+      (tester) async {
+        const levels = [
+          'trace',
+          'debug',
+          'info',
+          'warning',
+          'error',
+          'fatal',
+          'panic',
+        ];
+        for (final level in levels) {
+          AppLogStore.ingest(
+            'severity-$level',
+            'Sample message',
+            fallbackLevel: level,
+            trustFallbackLevel: true,
+          );
+        }
+        await tester.pumpWidget(_logsApp(brightness: brightness));
+        await tester.pumpAndSettle();
+        final colors = <Color>{};
+        for (final level in levels) {
+          final title = find.textContaining('severity-$level');
+          await tester.scrollUntilVisible(title, 80);
+          final color = tester.widget<Text>(title).style!.color!;
+          colors.add(color);
+          final surface = Theme.of(tester.element(title)).colorScheme.surface;
+          final luminances = [
+            color.computeLuminance(),
+            surface.computeLuminance(),
+          ]..sort();
+          expect(
+            (luminances.last + .05) / (luminances.first + .05),
+            greaterThanOrEqualTo(4.5),
+          );
+        }
+        expect(colors, hasLength(levels.length));
+      },
+    );
+  }
 
   testWidgets('declining prevents export and agreeing is remembered', (
     tester,

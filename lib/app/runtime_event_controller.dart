@@ -402,7 +402,7 @@ class RuntimeEventController {
     AppLogStore.ingest(
       'sing-box',
       message,
-      fallbackLevel: _fallbackLogLevel(effectiveLevel),
+      fallbackLevel: effectiveLevel,
       trustFallbackLevel: true,
     );
   }
@@ -415,14 +415,14 @@ class RuntimeEventController {
         continue;
       }
       final map = Map<String, dynamic>.from(entry);
-      final level = (map['level'] as num?)?.toInt() ?? 0;
+      final level = (map['level'] as num?)?.toInt();
       final message = map['message']?.toString() ?? '';
       if (message.isEmpty) {
         continue;
       }
       _emitRuntimeLogIssueIfNeeded(message);
-      final fallbackLevel = _fallbackBatchLogLevel(level);
-      final effectiveLevel = AppLogStore.inferLevel(message) ?? fallbackLevel;
+      final effectiveLevel =
+          _batchLogLevel(level) ?? AppLogStore.inferLevel(message) ?? 'info';
       if (!_shouldRecordLog(effectiveLevel)) {
         continue;
       }
@@ -464,26 +464,21 @@ class RuntimeEventController {
   String _normalizeNativeLevel(String level) {
     return switch (level) {
       'warn' => 'warning',
-      'trace' => 'debug',
       _ => level,
     };
   }
 
-  String _fallbackLogLevel(String effectiveLevel) {
-    return switch (effectiveLevel) {
-      'error' => 'error',
-      'debug' => 'debug',
-      'warning' => 'warning',
-      _ => 'info',
-    };
-  }
-
-  String _fallbackBatchLogLevel(int level) {
+  String? _batchLogLevel(int? level) {
+    // libbox forwards the core's wire enum, ordered from panic to trace.
     return switch (level) {
-      >= 4 => 'error',
+      0 => 'panic',
+      1 => 'fatal',
+      2 => 'error',
       3 => 'warning',
-      2 => 'info',
-      _ => 'debug',
+      4 => 'info',
+      5 => 'debug',
+      6 => 'trace',
+      _ => null,
     };
   }
 }

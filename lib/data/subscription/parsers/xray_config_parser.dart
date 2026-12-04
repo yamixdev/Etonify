@@ -509,13 +509,13 @@ class XrayConfigParser {
     }
 
     final parsedRules = <Map<String, dynamic>>[];
+    final declaredInbounds = _list(json['inbounds']);
     final knownInbounds = <String, String>{
-      for (final inbound in _list(
-        json['inbounds'],
-      ).whereType<Map<String, dynamic>>())
+      for (final inbound in declaredInbounds.whereType<Map<String, dynamic>>())
         if (_s(inbound['tag']).isNotEmpty)
           _s(inbound['tag']): _s(inbound['protocol']),
     };
+    final providerRules = _effectiveProviderRules(rules);
     final appInbounds = knownInbounds.entries
         .where(
           (inbound) =>
@@ -525,7 +525,29 @@ class XrayConfigParser {
         .toSet();
     String? unsupported;
     try {
-      for (final rule in _effectiveProviderRules(rules)) {
+      // Outbound-only subscriptions can refer to standard inbounds that the
+      // consuming client creates. Infer only those conventional tags.
+      if (declaredInbounds.isEmpty) {
+        const implicitAppTags = {
+          'socks',
+          'http',
+          'mixed',
+          'tun',
+          'socks-in',
+          'http-in',
+          'mixed-in',
+          'tun-in',
+        };
+        appInbounds.addAll(
+          providerRules
+              .where(
+                (rule) => !directSourceTags.contains(_s(rule['outboundTag'])),
+              )
+              .expand((rule) => _ruleStrings(rule['inboundTag']))
+              .where(implicitAppTags.contains),
+        );
+      }
+      for (final rule in providerRules) {
         final outboundTag = _s(rule['outboundTag']);
         final balancerTag = _s(rule['balancerTag']);
         // The app's own routing rules govern direct forwarding. Provider
@@ -536,8 +558,11 @@ class XrayConfigParser {
         }
         final inbounds = _ruleStrings(rule['inboundTag']);
         if (inbounds.isNotEmpty) {
-          if (!inbounds.every(knownInbounds.containsKey) ||
-              appInbounds.isEmpty) {
+          if (appInbounds.isEmpty ||
+              !inbounds.every(
+                (tag) =>
+                    knownInbounds.containsKey(tag) || appInbounds.contains(tag),
+              )) {
             throw const FormatException('unsupported inbound routing scope');
           }
           if (!inbounds.any(appInbounds.contains)) continue;

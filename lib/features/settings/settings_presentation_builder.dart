@@ -18,6 +18,7 @@ class SettingsPresentationCallbacks {
     required this.resetSettings,
     required this.openExperimental,
     required this.openLogs,
+    this.openSpeedTest,
     required this.openAbout,
   });
 
@@ -35,6 +36,7 @@ class SettingsPresentationCallbacks {
   final VoidCallback resetSettings;
   final VoidCallback openExperimental;
   final VoidCallback openLogs;
+  final VoidCallback? openSpeedTest;
   final VoidCallback openAbout;
 }
 
@@ -59,6 +61,7 @@ class SettingsPresentationBuilder {
       onResetSettings: callbacks.resetSettings,
       onOpenExperimental: callbacks.openExperimental,
       onOpenLogs: callbacks.openLogs,
+      onOpenSpeedTest: callbacks.openSpeedTest,
       onOpenAbout: callbacks.openAbout,
     );
   }

@@ -105,6 +105,17 @@ String _localizedProxySubtitle(AppLocalizations l10n, AppProxySummary proxy) {
   return _localizedProxyTechnicalText(l10n, proxy, proxy.protocolLabel.trim());
 }
 
+String _groupMemberProtocols(AppProxySummary proxy) {
+  const prefix = 'URLTest · ';
+  var label = proxy.protocolLabel.trim();
+  while (label.startsWith(prefix)) {
+    label = label.substring(prefix.length).trim();
+  }
+  return label == 'auto' || label == 'URLTest' || label.endsWith(' outbounds')
+      ? ''
+      : label;
+}
+
 String _localizedProxyDetail(AppLocalizations l10n, AppProxySummary proxy) {
   return _localizedProxyTechnicalText(l10n, proxy, proxy.detailText.trim());
 }
@@ -1879,6 +1890,15 @@ class _ProxiesPageState extends State<ProxiesPage> {
         final proxy = _presentationActiveProxy ?? entry.proxy!;
         Widget buildChoice(ProxyRuntimeVisualState? state) {
           final current = state?.presentation ?? proxy;
+          final memberProtocols = current.isGroup
+              ? _groupMemberProtocols(current)
+              : '';
+          final subtitle =
+              memberProtocols.isNotEmpty ||
+                  (current.isGroup &&
+                      (!widget.showGroupMembers || !current.membersSelectable))
+              ? memberProtocols
+              : _localizedProxySubtitle(l10n, current);
           return SizedBox(
             height: _proxyRowExtent(context),
             child: Container(
@@ -1923,11 +1943,9 @@ class _ProxiesPageState extends State<ProxiesPage> {
                                 style: Theme.of(context).textTheme.bodyMedium
                                     ?.copyWith(fontWeight: FontWeight.w600),
                               ),
-                              if (!current.isGroup ||
-                                  (widget.showGroupMembers &&
-                                      current.membersSelectable))
+                              if (subtitle.isNotEmpty)
                                 Text(
-                                  _localizedProxySubtitle(l10n, current),
+                                  subtitle,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: Theme.of(context).textTheme.bodySmall,

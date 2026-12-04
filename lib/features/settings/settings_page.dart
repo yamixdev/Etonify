@@ -21,6 +21,7 @@ class SettingsPage extends StatelessWidget {
     required this.onResetSettings,
     required this.onOpenExperimental,
     required this.onOpenLogs,
+    this.onOpenSpeedTest,
     required this.onOpenAbout,
   });
 
@@ -38,6 +39,7 @@ class SettingsPage extends StatelessWidget {
   final VoidCallback onResetSettings;
   final VoidCallback onOpenExperimental;
   final VoidCallback onOpenLogs;
+  final VoidCallback? onOpenSpeedTest;
   final VoidCallback onOpenAbout;
 
   Future<void> _confirmResetSettings(BuildContext context) async {
@@ -195,10 +197,16 @@ class SettingsPage extends StatelessWidget {
                   onTap: onOpenCore!,
                 ),
               _SettingsEntryTile(
-                icon: Icons.speed_rounded,
+                icon: Icons.fact_check_outlined,
                 title: l10n.settingsProfilesChecksTitle,
                 onTap: onOpenSubscriptions,
               ),
+              if (onOpenSpeedTest != null)
+                _SettingsEntryTile(
+                  icon: Icons.speed_rounded,
+                  title: l10n.speedTestTitle,
+                  onTap: onOpenSpeedTest!,
+                ),
               _SettingsEntryTile(
                 icon: Icons.article_rounded,
                 title: l10n.logsTitle,

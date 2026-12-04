@@ -5,6 +5,7 @@ import 'package:meow_client/l10n/app_localizations.dart';
 
 Widget _settingsApp({
   VoidCallback? onOpenGeneral,
+  VoidCallback? onOpenSpeedTest,
   VoidCallback? onImportBackup,
   VoidCallback? onExportSettings,
   VoidCallback? onExportEncryptedProfile,
@@ -29,6 +30,7 @@ Widget _settingsApp({
       onResetSettings: onResetSettings ?? () {},
       onOpenExperimental: () {},
       onOpenLogs: () {},
+      onOpenSpeedTest: onOpenSpeedTest,
       onOpenAbout: () {},
     ),
   );
@@ -40,6 +42,17 @@ Future<void> _openSettingsMenu(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('speed test is a separate destination when available', (
+    tester,
+  ) async {
+    var opens = 0;
+    await tester.pumpWidget(_settingsApp(onOpenSpeedTest: () => opens++));
+    final title = find.text('Speed test');
+    await tester.scrollUntilVisible(title, 80);
+    await tester.tap(title);
+    expect(opens, 1);
+  });
+
   testWidgets('settings destinations are compact and omit descriptions', (
     tester,
   ) async {

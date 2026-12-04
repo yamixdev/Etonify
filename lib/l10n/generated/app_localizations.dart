@@ -1979,7 +1979,7 @@ abstract class AppLocalizations {
   /// No description provided for @legalPrivacyBody.
   ///
   /// In en, this message translates to:
-  /// **'# Etonify Privacy Policy\n\n## Summary\n\nEtonify has **no advertising, analytics SDKs, or hidden tracking**. MeowTeam does not sell user data or automatically receive your VPN keys.\n\n## Data stored on the device\n\nSubscriptions, profiles, selected servers, settings, diagnostic logs, and downloaded rule files are stored locally. Backups and exports may contain access keys, so keep them private.\n\n## Network requests\n\n- Subscription imports and refreshes contact the address supplied by the user. That server can see normal request information, including the IP address.\n- Client and routing-rule update checks contact GitHub and the sources named in the interface.\n- HWID is sent to a subscription service only for profiles where the user enables it.\n\n## Android permissions\n\n- **VPN service** creates the system VPN tunnel.\n- **QUERY_ALL_PACKAGES** is used only to display installed apps for split tunneling. The app list is not sent to MeowTeam.\n- **Camera** is used only to scan QR codes.\n- **Notifications** display VPN service state.\n- **APK installation** is used only for user-approved updates. Android shows a separate system confirmation.\n\n## Logs and messages\n\nLogs stay on your device. Starting with version 0.4.1, Android log exports include the export time, app and core versions, device manufacturer and model, Android version, architecture, network type, and VPN status. The file may include crash or out-of-memory reports and technical details from the log. Etonify saves the file on request. A recipient gets it only if you choose to share it. Review the file before sending it. Information voluntarily sent through Telegram is handled under Telegram\'s rules.\n\nPrivacy questions can be sent directly to the developers: **https://t.me/etonify?direct**.'**
+  /// **'# Etonify Privacy Policy\n\n## Summary\n\nEtonify has **no advertising, analytics SDKs, or hidden tracking**. MeowTeam does not sell user data or automatically receive your VPN keys.\n\n## Data stored on the device\n\nSubscriptions, profiles, selected servers, settings, diagnostic logs, and downloaded rule files are stored locally. Backups and exports may contain access keys, so keep them private.\n\n## Network requests\n\n- Subscription imports and refreshes contact the address supplied by the user. That server can see normal request information, including the IP address.\n- Client and routing-rule update checks contact GitHub and the sources named in the interface.\n- A speed test runs only when you start it. It exchanges test data with Apple’s measurement servers through the selected proxy. Results are saved on this device and can be cleared in the speed test screen.\n- HWID is sent to a subscription service only for profiles where the user enables it.\n\n## Android permissions\n\n- **VPN service** creates the system VPN tunnel.\n- **QUERY_ALL_PACKAGES** is used only to display installed apps for split tunneling. The app list is not sent to MeowTeam.\n- **Camera** is used only to scan QR codes.\n- **Notifications** display VPN service state.\n- **APK installation** is used only for user-approved updates. Android shows a separate system confirmation.\n\n## Logs and messages\n\nLogs stay on your device. Starting with version 0.4.1, Android log exports include the export time, app and core versions, device manufacturer and model, Android version, architecture, network type, and VPN status. The file may include crash or out-of-memory reports and technical details from the log. Etonify saves the file on request. A recipient gets it only if you choose to share it. Review the file before sending it. Information voluntarily sent through Telegram is handled under Telegram\'s rules.\n\nPrivacy questions can be sent directly to the developers: **https://t.me/etonify?direct**.'**
   String get legalPrivacyBody;
 
   /// No description provided for @coreVersionLabel.
@@ -7427,6 +7427,144 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Some resources could not be updated'**
   String get routingRuleFilesPartialTitle;
+
+  /// No description provided for @speedTestTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Speed test'**
+  String get speedTestTitle;
+
+  /// No description provided for @speedTestViaVpn.
+  ///
+  /// In en, this message translates to:
+  /// **'Test through the active VPN'**
+  String get speedTestViaVpn;
+
+  /// No description provided for @speedTestReady.
+  ///
+  /// In en, this message translates to:
+  /// **'Ready to test'**
+  String get speedTestReady;
+
+  /// No description provided for @speedTestPreparing.
+  ///
+  /// In en, this message translates to:
+  /// **'Connecting to test server'**
+  String get speedTestPreparing;
+
+  /// No description provided for @speedTestMeasuringLatency.
+  ///
+  /// In en, this message translates to:
+  /// **'Measuring latency'**
+  String get speedTestMeasuringLatency;
+
+  /// No description provided for @speedTestStart.
+  ///
+  /// In en, this message translates to:
+  /// **'Start test'**
+  String get speedTestStart;
+
+  /// No description provided for @speedTestStop.
+  ///
+  /// In en, this message translates to:
+  /// **'Stop test'**
+  String get speedTestStop;
+
+  /// No description provided for @speedTestAgain.
+  ///
+  /// In en, this message translates to:
+  /// **'Test again'**
+  String get speedTestAgain;
+
+  /// No description provided for @speedTestPing.
+  ///
+  /// In en, this message translates to:
+  /// **'Latency'**
+  String get speedTestPing;
+
+  /// No description provided for @speedTestDownload.
+  ///
+  /// In en, this message translates to:
+  /// **'Download'**
+  String get speedTestDownload;
+
+  /// No description provided for @speedTestUpload.
+  ///
+  /// In en, this message translates to:
+  /// **'Upload'**
+  String get speedTestUpload;
+
+  /// No description provided for @speedTestMbps.
+  ///
+  /// In en, this message translates to:
+  /// **'Mbps'**
+  String get speedTestMbps;
+
+  /// No description provided for @speedTestMs.
+  ///
+  /// In en, this message translates to:
+  /// **'ms'**
+  String get speedTestMs;
+
+  /// No description provided for @speedTestDataUse.
+  ///
+  /// In en, this message translates to:
+  /// **'Uses Apple’s test servers through the selected proxy and may use a lot of data.'**
+  String get speedTestDataUse;
+
+  /// No description provided for @speedTestConnectVpn.
+  ///
+  /// In en, this message translates to:
+  /// **'Connect the VPN to start a speed test.'**
+  String get speedTestConnectVpn;
+
+  /// No description provided for @speedTestFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'The test did not complete. Check the VPN connection and try again.'**
+  String get speedTestFailed;
+
+  /// No description provided for @speedTestInterrupted.
+  ///
+  /// In en, this message translates to:
+  /// **'Test interrupted. Start a new test to get a result.'**
+  String get speedTestInterrupted;
+
+  /// No description provided for @speedTestHistory.
+  ///
+  /// In en, this message translates to:
+  /// **'Test history'**
+  String get speedTestHistory;
+
+  /// No description provided for @speedTestClearHistory.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear test history?'**
+  String get speedTestClearHistory;
+
+  /// No description provided for @speedTestClearHistoryMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'All speed test results stored on this device will be deleted.'**
+  String get speedTestClearHistoryMessage;
+
+  /// No description provided for @speedTestClear.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear history'**
+  String get speedTestClear;
+
+  /// No description provided for @speedTestHistoryError.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not access speed test history.'**
+  String get speedTestHistoryError;
+
+  /// No description provided for @speedTestResponsiveness.
+  ///
+  /// In en, this message translates to:
+  /// **'Under load: ↓ {download} · ↑ {upload} RPM'**
+  String speedTestResponsiveness(int download, int upload);
 }
 
 class _AppLocalizationsDelegate

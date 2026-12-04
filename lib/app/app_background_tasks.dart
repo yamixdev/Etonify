@@ -645,10 +645,17 @@ AppProxySummary _buildHomeDisplayProxy(
 
   AppProxySummary groupSummary(SubscriptionGroup group) {
     final child = selectedGroupChild(group);
-    final childName = child?.protocolLabel;
     final childCountry = child?.countryCode ?? '';
     final leaves = groupLeafTags(group.tag);
     final count = leaves.length;
+    final protocolLabel = groupProxyProtocolLabel(
+      count,
+      child?.protocolLabel,
+      leaves.map((tag) {
+        final outbound = outboundByTag[tag];
+        return outbound == null ? null : outboundProtocolLabel(outbound);
+      }),
+    );
     final soleMember = count == 1 ? outboundByTag[leaves.single] : null;
     return AppProxySummary(
       tag: group.tag,
@@ -661,9 +668,7 @@ AppProxySummary _buildHomeDisplayProxy(
       type: 'urltest',
       server: '',
       port: 0,
-      detailText: childName == null || childName.isEmpty
-          ? 'URLTest · $count outbounds'
-          : 'URLTest · $childName',
+      detailText: protocolLabel,
       ip: child?.ip ?? '',
       latency: child?.latency,
       latencyFresh: child?.latencyFresh ?? false,
@@ -671,9 +676,7 @@ AppProxySummary _buildHomeDisplayProxy(
           child?.latencyChecking ?? (input.urlTestInFlight && child == null),
       latencyUnavailable: child?.latencyUnavailable ?? false,
       latencyError: child?.latencyError,
-      protocolLabel: childName == null || childName.isEmpty
-          ? 'URLTest · $count outbounds'
-          : 'URLTest · $childName',
+      protocolLabel: protocolLabel,
       endpointLabel: child?.endpointLabel ?? '',
       isGroup: true,
       membersSelectable:
@@ -1359,13 +1362,7 @@ AppProxySummary _buildProxySummary(
   ProxyCacheBuildInput input,
   Outbound outbound,
 ) {
-  final securityLabel = _securityLabel(outbound.config);
-  final transportLabel = _transportLabel(outbound.config);
-  final protocolParts = <String>[
-    outbound.type.toUpperCase(),
-    ...[securityLabel, transportLabel].whereType<String>(),
-  ];
-  final protocolLabel = protocolParts.join(' · ');
+  final protocolLabel = outboundProtocolLabel(outbound);
   final endpointLabel = _endpointLabel(outbound);
   final runtimeLatency = input.runtimeLatencies[outbound.tag];
   final latencyUnavailable = input.unavailableLatencyTags.contains(
@@ -1395,6 +1392,33 @@ AppProxySummary _buildProxySummary(
     endpointLabel: endpointLabel,
     highlighted: highlightedByLowest,
   );
+}
+
+String outboundProtocolLabel(Outbound outbound) => [
+  outbound.type.toUpperCase(),
+  ...[
+    _securityLabel(outbound.config),
+    _transportLabel(outbound.config),
+  ].whereType<String>(),
+].join(' · ');
+
+String groupProxyProtocolLabel(
+  int memberCount,
+  String? activeProtocol,
+  Iterable<String?> memberProtocols,
+) {
+  if (activeProtocol != null && activeProtocol.isNotEmpty) {
+    return 'URLTest · $activeProtocol';
+  }
+  final protocols = <String>{};
+  for (final protocol in memberProtocols.whereType<String>()) {
+    if (protocol.isEmpty || protocols.contains(protocol)) continue;
+    if (protocols.length == 2) return 'URLTest · ${protocols.join(' / ')} / …';
+    protocols.add(protocol);
+  }
+  return protocols.isEmpty
+      ? 'URLTest · $memberCount outbounds'
+      : 'URLTest · ${protocols.join(' / ')}';
 }
 
 List<AppProxySummary> _buildProxyChainSummaries(
@@ -1530,20 +1554,11 @@ AppProxySummary _buildGroupProxySummary(
   final selectedChild = runtimeChild?.isGroup == false ? runtimeChild : null;
   final selectedChildTag = selectedChild?.tag;
   final selectedCountry = selectedChild?.countryCode.trim() ?? '';
-  final firstProtocol = leafTags.isEmpty
-      ? null
-      : childSummariesByTag[leafTags.first]?.protocolLabel;
-  final selectedChildName =
-      selectedChild?.protocolLabel ??
-      (firstProtocol != null &&
-              leafTags.every(
-                (tag) =>
-                    childSummariesByTag[tag]?.protocolLabel == firstProtocol,
-              )
-          ? firstProtocol
-          : null);
-  final hasSelectedChild =
-      selectedChildName != null && selectedChildName.isNotEmpty;
+  final protocolLabel = groupProxyProtocolLabel(
+    leafTags.length,
+    selectedChild?.protocolLabel,
+    leafTags.map((tag) => childSummariesByTag[tag]?.protocolLabel),
+  );
   final unavailable = leafTags.every(
     (tag) => input.unavailableLatencyTags.contains(tag),
   );
@@ -1559,9 +1574,7 @@ AppProxySummary _buildGroupProxySummary(
     type: 'urltest',
     server: '',
     port: 0,
-    detailText: hasSelectedChild
-        ? 'URLTest · $selectedChildName'
-        : 'URLTest · ${leafTags.length} outbounds',
+    detailText: protocolLabel,
     ip: selectedChild?.ip ?? '',
     latency: selectedChild?.latency,
     latencyFresh: selectedChild?.latencyFresh ?? false,
@@ -1569,9 +1582,7 @@ AppProxySummary _buildGroupProxySummary(
         input.urlTestInFlight || (selectedChild?.latencyChecking ?? false),
     latencyUnavailable: unavailable,
     latencyError: selectedChild?.latencyError,
-    protocolLabel: hasSelectedChild
-        ? 'URLTest · $selectedChildName'
-        : 'URLTest · ${leafTags.length} outbounds',
+    protocolLabel: protocolLabel,
     endpointLabel: selectedChild?.endpointLabel ?? '',
     isGroup: true,
     membersSelectable:

@@ -1071,7 +1071,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get legalPrivacyBody =>
-      '# Etonify Privacy Policy\n\n## Summary\n\nEtonify has **no advertising, analytics SDKs, or hidden tracking**. MeowTeam does not sell user data or automatically receive your VPN keys.\n\n## Data stored on the device\n\nSubscriptions, profiles, selected servers, settings, diagnostic logs, and downloaded rule files are stored locally. Backups and exports may contain access keys, so keep them private.\n\n## Network requests\n\n- Subscription imports and refreshes contact the address supplied by the user. That server can see normal request information, including the IP address.\n- Client and routing-rule update checks contact GitHub and the sources named in the interface.\n- HWID is sent to a subscription service only for profiles where the user enables it.\n\n## Android permissions\n\n- **VPN service** creates the system VPN tunnel.\n- **QUERY_ALL_PACKAGES** is used only to display installed apps for split tunneling. The app list is not sent to MeowTeam.\n- **Camera** is used only to scan QR codes.\n- **Notifications** display VPN service state.\n- **APK installation** is used only for user-approved updates. Android shows a separate system confirmation.\n\n## Logs and messages\n\nLogs stay on your device. Starting with version 0.4.1, Android log exports include the export time, app and core versions, device manufacturer and model, Android version, architecture, network type, and VPN status. The file may include crash or out-of-memory reports and technical details from the log. Etonify saves the file on request. A recipient gets it only if you choose to share it. Review the file before sending it. Information voluntarily sent through Telegram is handled under Telegram\'s rules.\n\nPrivacy questions can be sent directly to the developers: **https://t.me/etonify?direct**.';
+      '# Etonify Privacy Policy\n\n## Summary\n\nEtonify has **no advertising, analytics SDKs, or hidden tracking**. MeowTeam does not sell user data or automatically receive your VPN keys.\n\n## Data stored on the device\n\nSubscriptions, profiles, selected servers, settings, diagnostic logs, and downloaded rule files are stored locally. Backups and exports may contain access keys, so keep them private.\n\n## Network requests\n\n- Subscription imports and refreshes contact the address supplied by the user. That server can see normal request information, including the IP address.\n- Client and routing-rule update checks contact GitHub and the sources named in the interface.\n- A speed test runs only when you start it. It exchanges test data with Apple’s measurement servers through the selected proxy. Results are saved on this device and can be cleared in the speed test screen.\n- HWID is sent to a subscription service only for profiles where the user enables it.\n\n## Android permissions\n\n- **VPN service** creates the system VPN tunnel.\n- **QUERY_ALL_PACKAGES** is used only to display installed apps for split tunneling. The app list is not sent to MeowTeam.\n- **Camera** is used only to scan QR codes.\n- **Notifications** display VPN service state.\n- **APK installation** is used only for user-approved updates. Android shows a separate system confirmation.\n\n## Logs and messages\n\nLogs stay on your device. Starting with version 0.4.1, Android log exports include the export time, app and core versions, device manufacturer and model, Android version, architecture, network type, and VPN status. The file may include crash or out-of-memory reports and technical details from the log. Etonify saves the file on request. A recipient gets it only if you choose to share it. Review the file before sending it. Information voluntarily sent through Telegram is handled under Telegram\'s rules.\n\nPrivacy questions can be sent directly to the developers: **https://t.me/etonify?direct**.';
 
   @override
   String get coreVersionLabel => 'Core version';
@@ -4179,4 +4179,79 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get routingRuleFilesPartialTitle =>
       'Some resources could not be updated';
+
+  @override
+  String get speedTestTitle => 'Speed test';
+
+  @override
+  String get speedTestViaVpn => 'Test through the active VPN';
+
+  @override
+  String get speedTestReady => 'Ready to test';
+
+  @override
+  String get speedTestPreparing => 'Connecting to test server';
+
+  @override
+  String get speedTestMeasuringLatency => 'Measuring latency';
+
+  @override
+  String get speedTestStart => 'Start test';
+
+  @override
+  String get speedTestStop => 'Stop test';
+
+  @override
+  String get speedTestAgain => 'Test again';
+
+  @override
+  String get speedTestPing => 'Latency';
+
+  @override
+  String get speedTestDownload => 'Download';
+
+  @override
+  String get speedTestUpload => 'Upload';
+
+  @override
+  String get speedTestMbps => 'Mbps';
+
+  @override
+  String get speedTestMs => 'ms';
+
+  @override
+  String get speedTestDataUse =>
+      'Uses Apple’s test servers through the selected proxy and may use a lot of data.';
+
+  @override
+  String get speedTestConnectVpn => 'Connect the VPN to start a speed test.';
+
+  @override
+  String get speedTestFailed =>
+      'The test did not complete. Check the VPN connection and try again.';
+
+  @override
+  String get speedTestInterrupted =>
+      'Test interrupted. Start a new test to get a result.';
+
+  @override
+  String get speedTestHistory => 'Test history';
+
+  @override
+  String get speedTestClearHistory => 'Clear test history?';
+
+  @override
+  String get speedTestClearHistoryMessage =>
+      'All speed test results stored on this device will be deleted.';
+
+  @override
+  String get speedTestClear => 'Clear history';
+
+  @override
+  String get speedTestHistoryError => 'Could not access speed test history.';
+
+  @override
+  String speedTestResponsiveness(int download, int upload) {
+    return 'Under load: ↓ $download · ↑ $upload RPM';
+  }
 }

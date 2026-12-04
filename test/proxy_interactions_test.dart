@@ -113,6 +113,44 @@ Widget _page({
 }
 
 void main() {
+  testWidgets('current choice keeps the group hint until protocols are known', (
+    tester,
+  ) async {
+    final server = _proxy('server');
+    final group = _proxy(
+      'group',
+      children: [server.tag],
+    ).copyWith(protocolLabel: 'URLTest · 1 outbounds');
+    Future<void> open(bool showGroupMembers) async {
+      await tester.pumpWidget(
+        _app(
+          Scaffold(
+            body: ProxiesPage(
+              proxies: [group, server],
+              selectedTag: group.tag,
+              activeProxy: group,
+              connected: false,
+              showGroupMembers: showGroupMembers,
+              progressiveBlurEnabled: false,
+              hapticEnabled: false,
+              onSelected: (_) {},
+              onUrlTest: () async {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    final hint = find.descendant(
+      of: find.byKey(const ValueKey('proxy-current-choice')),
+      matching: find.textContaining('Automatic selection'),
+    );
+    await open(true);
+    expect(hint, findsOneWidget);
+    await open(false);
+    expect(hint, findsNothing);
+  });
   testWidgets('top proxy cards open their action sheets on long press', (
     tester,
   ) async {

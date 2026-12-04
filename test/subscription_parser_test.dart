@@ -1305,6 +1305,140 @@ void main() {
       });
     });
 
+    test('accepts empty and reversed Xray fragment ranges', () {
+      final result = SubscriptionParser.parse(
+        jsonEncode({
+          'outbounds': [
+            outbound('masked', {
+              'finalmask': {
+                'tcp': [
+                  {
+                    'type': 'fragment',
+                    'settings': {
+                      'packets': 'tlshello',
+                      'lengths': ['', '40-10'],
+                      'delays': ['', 5],
+                      'maxSplit': '',
+                    },
+                  },
+                ],
+              },
+            }),
+          ],
+        }),
+      );
+      expect(result.warnings, isEmpty);
+      expect(result.outbounds.single['xray_fragment'], {
+        'tls_hello': true,
+        'lengths': [
+          [0, 0],
+          [10, 40],
+        ],
+        'delays': [
+          [0, 0],
+          [5, 5],
+        ],
+        'max_split': [0, 0],
+      });
+    });
+
+    test('imports a balancer scoped to implicit app inbounds', () {
+      final result = SubscriptionParser.parse(
+        jsonEncode({
+          'remarks': 'Synthetic profile',
+          'outbounds': [
+            outbound('candidate-1', {}),
+            outbound('candidate-2', {}),
+          ],
+          'routing': {
+            'rules': [
+              {
+                'inboundTag': ['socks', 'http'],
+                'balancerTag': 'auto',
+              },
+            ],
+            'balancers': [
+              {
+                'tag': 'auto',
+                'selector': ['candidate-'],
+              },
+            ],
+          },
+        }),
+      );
+      expect(result.warnings, isEmpty);
+      final profile = result.groups.singleWhere(
+        (group) => group.type == 'profile',
+      );
+      expect(profile.config['_xray_profile_rules'], [
+        {'outbound': 'auto', '_balancer': true},
+      ]);
+    });
+
+    test('keeps nodes when an inbound rule cannot be translated', () {
+      for (final tag in [
+        <String, String>{'custom': 'http'},
+        'fallback-in',
+      ]) {
+        final result = SubscriptionParser.parse(
+          jsonEncode({
+            'remarks': 'Synthetic profile',
+            'outbounds': [
+              outbound('candidate-1', {}),
+              outbound('candidate-2', {}),
+            ],
+            'routing': {
+              'rules': [
+                {'inboundTag': tag, 'outboundTag': 'candidate-2'},
+              ],
+            },
+          }),
+        );
+        expect(result.outbounds, hasLength(2));
+        expect(
+          result.warnings.single,
+          anyOf(
+            contains('routing condition'),
+            contains('inbound routing scope'),
+          ),
+        );
+      }
+    });
+
+    test(
+      'keeps manual selection for declared inbounds with unknown app scope',
+      () {
+        final result = SubscriptionParser.parse(
+          jsonEncode({
+            'inbounds': [
+              {'tag': 'forwarder', 'protocol': 'dokodemo-door'},
+            ],
+            'outbounds': [
+              outbound('candidate-1', {}),
+              outbound('candidate-2', {}),
+            ],
+            'routing': {
+              'rules': [
+                {
+                  'inboundTag': ['forwarder'],
+                  'outboundTag': 'candidate-2',
+                },
+              ],
+            },
+          }),
+        );
+        expect(result.outbounds, hasLength(2));
+        expect(
+          result.warnings.single,
+          contains('unsupported inbound routing scope'),
+        );
+        final profile = result.groups.singleWhere(
+          (group) => group.type == 'profile',
+        );
+        expect(profile.config['_xray_profile_unsupported'], isNotNull);
+      },
+    );
+
     test('accepts an empty dialerProxy without creating a detour', () {
       final result = SubscriptionParser.parse(
         jsonEncode({
