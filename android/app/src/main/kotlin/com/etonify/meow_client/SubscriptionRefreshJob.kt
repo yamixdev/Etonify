@@ -121,6 +121,11 @@ object SubscriptionRefreshJobs {
     }
 
     @Synchronized private fun configure(context: Context, value: JSONObject) {
+        val saved = runCatching { read(context, "plan") }.getOrNull()
+        if (saved?.toString() == value.toString()) {
+            scheduleNext(context)
+            return
+        }
         write(context, "plan", value)
         val profiles = plans(context)
         val keep = profiles.map { resultName(it.getString("id")) }.toSet()
@@ -260,7 +265,9 @@ object SubscriptionRefreshJobs {
             } finally { setConnection(null) }
             if (body == null && !result.has("failure")) return
             synchronized(this) {
-                if (cancelled.get() || foreground) return
+                // Keep a response that has already finished downloading when
+                // the app opens. The foreground can consume it by revision.
+                if (cancelled.get() || (foreground && body == null)) return
                 if (plans(context).any {
                         it.optString("id") == id && it.optString("token") == token
                     }

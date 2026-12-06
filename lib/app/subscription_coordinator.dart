@@ -66,13 +66,13 @@ class SubscriptionCoordinator {
   int _hydrationGeneration = 0;
   Future<bool>? _activeHydrationInFlight;
 
-  Duration? nextAutoRefreshDelay(List<Subscription> subscriptions) {
-    return _runtime.nextAutoRefreshDelay(subscriptions);
-  }
-
-  bool shouldRefreshOnEntry(Subscription? active) =>
-      active != null &&
-      _runtime.dueAutoRefreshSubscriptions([active]).isNotEmpty;
+  Duration? nextAutoRefreshDelay(
+    List<Subscription> subscriptions, {
+    bool refreshOverdueNow = false,
+  }) => _runtime.nextAutoRefreshDelay(
+    subscriptions,
+    refreshOverdueNow: refreshOverdueNow,
+  );
 
   String runtimeFingerprint(Subscription subscription) {
     return _runtime.subscriptionRuntimeFingerprint(subscription);
@@ -218,12 +218,14 @@ class SubscriptionCoordinator {
     required List<Subscription> subscriptions,
     required Subscription? activeSubscription,
     required int concurrency,
-    bool activeOnEntry = false,
     bool compareActiveRuntime = true,
   }) async {
-    final dueSubscriptions = _runtime.dueAutoRefreshSubscriptions(
-      activeOnEntry ? [?activeSubscription] : subscriptions,
-    );
+    final due = _runtime.dueAutoRefreshSubscriptions(subscriptions);
+    final activeId = activeSubscription?.id;
+    final dueSubscriptions = [
+      ...due.where((subscription) => subscription.id == activeId),
+      ...due.where((subscription) => subscription.id != activeId),
+    ];
     if (dueSubscriptions.isEmpty) {
       return const SubscriptionAutoRefreshResult(dueCount: 0);
     }

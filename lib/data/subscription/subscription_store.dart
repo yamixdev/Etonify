@@ -76,7 +76,7 @@ class SubscriptionStore {
   static const _storageSchemaVersion = 2;
   // Increment when stored Xray profiles need to be parsed with new rules.
   static const _legacyXrayProfileParserVersion = 3;
-  static const _providerProfileParserVersion = 6;
+  static const _providerProfileParserVersion = 7;
   static const _localFileImportScheme = 'meow-file';
   static Box<dynamic>? _metaBox;
   static LazyBox<dynamic>? _payloadBox;
@@ -2864,12 +2864,16 @@ class SubscriptionStore {
             ))) {
       return true;
     }
-    return SubscriptionParser.couldContainXrayFinalmaskOrLoopback(raw);
+    return SubscriptionParser.couldContainXrayCompatibilityChanges(raw);
   }
 
   static bool _isProviderProfileMigrationResult(ParseResult result) =>
       result.format == SubscriptionFormat.xrayConfig ||
-      result.outbounds.any((outbound) => outbound.containsKey(xrayFragmentKey));
+      result.outbounds.any((outbound) {
+        final transport = outbound['transport'];
+        return outbound.containsKey(xrayFragmentKey) ||
+            transport is Map && transport['type'] == 'xhttp';
+      });
 
   static bool _needsProviderProfileMigration(Subscription subscription) {
     if (subscription.providerProfileParserVersion >=
@@ -3618,7 +3622,9 @@ class SubscriptionStore {
         ];
       } else if (config[xrayProfileBalancerKey] == true) {
         if (group.sourceFallbackTag != null && fallbackTags.isEmpty) {
-          warnings.add('Missing Xray fallback for "$groupName"');
+          warnings.add(
+            'Xray fallback for "$groupName" is missing or unsupported',
+          );
         }
         if (fallbackOnly) config[xrayProfileFallbackOnlyKey] = true;
       }

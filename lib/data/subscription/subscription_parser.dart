@@ -183,22 +183,23 @@ class ParsedOutboundGroup {
 /// Detects the format of subscription content and parses it into
 /// a list of sing-box outbound configurations.
 class SubscriptionParser {
-  static final _xrayMaskLink = RegExp(
-    r'(?:vless|trojan)://[^\s#]*[?&](?:fm|finalmask|fragment)=',
+  static final _xrayCompatibilityLink = RegExp(
+    r'(?:vless|trojan)://[^\s#]*[?&](?:(?:fm|finalmask|fragment)=|type=(?:xhttp|splithttp)(?:[&#]|\s|$))',
+    caseSensitive: false,
   );
   static final _xrayJsonMigrationPattern = RegExp(
     r'"finalmask"\s*:|"protocol"\s*:\s*"loopback"',
     caseSensitive: false,
   );
 
-  static bool couldContainXrayFinalmaskOrLoopback(String raw) {
+  static bool couldContainXrayCompatibilityChanges(String raw) {
     final trimmed = raw.trim();
     final content = _looksLikeJson(trimmed) || trimmed.contains('://')
         ? trimmed
         : _tryBase64Decode(trimmed) ?? trimmed;
     return _looksLikeJson(content)
         ? _xrayJsonMigrationPattern.hasMatch(content)
-        : _xrayMaskLink.hasMatch(content);
+        : _xrayCompatibilityLink.hasMatch(content);
   }
 
   SubscriptionParser._();
@@ -296,24 +297,28 @@ class SubscriptionParser {
       );
       if (decodedJson != null) return decodedJson;
       final bodyMeta = _extractBodyMeta(decoded);
-      final links = _parseLinks(decoded);
-      if (links.isNotEmpty) {
+      final warnings = <String>{};
+      final links = _parseLinks(decoded, onXhttpError: warnings.add);
+      if (links.isNotEmpty || warnings.isNotEmpty) {
         return _buildResult(
           format: SubscriptionFormat.base64Links,
           parsedOutbounds: links,
           bodyMeta: bodyMeta,
+          warnings: warnings.toList(growable: false),
         );
       }
     }
 
     // ── 5. Raw links (one per line) ──
     final bodyMeta = _extractBodyMeta(content);
-    final links = _parseLinks(content);
-    if (links.isNotEmpty) {
+    final warnings = <String>{};
+    final links = _parseLinks(content, onXhttpError: warnings.add);
+    if (links.isNotEmpty || warnings.isNotEmpty) {
       return _buildResult(
         format: SubscriptionFormat.rawLinks,
         parsedOutbounds: links,
         bodyMeta: bodyMeta,
+        warnings: warnings.toList(growable: false),
       );
     }
 
@@ -391,7 +396,13 @@ class SubscriptionParser {
     for (var i = 0; i < entries.length; i++) {
       final entry = entries[i];
       if (entry is String && entry.contains('://')) {
-        final links = _parseLinks(entry, scopePrefix: 'json-$i-');
+        final links = _parseLinks(
+          entry,
+          scopePrefix: 'json-$i-',
+          onXhttpError: (message) {
+            if (!warnings.contains(message)) warnings.add(message);
+          },
+        );
         if (links.isNotEmpty) {
           if (format == SubscriptionFormat.unknown) format = linksFormat;
           outbounds.addAll(links);
@@ -477,6 +488,7 @@ class SubscriptionParser {
   static List<Map<String, dynamic>> _parseLinks(
     String content, {
     String scopePrefix = '',
+    required void Function(String) onXhttpError,
   }) {
     final results = <Map<String, dynamic>>[];
     var proxyChainIndex = 0;
@@ -498,7 +510,10 @@ class SubscriptionParser {
       }
 
       for (final candidate in _splitConcatenatedLinks(trimmed)) {
-        final parsed = LinkParser.tryParse(candidate);
+        final parsed = LinkParser.tryParse(
+          candidate,
+          onXhttpError: onXhttpError,
+        );
         if (parsed != null) {
           results.add(parsed);
         }

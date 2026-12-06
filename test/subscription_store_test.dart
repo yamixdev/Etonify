@@ -76,7 +76,7 @@ void main() {
     await SubscriptionStore.save(old);
     await SubscriptionStore.ensureProviderProfileMigration(old.id);
     final migrated = (await SubscriptionStore.get(old.id))!;
-    expect(migrated.providerProfileParserVersion, 6);
+    expect(migrated.providerProfileParserVersion, 7);
     expect(migrated.outbounds.map((node) => node.name), ['First', 'Second']);
     expect(migrated.outbounds.last.config['xray_fragment'], isNotNull);
     expect(
@@ -141,7 +141,7 @@ void main() {
     await SubscriptionStore.save(stored);
     await SubscriptionStore.ensureProviderProfileMigration(stored.id);
     final migrated = (await SubscriptionStore.get(stored.id))!;
-    expect(migrated.providerProfileParserVersion, 6);
+    expect(migrated.providerProfileParserVersion, 7);
     final main = migrated.groups.singleWhere((g) => g.tag == 'group-main-pool');
     expect(main.fallbackOutboundTags, ['group-reserve-pool']);
   });
@@ -233,7 +233,7 @@ void main() {
       expect(migrated.selectedProxyTag, profile.tag);
       expect(migrated.proxyPins, contains(profile.tag));
       expect(migrated.showGroupMembers, isFalse);
-      expect(migrated.providerProfileParserVersion, 6);
+      expect(migrated.providerProfileParserVersion, 7);
       expect(
         (await SubscriptionStore.get(old.id))!.payloadRevision,
         migrated.payloadRevision,
@@ -388,7 +388,7 @@ void main() {
         expect(migratedProfile.config[xrayProfileUnsupportedKey], isNull);
         expect(
           migrated.providerProfileParserVersion,
-          otherSource == 'unusable' ? 1 : 6,
+          otherSource == 'unusable' ? 1 : 7,
         );
         expect(migrated.selectedProxyTag, profile.tag);
         expect(migrated.proxyPins, contains(profile.tag));
@@ -397,7 +397,7 @@ void main() {
         if (withSources) {
           expect(
             migrated.sources.first.snapshot.providerProfileParserVersion,
-            6,
+            7,
           );
           expect(migrated.sources.last.enabled, isFalse);
           expect(migrated.sources.last.snapshot.rawContent, stored!.rawContent);

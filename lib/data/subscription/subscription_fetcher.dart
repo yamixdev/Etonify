@@ -152,20 +152,17 @@ class SubscriptionFetcher {
         },
       );
       networkStopwatch.stop();
-      final rawContent = decodeResponseUtf8ForTest(
-        downloaded.bytes ?? Uint8List(0),
-      );
-      final response = _buildFetchedResponse(
-        rawContent: rawContent,
-        headerValue: (name) => downloaded.headers[name.toLowerCase()],
-      );
       AppLogStore.info(
         'subscription',
         'fetch complete path=${downloaded.route.name} '
             'bytes=${downloaded.downloadedBytes}',
       );
       final networkMs = networkStopwatch.elapsedMilliseconds;
-      final result = await _buildResult(url: url, response: response);
+      final result = await parseDownloadedResponse(
+        url: url,
+        bytes: downloaded.bytes ?? Uint8List(0),
+        headers: downloaded.headers,
+      );
       AppLogStore.debug(
         'subscription fetch timing',
         'networkMs=$networkMs totalMs=${fetchStopwatch.elapsedMilliseconds} '
@@ -265,13 +262,35 @@ class SubscriptionFetcher {
     required String url,
     required List<int> bytes,
     required Map<String, String> headers,
-  }) => _buildResult(
-    url: url,
-    response: _buildFetchedResponse(
+  }) async {
+    final stopwatch = Stopwatch()..start();
+    final result = await compute(_parseDownloadedResponse, (
+      url,
+      bytes,
+      headers,
+    ));
+    AppLogStore.debug(
+      'subscription parse timing',
+      'parseMs=${stopwatch.elapsedMilliseconds} '
+          'nodes=${result.parseResult.outbounds.length}',
+    );
+    return result;
+  }
+
+  static FetchResult _parseDownloadedResponse(
+    (String, List<int>, Map<String, String>) download,
+  ) {
+    final (url, bytes, headers) = download;
+    final response = _buildFetchedResponse(
       rawContent: decodeResponseUtf8ForTest(bytes),
       headerValue: (name) => headers[name.toLowerCase()],
-    ),
-  );
+    );
+    return _finishResult(
+      url,
+      response,
+      SubscriptionParser.parse(response.rawContent),
+    );
+  }
 
   static Future<Map<String, String>> _requestHeaders(
     SubscriptionInfo? requestInfo,
@@ -430,6 +449,14 @@ class SubscriptionFetcher {
       'parseMs=${parseStopwatch.elapsedMilliseconds} '
           'nodes=${parseResult.outbounds.length}',
     );
+    return _finishResult(url, response, parseResult);
+  }
+
+  static FetchResult _finishResult(
+    String url,
+    _FetchedSubscriptionResponse response,
+    ParseResult parseResult,
+  ) {
     _validateProviderAccessMarker(parseResult);
     if (SubscriptionParser.looksLikeHtml(response.rawContent) &&
         (parseResult.format != SubscriptionFormat.htmlPage ||

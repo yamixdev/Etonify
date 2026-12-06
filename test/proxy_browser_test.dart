@@ -251,6 +251,27 @@ void main() {
     expect(expand, findsNothing);
   });
 
+  testWidgets('a hidden group shows its protocol after a member is selected', (
+    tester,
+  ) async {
+    final group = _proxy('Auto', children: ['Leaf', 'Other']);
+    Future<void> render(AppProxySummary proxy) async {
+      await tester.pumpWidget(
+        _app(_page(proxies: [proxy], showGroupMembers: false)),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await render(group.copyWith(protocolLabel: 'URLTest · auto'));
+    expect(find.text('Auto'), findsOneWidget);
+    expect(find.textContaining('Automatic selection'), findsNothing);
+    expect(find.textContaining('VLESS'), findsNothing);
+
+    await render(group.copyWith(protocolLabel: 'URLTest · HYSTERIA2 · TLS'));
+    expect(find.text('HYSTERIA2 · TLS'), findsOneWidget);
+    expect(find.textContaining('Automatic selection'), findsNothing);
+  });
+
   testWidgets('proxy browser add action imports into the current profile', (
     tester,
   ) async {

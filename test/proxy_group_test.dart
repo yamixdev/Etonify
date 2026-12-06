@@ -1968,6 +1968,48 @@ void main() {
     expect(outbounds.any((o) => o['tag'] == 'retry-loop'), isFalse);
   });
 
+  test('Xray loopback without a matching rule uses the default outbound', () {
+    final parsed = SubscriptionParser.parse(
+      jsonEncode({
+        'outbounds': [
+          _xrayVlessOutbound('reserve', 'reserve.example'),
+          _xrayVlessOutbound('candidate', 'primary.example'),
+          {
+            'tag': 'retry',
+            'protocol': 'loopback',
+            'settings': {'inboundTag': 'retry-in'},
+          },
+        ],
+        'routing': {
+          'rules': [
+            {
+              'inboundTag': ['socks'],
+              'balancerTag': 'pool',
+            },
+          ],
+          'balancers': [
+            {
+              'tag': 'pool',
+              'selector': ['candidate'],
+              'fallbackTag': 'retry',
+            },
+          ],
+        },
+      }),
+    );
+    expect(parsed.warnings, isEmpty);
+    final payload = SubscriptionStore.buildSubscriptionPayloadForTest(parsed);
+    expect(payload.warnings, isEmpty);
+    final pool = payload.groups
+        .map(SubscriptionGroup.fromMap)
+        .singleWhere((group) => group.config[xrayProfileBalancerKey] == true);
+    final reserve = payload.outbounds
+        .map(Outbound.fromMap)
+        .singleWhere((outbound) => outbound.server == 'reserve.example');
+    expect(pool.fallbackOutboundTags, [reserve.tag]);
+    expect(pool.outboundTags, isNot(contains(reserve.tag)));
+  });
+
   test('keeps provider URLTest tuning without generating a global group', () {
     const group = SubscriptionGroup(
       tag: 'group-auto',

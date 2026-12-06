@@ -1,10 +1,9 @@
-import 'dart:convert';
 import 'dart:io';
-import 'package:meow_client/data/subscription/import_key_normalizer.dart';
 import 'package:meow_client/data/subscription/outbound_schema.dart';
 import 'package:meow_client/data/subscription/parsers/cert_pin_utils.dart';
 import 'package:meow_client/data/subscription/parsers/subscription_json.dart';
 import 'package:meow_client/data/subscription/parsers/xray_finalmask.dart';
+import 'package:meow_client/data/subscription/parsers/xray_xhttp.dart';
 import 'package:meow_client/models/xray_provider_profile.dart';
 
 /// Extracts outbounds from an Xray / V2Ray JSON configuration and
@@ -371,16 +370,32 @@ class XrayConfigParser {
       for (final raw in balancers)
         _s(_map(raw)['tag']): _s(_map(raw)['fallbackTag']),
     };
+    final firstOutboundTag = _s(ownOutbounds.firstOrNull?['tag']);
+    final defaultLoopbackTarget = convertedSourceTags.contains(firstOutboundTag)
+        ? firstOutboundTag
+        : null;
     final resolvedLoopbacks = <String, (String, bool)?>{};
     (String, bool)? resolveLoopback(String tag) =>
         resolvedLoopbacks.putIfAbsent(tag, () {
-          final settings = loopbacks[tag]!;
-          if (_map(settings['sniffing'])['enabled'] == true) return null;
-          return _loopbackFallbackTarget(
-            rules,
-            _s(settings['inboundTag']),
-            virtualInbounds,
-          );
+          final visited = <String>{};
+          var next = tag;
+          while (visited.add(next)) {
+            final settings = loopbacks[next]!;
+            if (_map(settings['sniffing'])['enabled'] == true) return null;
+            final target = _loopbackFallbackTarget(
+              rules,
+              _s(settings['inboundTag']),
+              virtualInbounds,
+              defaultLoopbackTarget,
+            );
+            if (target == null ||
+                target.$2 ||
+                !loopbacks.containsKey(target.$1)) {
+              return target;
+            }
+            next = target.$1;
+          }
+          return null;
         });
 
     bool unsafeFallback(String balancerTag, (String, bool)? target) {
@@ -723,6 +738,7 @@ class XrayConfigParser {
     List<dynamic> rules,
     String inbound,
     Set<String> virtualInbounds,
+    String? defaultOutbound,
   ) {
     if (!virtualInbounds.contains(inbound)) return null;
     try {
@@ -741,7 +757,8 @@ class XrayConfigParser {
     } on FormatException {
       return null;
     }
-    return null;
+    // When no route matches, Xray dispatches through the first outbound.
+    return defaultOutbound == null ? null : (defaultOutbound, false);
   }
 
   static Iterable<Map<String, dynamic>> _effectiveProviderRules(
@@ -1630,7 +1647,7 @@ class XrayConfigParser {
 
       case 'splithttp':
       case 'xhttp':
-        r['transport'] = _xhttpTransport(
+        r['transport'] = parseXrayXhttpTransport(
           _map(stream['xhttpSettings'] ?? stream['splithttpSettings']),
         );
 
@@ -1716,70 +1733,6 @@ class XrayConfigParser {
     if (v is double) return v.toInt();
     if (v is String) return int.tryParse(v) ?? fallback;
     return fallback;
-  }
-
-  static Map<String, dynamic> _xhttpTransport(Map<String, dynamic> settings) {
-    final rawExtra = settings['extra'];
-    dynamic effective = rawExtra ?? settings;
-    if (effective is String) {
-      try {
-        effective = jsonDecode(effective);
-      } on FormatException {
-        throw const FormatException('Invalid Xray XHTTP extra');
-      }
-    }
-    if (effective is! Map) {
-      throw const FormatException('Invalid Xray XHTTP extra');
-    }
-    final transport = <String, dynamic>{'type': 'xhttp'};
-    for (final key in const ['host', 'path', 'mode']) {
-      final value = _s(settings[key]);
-      if (value.isNotEmpty) transport[key] = value;
-    }
-    transport.putIfAbsent('mode', () => 'auto');
-    if (!const {
-      'auto',
-      'packet-up',
-      'stream-up',
-      'stream-one',
-    }.contains(transport['mode'])) {
-      throw const FormatException('Unsupported Xray XHTTP mode');
-    }
-    if (_map(
-      effective['headers'],
-    ).keys.any((key) => key.toLowerCase() == 'host')) {
-      throw const FormatException('Xray XHTTP requires host outside headers');
-    }
-
-    for (final entry in effective.entries) {
-      final key = normalizeImportedKey(entry.key.toString());
-      final item = entry.value;
-      if (key == 'download_settings' && item != null) {
-        throw const FormatException(
-          'Xray XHTTP downloadSettings is unsupported',
-        );
-      }
-      if (key == 'h2_params' && item != null) {
-        throw const FormatException('Xray XHTTP h2Params is unsupported');
-      }
-      if (const {
-        'type',
-        'host',
-        'path',
-        'mode',
-        'extra',
-        'download_settings',
-      }.contains(key)) {
-        continue;
-      }
-      transport[key] = key == 'xmux' && item is Map
-          ? {
-              for (final xmuxEntry in item.entries)
-                normalizeImportedKey(xmuxEntry.key.toString()): xmuxEntry.value,
-            }
-          : item;
-    }
-    return transport;
   }
 
   static Map<String, dynamic> _map(dynamic v) {

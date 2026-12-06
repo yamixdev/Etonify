@@ -648,14 +648,9 @@ AppProxySummary _buildHomeDisplayProxy(
     final childCountry = child?.countryCode ?? '';
     final leaves = groupLeafTags(group.tag);
     final count = leaves.length;
-    final protocolLabel = groupProxyProtocolLabel(
-      count,
-      child?.protocolLabel,
-      leaves.map((tag) {
-        final outbound = outboundByTag[tag];
-        return outbound == null ? null : outboundProtocolLabel(outbound);
-      }),
-    );
+    final protocolLabel = child == null
+        ? unselectedGroupProtocolLabel(group.tag, groupByTag, outboundByTag)
+        : 'URLTest · ${child.protocolLabel}';
     final soleMember = count == 1 ? outboundByTag[leaves.single] : null;
     return AppProxySummary(
       tag: group.tag,
@@ -900,6 +895,7 @@ ProxyCacheBuildResult buildProxyCache(ProxyCacheBuildInput input) {
       immediateTags,
       proxySummariesByTag,
       groupsByTag: groupsByTag,
+      outboundsByTag: outboundByTag,
       leafTags: leaves,
       fallbackCountryCode: groupCountryCodes[tag] ?? '',
     );
@@ -1402,18 +1398,54 @@ String outboundProtocolLabel(Outbound outbound) => [
   ].whereType<String>(),
 ].join(' · ');
 
-String groupProxyProtocolLabel(
-  int memberCount,
-  String? activeProtocol,
-  Iterable<String?> memberProtocols,
+String unselectedGroupProtocolLabel(
+  String groupTag,
+  Map<String, SubscriptionGroup> groupsByTag,
+  Map<String, Outbound> outboundsByTag,
 ) {
-  if (activeProtocol != null && activeProtocol.isNotEmpty) {
-    return 'URLTest · $activeProtocol';
+  const automatic = 'URLTest · auto';
+  final pending = [groupTag];
+  final seen = <String>{};
+  String? commonLabel;
+  while (pending.isNotEmpty) {
+    final tag = pending.removeLast();
+    if (!seen.add(tag)) continue;
+    final group = groupsByTag[tag];
+    final outbound = outboundsByTag[tag];
+    final type = outbound?.type;
+    if (group != null ||
+        type == 'selector' ||
+        type == 'urltest' ||
+        type == xrayProfileType ||
+        type == xrayProfileBalancerType) {
+      final config = group?.config ?? outbound!.config;
+      final members = config['outbounds'];
+      final profileAliases = config[xrayProfileSelectionAliasesKey];
+      final profileRules = config[xrayProfileRulesKey];
+      final children = <String>[
+        if (members is List)
+          ...members.whereType<String>()
+        else
+          ...?group?.outboundTags,
+        ...?group?.fallbackOutboundTags,
+        if (config[xrayProfileDefaultKey] case final String target) target,
+        if (profileAliases is List) ...profileAliases.whereType<String>(),
+        if (profileRules is List)
+          for (final rule in profileRules.whereType<Map<String, dynamic>>())
+            if (rule['outbound'] case final String target) target,
+      ];
+      if (children.isEmpty) return automatic;
+      pending.addAll(children);
+      continue;
+    }
+    if (outbound == null || !isConcreteSubscriptionServer(outbound)) {
+      return automatic;
+    }
+    final label = outboundProtocolLabel(outbound);
+    if (commonLabel != null && commonLabel != label) return automatic;
+    commonLabel = label;
   }
-  for (final protocol in memberProtocols.whereType<String>()) {
-    if (protocol.isNotEmpty) return 'URLTest · $protocol';
-  }
-  return 'URLTest · $memberCount outbounds';
+  return commonLabel == null ? automatic : 'URLTest · $commonLabel';
 }
 
 List<AppProxySummary> _buildProxyChainSummaries(
@@ -1535,6 +1567,7 @@ AppProxySummary _buildGroupProxySummary(
   List<String> visibleChildTags,
   Map<String, AppProxySummary> childSummariesByTag, {
   required Map<String, SubscriptionGroup> groupsByTag,
+  required Map<String, Outbound> outboundsByTag,
   required List<String> leafTags,
   required String fallbackCountryCode,
 }) {
@@ -1543,17 +1576,16 @@ AppProxySummary _buildGroupProxySummary(
     group.tag,
     input.runtimeGroupSelections,
   );
-  final runtimeChild = runtimeSelectedTag == null
-      ? null
-      : childSummariesByTag[runtimeSelectedTag];
-  final selectedChild = runtimeChild?.isGroup == false ? runtimeChild : null;
+  final runtimeOutbound = outboundsByTag[runtimeSelectedTag];
+  final selectedChild =
+      runtimeOutbound != null && isConcreteSubscriptionServer(runtimeOutbound)
+      ? childSummariesByTag[runtimeSelectedTag]
+      : null;
   final selectedChildTag = selectedChild?.tag;
   final selectedCountry = selectedChild?.countryCode.trim() ?? '';
-  final protocolLabel = groupProxyProtocolLabel(
-    leafTags.length,
-    selectedChild?.protocolLabel,
-    leafTags.map((tag) => childSummariesByTag[tag]?.protocolLabel),
-  );
+  final protocolLabel = selectedChild == null
+      ? unselectedGroupProtocolLabel(group.tag, groupsByTag, outboundsByTag)
+      : 'URLTest · ${selectedChild.protocolLabel}';
   final unavailable = leafTags.every(
     (tag) => input.unavailableLatencyTags.contains(tag),
   );

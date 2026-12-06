@@ -174,7 +174,10 @@ class SubscriptionRuntimeController {
     );
   }
 
-  Duration? nextAutoRefreshDelay(List<Subscription> subscriptions) {
+  Duration? nextAutoRefreshDelay(
+    List<Subscription> subscriptions, {
+    bool refreshOverdueNow = false,
+  }) {
     final nowMillis = _now().millisecondsSinceEpoch;
     int? nextDueAt;
     for (final subscription in subscriptions) {
@@ -186,6 +189,7 @@ class SubscriptionRuntimeController {
     if (nextDueAt == null) {
       return null;
     }
+    if (refreshOverdueNow && nextDueAt <= nowMillis) return Duration.zero;
     final delayMs = (nextDueAt - nowMillis)
         .clamp(
           autoRefreshMinDelay.inMilliseconds,

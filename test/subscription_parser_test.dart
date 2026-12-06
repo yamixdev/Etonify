@@ -2240,6 +2240,9 @@ void main() {
       final extra = Uri.encodeComponent(
         jsonEncode({
           'speed': 'true',
+          'host': 'ignored.example',
+          'path': '/ignored',
+          'mode': 'packet-up',
           'noSSEHeader': true,
           'xPaddingBytes': '100-1000',
           'xmux': {'maxConcurrency': '16-32', 'speed': true},
@@ -2256,9 +2259,24 @@ void main() {
       expect(transport.containsKey('speed'), isFalse);
       expect(transport['path'], '/api/v1/data');
       expect(transport['mode'], 'stream-up');
+      expect(transport['host'], isNull);
       expect(transport['no_sse_header'], isTrue);
       expect(transport['x_padding_bytes'], '100-1000');
       expect(transport['xmux'], {'max_concurrency': '16-32'});
+    });
+
+    test('an XHTTP link cannot silently lose separate download settings', () {
+      final extra = Uri.encodeComponent(
+        jsonEncode({
+          'downloadSettings': {'network': 'xhttp'},
+        }),
+      );
+      final result = SubscriptionParser.parse(
+        'vless://00000000-0000-0000-0000-000000000001@edge.example:443'
+        '?type=xhttp&extra=$extra',
+      );
+      expect(result.outbounds, isEmpty);
+      expect(result.warnings.single, contains('downloadSettings'));
     });
 
     test('preserves Xray auto xhttp mode from share links', () {

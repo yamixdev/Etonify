@@ -45,6 +45,7 @@ internal class MeowForegroundNotification(
         private const val DEFAULT_LATENCY_TIMEOUT_MS = 20_000L
         private const val LATENCY_DOT_INTERVAL_MS = 700L
         private const val GROUP_LATENCY_CONCURRENCY = 3
+        private const val MAX_GROUP_LATENCY_DEADLINE_MS = 120_000L
         private const val MAX_TEXT_LENGTH = 120
         private const val DEFAULT_TRAFFIC_REFRESH_SECONDS = 2
         private const val DEFAULT_PROBE_URL = "http://cp.cloudflare.com/"
@@ -266,12 +267,14 @@ internal class MeowForegroundNotification(
     private var latencyActionContext: LatencyActionContext? = null
     private val latencyCompletionObservers = mutableListOf<(NetworkHandoverProbeOutcome) -> Unit>()
     private data class RecoveryGroupProbe(
-        val group: String,
         val requestId: String,
+        val startedAtMillis: Long,
         val timeout: Runnable,
         val onComplete: (NetworkHandoverProbeOutcome) -> Unit,
+        val action: GroupLatencyAction,
     )
     private var recoveryGroupCompletion: RecoveryGroupProbe? = null
+    private var recentRecoveryGroupAction: GroupLatencyAction? = null
     private data class Outbound(
         val type: String,
         val members: List<String>,
@@ -494,13 +497,17 @@ internal class MeowForegroundNotification(
             if (networkGeneration != null && networkGeneration != startupNetworkGeneration) return
             val attributed = runtimeGeneration != null && networkGeneration != null && revision > 0L && sessionId > 0L
             val context = latencyActionContext
-            val groupResult = attributed && context?.autoGroup != null &&
+            val manualGroupResult = attributed && context?.autoGroup != null &&
                 context.requestId == logicalSessionId && measuredAtMillis >= context.startedAtMillis &&
                 latencyContextCurrentLocked(context)
+            val recoveryGroup = recoveryGroupCompletion?.takeIf {
+                attributed && it.requestId == logicalSessionId && measuredAtMillis >= it.startedAtMillis
+            }
+            val groupResult = manualGroupResult || recoveryGroup != null
             val measuredDelay = delayMillis.takeIf { it > 0L && status != "unavailable" }
             val isMeasurement = measuredDelay != null || status == "unavailable"
             if (groupResult && isMeasurement && normalizedTag.isNotEmpty()) {
-                val measurements = checkNotNull(context?.autoGroup).measurements
+                val measurements = recoveryGroup?.action?.measurements ?: checkNotNull(context?.autoGroup).measurements
                 if ((measurements[normalizedTag]?.revision ?: 0L) < revision) {
                     measurements[normalizedTag] = GroupLatencyMeasurement(measuredDelay, measuredAtMillis, revision)
                 }
@@ -668,14 +675,7 @@ internal class MeowForegroundNotification(
             actionGeneration = ++latencyActionGeneration
             val startedAt = System.currentTimeMillis()
             latencyActionStartedAtSeconds = startedAt / 1_000L
-            val probe = if (autoGroup == null) selectedRequest else selectedRequest.copy(
-                groupTag = autoGroup,
-                targetOutboundTag = "",
-                priorityOutboundTag = selectedRequest.targetOutboundTag.takeIf { selectedOutboundsReady }.orEmpty(),
-                excludeOutboundTag = "",
-                concurrency = GROUP_LATENCY_CONCURRENCY,
-                deadlineMillis = maxOf(DEFAULT_LATENCY_TIMEOUT_MS.toInt(), selectedRequest.deadlineMillis),
-            )
+            val probe = if (autoGroup == null) selectedRequest else groupLatencyRequest(autoGroup, selectedRequest)
             request = probe.copy(logicalSessionId = "notification-${java.util.UUID.randomUUID()}")
             latencyActionContext = LatencyActionContext(
                 startupRuntimeGeneration, startupNetworkGeneration, selectionEpoch, selectedRequest.targetOutboundTag,
@@ -800,14 +800,8 @@ internal class MeowForegroundNotification(
             ) return false
             val current = presentation.urlTestRequest ?: return false
             val autoGroup = selectedAutoGroup() ?: return@synchronized recoveryProbeRequest() ?: return false
-            current.copy(
-                groupTag = autoGroup,
-                targetOutboundTag = "",
+            groupLatencyRequest(autoGroup, current).copy(
                 logicalSessionId = "recovery-${java.util.UUID.randomUUID()}",
-                priorityOutboundTag = current.targetOutboundTag.takeIf { selectedOutboundsReady }.orEmpty(),
-                excludeOutboundTag = "",
-                concurrency = GROUP_LATENCY_CONCURRENCY,
-                deadlineMillis = maxOf(DEFAULT_LATENCY_TIMEOUT_MS.toInt(), current.deadlineMillis),
             )
         }
         if (request.targetOutboundTag.isNotEmpty()) {
@@ -841,9 +835,12 @@ internal class MeowForegroundNotification(
             val timeout = Runnable {
                 completeRecoveryGroup(request.logicalSessionId, NetworkHandoverProbeOutcome.INCONCLUSIVE, timedOut = true)
             }
-            recoveryGroupCompletion = RecoveryGroupProbe(request.groupTag, request.logicalSessionId, timeout) { outcome ->
-                if (canDispatch()) onComplete(outcome)
-            }
+            recoveryGroupCompletion = RecoveryGroupProbe(
+                request.logicalSessionId, System.currentTimeMillis(), timeout,
+                { outcome -> if (canDispatch()) onComplete(outcome) },
+                GroupLatencyAction(request.groupTag, SystemClock.elapsedRealtime() + request.deadlineMillis + 1_000L),
+            )
+            recentRecoveryGroupAction = null
             mainHandler.postDelayed(timeout, request.deadlineMillis.toLong() + 1_000L)
             refreshLocked()
         }
@@ -884,6 +881,34 @@ internal class MeowForegroundNotification(
         return null
     }
 
+    private fun groupLatencyRequest(group: String, request: UrlTestRequest): UrlTestRequest {
+        val outbounds = configuredOutbounds.orEmpty()
+        val pending = ArrayDeque<String>().apply { add(group) }
+        val visited = mutableSetOf<String>()
+        var candidates = 0
+        while (pending.isNotEmpty()) {
+            val tag = pending.removeLast()
+            if (!visited.add(tag)) continue
+            val outbound = outbounds[tag] ?: continue
+            when (outbound.type) {
+                "selector", "urltest", "profile", "profile-balancer" -> pending.addAll(outbound.members)
+                "direct", "block", "dns", "" -> Unit
+                else -> candidates++
+            }
+        }
+        val batches = (candidates + GROUP_LATENCY_CONCURRENCY - 1) / GROUP_LATENCY_CONCURRENCY
+        val budget = batches.toLong() * request.timeoutMillis + 1_000L
+        return request.copy(
+            groupTag = group,
+            targetOutboundTag = "",
+            priorityOutboundTag = request.targetOutboundTag.takeIf { selectedOutboundsReady }.orEmpty(),
+            excludeOutboundTag = "",
+            concurrency = GROUP_LATENCY_CONCURRENCY,
+            deadlineMillis = maxOf(DEFAULT_LATENCY_TIMEOUT_MS, request.deadlineMillis.toLong(), budget)
+                .coerceAtMost(MAX_GROUP_LATENCY_DEADLINE_MS).toInt(),
+        )
+    }
+
     private fun latencyContextCurrentLocked(context: LatencyActionContext): Boolean =
         foregroundStarted && lifecycleStatus == "Connected" && context.runtime == startupRuntimeGeneration &&
             context.network == startupNetworkGeneration && (if (context.autoGroup != null) {
@@ -899,6 +924,7 @@ internal class MeowForegroundNotification(
         if (!preserveRecoveryGroup) {
             recoveryGroupCompletion?.timeout?.let(mainHandler::removeCallbacks)
             recoveryGroupCompletion = null
+            recentRecoveryGroupAction = null
         }
     }
 
@@ -1085,11 +1111,14 @@ internal class MeowForegroundNotification(
         val continuingGroup = latencyActionContext?.takeIf {
             !clearMeasurement && it.autoGroup != null && latencyContextCurrentLocked(it)
         }
+        val recoveryGroup = (recoveryGroupCompletion?.action ?: recentRecoveryGroupAction)?.takeIf {
+            !clearMeasurement && it.tag == selectedAutoGroup() &&
+                SystemClock.elapsedRealtime() <= it.resultsThroughElapsedMillis
+        }
         // An explicit group scan can choose a new leaf while it is in progress.
         // Its measurements remain valid for that group's current leaf.
         if (continuingGroup == null) {
-            cancelLatencyObserversLocked(preserveRecoveryGroup = !clearMeasurement &&
-                recoveryGroupCompletion?.group == selectedAutoGroup())
+            cancelLatencyObserversLocked(preserveRecoveryGroup = recoveryGroup != null)
             latencyTimeoutRunnable?.let(mainHandler::removeCallbacks)
             latencyTimeoutRunnable = null
             latencyActionGeneration++
@@ -1098,6 +1127,7 @@ internal class MeowForegroundNotification(
         }
         measurementNotBeforeSeconds = System.currentTimeMillis() / 1_000L
         val measurement = continuingGroup?.autoGroup?.measurements?.get(target)
+            ?: recoveryGroup?.measurements?.get(target)
         displayedMeasurementMillis = measurement?.measuredAt ?: 0L
         latencyDeadlineExpired = false
         presentation = presentation.copy(
@@ -1170,7 +1200,7 @@ internal class MeowForegroundNotification(
             selectedOutbounds = selected.toMap()
             val autoGroup = selectedAutoGroup()
             val groupChanged = previousAutoGroup != autoGroup &&
-                (latencyActionInFlight || recoveryGroupCompletion != null)
+                (latencyActionInFlight || recoveryGroupCompletion != null || recentRecoveryGroupAction != null)
             if (setPingTarget(resolveCurrentPingTarget(), clearMeasurement = groupChanged)) refreshLocked()
             if (wasReady && oldTarget != presentation.urlTestRequest?.targetOutboundTag.orEmpty()) selectionEpoch++
             selectedOutboundsReady = hasAuthoritativePingTarget()
@@ -1364,6 +1394,7 @@ internal class MeowForegroundNotification(
         val deliver = synchronized(this) {
             val pending = recoveryGroupCompletion?.takeIf { it.requestId == requestId } ?: return
             recoveryGroupCompletion = null
+            recentRecoveryGroupAction = pending.action.takeIf { it.measurements.isNotEmpty() }
             mainHandler.removeCallbacks(pending.timeout)
             if (timedOut && presentation.latencyMillis == null) latencyDeadlineExpired = true
             refreshLocked()
@@ -1562,7 +1593,9 @@ internal class MeowForegroundNotification(
     }
 
     private fun isNativeLatencyCheckingLocked(): Boolean =
-        latencyChecking || pendingSelectionLookup != null ||
+        (latencyChecking && latencyActionContext?.let {
+            it.autoGroup == null || displayedMeasurementMillis < it.startedAtMillis || presentation.latencyMillis == null
+        } != false) || pendingSelectionLookup != null ||
             (recoveryGroupCompletion != null && presentation.latencyMillis == null)
 
     private fun isClientLatencyCheckingLocked(): Boolean = clientStartupRequest?.let {

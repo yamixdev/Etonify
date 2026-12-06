@@ -1,9 +1,9 @@
 import 'dart:convert';
 import 'package:meow_client/core/base64.dart';
-import 'package:meow_client/data/subscription/import_key_normalizer.dart';
 import 'package:meow_client/data/subscription/outbound_schema.dart';
 import 'package:meow_client/data/subscription/parsers/cert_pin_utils.dart';
 import 'package:meow_client/data/subscription/parsers/xray_finalmask.dart';
+import 'package:meow_client/data/subscription/parsers/xray_xhttp.dart';
 
 /// Thrown when a link names a transport the core cannot be configured with.
 ///
@@ -41,7 +41,10 @@ class LinkParser {
 
   /// Try to parse [line] as a proxy link.
   /// Returns a sing-box outbound config map or `null` if not recognised.
-  static Map<String, dynamic>? tryParse(String line) {
+  static Map<String, dynamic>? tryParse(
+    String line, {
+    void Function(String)? onXhttpError,
+  }) {
     line = line.trim();
     if (line.isEmpty || line.startsWith('#')) return null;
     final schemeEnd = line.indexOf('://');
@@ -73,6 +76,9 @@ class LinkParser {
       }
       if (line.startsWith('tuic://')) return _parseTuic(line);
       if (line.startsWith('anytls://')) return _parseAnytls(line);
+    } on XrayXhttpImportException catch (error) {
+      onXhttpError?.call(error.message);
+      return null;
     } catch (_) {
       return null;
     }
@@ -818,13 +824,14 @@ class LinkParser {
 
       case 'xhttp':
       case 'splithttp':
-        final t = <String, dynamic>{'type': 'xhttp'};
-        if (host.isNotEmpty) t['host'] = host;
-        if (path.isNotEmpty) t['path'] = path;
-        final mode = p['mode'] ?? '';
-        if (mode.isNotEmpty) t['mode'] = mode;
-        _mergeExtraJson(t, p['extra'], skipKeys: const {'type'});
-        return t;
+        final extra = p['extra']?.trim() ?? '';
+        final decoded = _parseJsonValue(extra);
+        return parseXrayXhttpTransport({
+          'host': host,
+          'path': path,
+          'mode': p['mode'],
+          if (extra.isNotEmpty) 'extra': decoded ?? extra,
+        });
 
       case 'tcp':
         if (headerType == 'http') {
@@ -989,25 +996,6 @@ class LinkParser {
       } catch (_) {}
     }
     return null;
-  }
-
-  static void _mergeExtraJson(
-    Map<String, dynamic> target,
-    String? extra, {
-    Set<String> skipKeys = const {},
-  }) {
-    final parsed = _parseJsonValue(extra);
-    if (parsed is! Map) {
-      return;
-    }
-
-    for (final entry in parsed.entries) {
-      final key = normalizeImportedKey(entry.key.toString());
-      if (skipKeys.contains(key)) {
-        continue;
-      }
-      target[key] = entry.value;
-    }
   }
 
   /// Parses host:port (supports [IPv6]:port) and calls [cb].

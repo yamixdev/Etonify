@@ -8,55 +8,75 @@ import 'package:meow_client/models/subscription.dart';
 import 'package:meow_client/data/subscription/subscription_failure.dart';
 
 void main() {
-  test('opening refreshes only the eligible active profile', () async {
-    final lastUpdated = DateTime.utc(2026, 12, 2, 9);
-    var now = lastUpdated.add(const Duration(hours: 2, minutes: 59));
+  test('opening detects any overdue profile and respects its interval', () {
+    final updatedAt = DateTime.utc(2026, 12, 2, 9);
+    final now = updatedAt.add(const Duration(hours: 2, minutes: 59));
     final active = _subscription('active').copyWith(
-      lastUpdated: lastUpdated.millisecondsSinceEpoch,
+      lastUpdated: updatedAt.millisecondsSinceEpoch,
       autoRefreshMinutes: 180,
     );
     final overdue = _subscription('other');
-    final calls = <String>[];
     final coordinator = SubscriptionCoordinator(
       runtime: SubscriptionRuntimeController(now: () => now),
-      refreshSubscription: (id) async {
-        calls.add(id);
-        return active.copyWith(lastUpdated: now.millisecondsSinceEpoch);
-      },
-    );
-    expect(coordinator.shouldRefreshOnEntry(active), isFalse);
-    final early = await coordinator.refreshDue(
-      subscriptions: [overdue, active],
-      activeSubscription: active,
-      concurrency: 1,
-      activeOnEntry: true,
-    );
-    expect(early.dueCount, 0);
-    expect(calls, isEmpty);
-    now = lastUpdated.add(const Duration(hours: 3));
-    final result = await coordinator.refreshDue(
-      subscriptions: [overdue, active],
-      activeSubscription: active,
-      concurrency: 1,
-      activeOnEntry: true,
-    );
-    expect(calls, ['active']);
-    expect(result.dueCount, 1);
-    expect(
-      coordinator.shouldRefreshOnEntry(result.refreshedActiveSubscription),
-      isFalse,
     );
     expect(
-      coordinator.shouldRefreshOnEntry(
-        active.copyWith(disableAutoUpdate: true),
-      ),
-      isFalse,
+      coordinator.nextAutoRefreshDelay([active], refreshOverdueNow: true),
+      const Duration(minutes: 1),
     );
     expect(
-      coordinator.shouldRefreshOnEntry(active.copyWith(autoRefreshMinutes: 0)),
-      isFalse,
+      coordinator.nextAutoRefreshDelay([
+        active,
+        overdue,
+      ], refreshOverdueNow: true),
+      Duration.zero,
+    );
+    expect(
+      coordinator.nextAutoRefreshDelay([
+        active,
+        overdue.copyWith(disableAutoUpdate: true),
+      ], refreshOverdueNow: true),
+      const Duration(minutes: 1),
     );
   });
+
+  test(
+    'overdue profiles share a batch with the active profile first',
+    () async {
+      final active = _subscription('active');
+      final other = _subscription('other');
+      final disabled = _subscription(
+        'disabled',
+      ).copyWith(autoRefreshMinutes: 0);
+      final pending = {
+        active.id: Completer<Subscription>(),
+        other.id: Completer<Subscription>(),
+      };
+      final started = <String>[];
+      final coordinator = SubscriptionCoordinator(
+        runtime: SubscriptionRuntimeController(),
+        refreshSubscription: (id) {
+          started.add(id);
+          return pending[id]!.future;
+        },
+      );
+      final refresh = coordinator.refreshDue(
+        subscriptions: [other, disabled, active],
+        activeSubscription: active,
+        concurrency: 2,
+        compareActiveRuntime: false,
+      );
+      expect(started, [active.id, other.id]);
+      pending[other.id]!.complete(other);
+      pending[active.id]!.complete(active);
+      final result = await refresh;
+      expect(result.dueCount, 2);
+      expect(result.refreshedActiveSubscription, active);
+      expect(
+        result.entries.map((entry) => entry.id),
+        unorderedEquals([active.id, other.id]),
+      );
+    },
+  );
 
   test(
     'partial automatic refresh keeps successes and classified HTTP errors',

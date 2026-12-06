@@ -176,7 +176,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
   Timer? _saveStateDebounceTimer;
   late final AsyncWriteQueue<AppSettingsState> _stateSaveQueue;
   bool _autoRefreshInFlight = false;
-  bool _refreshActiveOnEntryPending = false;
+  bool _refreshOverdueOnEntryPending = false;
   bool _backgroundSubscriptionSyncInFlight = false;
   bool _backgroundSubscriptionSyncQueued = false;
   bool _backgroundSubscriptionReloadPending = false;
@@ -327,6 +327,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
   List<Outbound> _activeVisibleOutboundsLookup = const [];
   Map<String, Outbound> _activeOutboundByTagLookup = const {};
   Map<String, SubscriptionGroup> _activeGroupByTagLookup = const {};
+  final Map<String, String> _unselectedGroupProtocolLabels = {};
   Object? _latencyMembersGroupSource;
   Object? _latencyMembersServerSource;
   Map<String, Set<String>> _latencyMembersGraph = const {};
@@ -1920,14 +1921,16 @@ class _MeowClientState extends ConsumerState<MeowClient>
         : _displaySummaryForOutbound(selectedChild);
     final members = _concreteTagsForProxyGroup(group.tag);
     final childCount = members.length;
-    final protocolLabel = groupProxyProtocolLabel(
-      childCount,
-      selectedSummary?.protocolLabel,
-      members.map((tag) {
-        final outbound = _activeOutboundByTagLookup[tag];
-        return outbound == null ? null : outboundProtocolLabel(outbound);
-      }),
-    );
+    final protocolLabel = selectedSummary == null
+        ? _unselectedGroupProtocolLabels.putIfAbsent(
+            group.tag,
+            () => unselectedGroupProtocolLabel(
+              group.tag,
+              _activeGroupByTagLookup,
+              _activeOutboundByTagLookup,
+            ),
+          )
+        : 'URLTest · ${selectedSummary.protocolLabel}';
     final groupDelay = !_connected
         ? summarizeMeasuredGroupLatency(
             members,
@@ -2258,6 +2261,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
     }
     _activeLookupSubscription = subscription;
     if (subscription == null) {
+      _unselectedGroupProtocolLabels.clear();
       _activeVisibleOutboundsLookup = const [];
       _activeOutboundByTagLookup = const {};
       _activeGroupByTagLookup = const {};
@@ -2268,6 +2272,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
         identical(previous.groups, subscription.groups)) {
       return;
     }
+    _unselectedGroupProtocolLabels.clear();
     final visibleOutbounds = <Outbound>[];
     final outboundByTag = <String, Outbound>{};
     for (final outbound in subscription.outbounds) {
@@ -2891,7 +2896,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
     _subscriptionApplyWait.setForeground(_foregroundLifecycleActive);
     if (state == AppLifecycleState.hidden ||
         state == AppLifecycleState.paused) {
-      _refreshActiveOnEntryPending = true;
+      _refreshOverdueOnEntryPending = true;
     }
     if (_foregroundLifecycleActive) {
       _resumeForegroundWork();
@@ -3621,7 +3626,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
       if (!useInMemoryBootstrap) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted || !_foregroundLifecycleActive) return;
-          _refreshActiveOnEntryPending = true;
+          _refreshOverdueOnEntryPending = true;
           _startSubscriptionAutoRefresh(syncBackground: true);
         });
         unawaited(_checkForClientUpdatesIfDue());
@@ -4590,23 +4595,21 @@ class _MeowClientState extends ConsumerState<MeowClient>
       _subscriptionAutoRefreshTimer?.cancel();
       return;
     }
-    final activeOnEntry =
-        _refreshActiveOnEntryPending &&
-        _subscriptionCoordinator.shouldRefreshOnEntry(_activeSubscription);
-    if (!activeOnEntry) _refreshActiveOnEntryPending = false;
-    final delay = activeOnEntry
-        ? (_runtimeTransitionInProgress || _activeProfileRefreshInFlight
-              ? const Duration(seconds: 1)
-              : Duration.zero)
-        : _subscriptionCoordinator.nextAutoRefreshDelay(_subscriptions);
+    final scheduledDelay = _subscriptionCoordinator.nextAutoRefreshDelay(
+      _subscriptions,
+      refreshOverdueNow: _refreshOverdueOnEntryPending,
+    );
+    final delay =
+        scheduledDelay == Duration.zero && _activeProfileRefreshInFlight
+        ? const Duration(seconds: 1)
+        : scheduledDelay;
     if (delay == null) {
       _subscriptionAutoRefreshTimer?.cancel();
       return;
     }
     final deadline = DateTime.now().add(delay);
     final previousDeadline = _subscriptionAutoRefreshDeadline;
-    if (!activeOnEntry &&
-        _subscriptionAutoRefreshTimer?.isActive == true &&
+    if (_subscriptionAutoRefreshTimer?.isActive == true &&
         previousDeadline != null &&
         !deadline.isBefore(previousDeadline)) {
       return;
@@ -4619,13 +4622,11 @@ class _MeowClientState extends ConsumerState<MeowClient>
       if (!mounted) {
         return;
       }
-      unawaited(_runSubscriptionAutoRefresh(activeOnEntry: activeOnEntry));
+      unawaited(_runSubscriptionAutoRefresh());
     });
   }
 
-  Future<void> _runSubscriptionAutoRefresh({
-    required bool activeOnEntry,
-  }) async {
+  Future<void> _runSubscriptionAutoRefresh() async {
     if (_autoRefreshInFlight || _backgroundSubscriptionSyncInFlight) {
       _startSubscriptionAutoRefresh();
       return;
@@ -4633,30 +4634,30 @@ class _MeowClientState extends ConsumerState<MeowClient>
     if (!_ready ||
         _subscriptions.isEmpty ||
         !_foregroundLifecycleActive ||
-        _activeProfileRefreshInFlight ||
-        (activeOnEntry
-            ? _runtimeTransitionInProgress
-            : _automaticSubscriptionUpdatesBlocked)) {
+        _splitRoutingResetSession.pending ||
+        _activeProfileRefreshInFlight) {
       _startSubscriptionAutoRefresh();
       return;
     }
-    if (activeOnEntry) _refreshActiveOnEntryPending = false;
+    _refreshOverdueOnEntryPending = false;
     _autoRefreshInFlight = true;
     try {
       final activeBefore = _activeSubscription;
       final result = await _subscriptionCoordinator.refreshDue(
         subscriptions: _subscriptions,
         activeSubscription: activeBefore,
-        concurrency: 1,
-        activeOnEntry: activeOnEntry,
+        concurrency: 2,
         compareActiveRuntime: false,
       );
       if (!mounted || result.dueCount == 0) {
         return;
       }
       if (Platform.isAndroid) {
-        _backgroundSubscriptionSyncQueued = true;
         await SubscriptionRefreshReports.save(result.entries);
+        // Keep the persisted job up to date even if applying the refreshed
+        // active config must wait for the UI or the current VPN operation.
+        await _configureBackgroundSubscriptionRefresh();
+        if (mounted) await _showSubscriptionRefreshReport();
       }
       if (!mounted) return;
       if (await _reloadRefreshedMetadataOnly(expectedId: _activeProfileId)) {
@@ -4665,18 +4666,21 @@ class _MeowClientState extends ConsumerState<MeowClient>
       if (!await _waitForAutomaticSubscriptionApply()) return;
       // The user may have changed profiles or selection while downloading.
       // Do not restore the profile captured at the start of the request.
-      final refreshedActiveSubscription = result.refreshedActiveSubscription;
-      final stillActive =
-          refreshedActiveSubscription?.id == _activeSubscription?.id;
       final activeNow = _activeSubscription;
+      final activeMetadata = activeNow == null
+          ? null
+          : SubscriptionStore.getMetadata(activeNow.id);
+      final refreshedActiveSubscription =
+          activeMetadata != null &&
+              (activeMetadata.payloadRevision.isEmpty ||
+                  activeMetadata.payloadRevision != activeNow?.payloadRevision)
+          ? await SubscriptionStore.getInBackground(activeMetadata.id)
+          : null;
+      if (!mounted) return;
       final activeRuntimeChanged =
-          stillActive &&
           activeNow != null &&
           refreshedActiveSubscription != null &&
-          (activeNow.outbounds.isNotEmpty ||
-              activeNow.payloadRevision.isEmpty ||
-              activeNow.payloadRevision !=
-                  refreshedActiveSubscription.payloadRevision) &&
+          activeNow.id == _activeProfileId &&
           await SubscriptionRuntimeController.runtimeChangedInBackground(
             activeNow.copyWith(selectedProxyTag: _selectedProxyTag),
             refreshedActiveSubscription.copyWith(
@@ -4686,10 +4690,8 @@ class _MeowClientState extends ConsumerState<MeowClient>
       if (!mounted) return;
       await _reloadSubscriptions(
         expectedActiveProfileId: activeNow?.id,
-        preferredSubscriptionId: stillActive
-            ? refreshedActiveSubscription?.id
-            : null,
-        preferredProxyTag: !stillActive || refreshedActiveSubscription == null
+        preferredSubscriptionId: refreshedActiveSubscription?.id,
+        preferredProxyTag: refreshedActiveSubscription == null
             ? null
             : _validSelectedProxyTagForSubscription(
                 refreshedActiveSubscription,
@@ -4737,6 +4739,8 @@ class _MeowClientState extends ConsumerState<MeowClient>
       if (entries.any((e) => e.succeeded)) {
         _backgroundSubscriptionReloadPending = true;
       }
+      await _configureBackgroundSubscriptionRefresh();
+      if (!mounted) return;
       if (_backgroundSubscriptionReloadPending &&
           await _reloadRefreshedMetadataOnly(expectedId: _activeProfileId)) {
         _backgroundSubscriptionReloadPending = false;
@@ -4771,9 +4775,6 @@ class _MeowClientState extends ConsumerState<MeowClient>
         _backgroundSubscriptionReloadPending = false;
       }
       if (!mounted) return;
-      await SubscriptionBackgroundUpdates.configure(
-        await SubscriptionStore.getAllMetadataInBackground(),
-      );
       await _showSubscriptionRefreshReport();
     } catch (error) {
       AppLogStore.warning(
@@ -4788,6 +4789,19 @@ class _MeowClientState extends ConsumerState<MeowClient>
       } else if (mounted) {
         _startSubscriptionAutoRefresh();
       }
+    }
+  }
+
+  Future<void> _configureBackgroundSubscriptionRefresh() async {
+    try {
+      await SubscriptionBackgroundUpdates.configure(
+        await SubscriptionStore.getAllMetadataInBackground(),
+      );
+    } catch (error) {
+      AppLogStore.warning(
+        'subscription refresh',
+        'Cannot schedule the next background update: $error',
+      );
     }
   }
 

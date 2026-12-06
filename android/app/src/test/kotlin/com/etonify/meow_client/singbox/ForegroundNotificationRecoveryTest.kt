@@ -406,8 +406,14 @@ class ForegroundNotificationRecoveryTest {
         val next = requests.last()
         notification.onUrlTestSessionTerminal("unrelated", 7L, 3L, NetworkHandoverProbeOutcome.UNHEALTHY)
         assertEquals(1, completions.size)
-        notification.onUrlTestSessionTerminal(next.logicalSessionId, 7L, 3L, NetworkHandoverProbeOutcome.UNHEALTHY)
-        assertEquals(NetworkHandoverProbeOutcome.UNHEALTHY, completions.last())
+        val now = System.currentTimeMillis()
+        notification.onUrlTestResult("b", 23L, now / 1_000L, "available", 7L, 3L,
+            now, 1L, 1L, selectionEpoch = 0L, logicalSessionId = next.logicalSessionId)
+        notification.onUrlTestSessionTerminal(next.logicalSessionId, 7L, 3L, NetworkHandoverProbeOutcome.HEALTHY)
+        assertEquals(NetworkHandoverProbeOutcome.HEALTHY, completions.last())
+        notification.updateSelectedOutbounds(mapOf("select" to "auto", "auto" to "b"), startProbe = false)
+        val prefs = MeowApplication.application.getSharedPreferences("meow_foreground_notification", 0)
+        assertEquals(23L, prefs.getLong("latency", -1L))
     }
 
     @Test fun `fastest can recover when the core has no current leaf`() {

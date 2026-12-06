@@ -95,7 +95,7 @@ void main() {
         );
       });
 
-      test('uses one protocol label before and after a member is selected', () {
+      test('a mixed group shows a protocol only after member selection', () {
         const nodes = [
           Outbound(
             tag: 'a',
@@ -122,18 +122,29 @@ void main() {
             },
           ),
         ];
-        final result = _build(homeOnly, nodes);
+        final groups = [
+          _group('auto', ['a', 'nested']),
+          _group('nested', ['b']),
+        ];
+        final result = _build(homeOnly, nodes, groups: groups);
         expect(result.displayProxy!.selectedChildTag, isNull);
-        expect(
-          result.displayProxy!.protocolLabel,
-          'URLTest · VLESS · REALITY · GRPC',
+        expect(result.displayProxy!.protocolLabel, 'URLTest · auto');
+        final connected = _build(
+          homeOnly,
+          nodes,
+          groups: groups,
+          selections: {'auto': 'nested', 'nested': 'b'},
         );
-        final connected = _build(homeOnly, nodes, selections: {'auto': 'b'});
         expect(connected.displayProxy!.selectedChildTag, 'b');
         expect(
           connected.displayProxy!.protocolLabel,
           'URLTest · HYSTERIA2 · TLS',
         );
+      });
+
+      test('a group with identical protocols shows its shared protocol', () {
+        final result = _build(homeOnly, [_node('a', 'SE'), _node('b', 'SE')]);
+        expect(result.displayProxy!.protocolLabel, 'URLTest · VLESS');
       });
 
       for (final name in [
@@ -235,23 +246,42 @@ void main() {
       });
 
       test('a confirmed provider fallback is shown as the active leaf', () {
+        const groups = [
+          SubscriptionGroup(
+            tag: 'auto',
+            name: 'Auto',
+            outboundTags: ['a'],
+            fallbackOutboundTags: ['reserve'],
+          ),
+        ];
+        final nodes = [
+          _node('a', 'SE'),
+          const Outbound(
+            tag: 'reserve',
+            name: 'Reserve',
+            config: {
+              'type': 'hysteria2',
+              'server': 'reserve.example',
+              'server_port': 443,
+              'tls': {'enabled': true},
+            },
+            info: OutboundInfo(country: 'DE'),
+          ),
+        ];
+        final before = _build(homeOnly, nodes, groups: groups).displayProxy!;
+        expect(before.childCount, 1);
+        expect(before.protocolLabel, 'URLTest · auto');
         final result = _build(
           homeOnly,
-          [_node('a', 'SE'), _node('reserve', 'DE')],
-          groups: const [
-            SubscriptionGroup(
-              tag: 'auto',
-              name: 'Auto',
-              outboundTags: ['a'],
-              fallbackOutboundTags: ['reserve'],
-            ),
-          ],
+          nodes,
+          groups: groups,
           selections: {'auto': 'reserve'},
         );
         final display = result.displayProxy!;
         expect(display.tag, 'auto');
         expect(display.selectedChildTag, 'reserve');
         expect(display.countryCode, 'DE');
+        expect(display.protocolLabel, 'URLTest · HYSTERIA2 · TLS');
       });
 
       test('uses observed exit country only for undeclared members', () {
