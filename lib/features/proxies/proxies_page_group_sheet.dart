@@ -479,6 +479,8 @@ class _GroupOutboundsSheetBodyState extends State<_GroupOutboundsSheetBody> {
       viewportSize.width,
       viewportSize.height - topReserve,
     );
+    final rowExtent = _proxyRowExtent(context);
+    final groupRowExtent = _proxyRowExtent(context, groupAction: true);
     final sheetBody = RepaintBoundary(
       child: SizedBox(
         width: panelRect.width,
@@ -493,7 +495,13 @@ class _GroupOutboundsSheetBodyState extends State<_GroupOutboundsSheetBody> {
                 child: ListView.builder(
                   key: PageStorageKey('proxy-group-list-${group.tag}'),
                   controller: _scrollController,
-                  itemExtent: _proxyRowExtent(context),
+                  itemExtentBuilder: (index, _) {
+                    if (index == 0) return rowExtent;
+                    if (index > children.length) return null;
+                    return _canOpenGroup(children[index - 1])
+                        ? groupRowExtent
+                        : rowExtent;
+                  },
                   scrollCacheExtent: _kProxyListScrollCacheExtent,
                   addAutomaticKeepAlives: false,
                   addRepaintBoundaries: true,

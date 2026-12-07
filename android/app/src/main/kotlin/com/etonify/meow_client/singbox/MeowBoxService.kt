@@ -105,6 +105,9 @@ class MeowBoxService(
             }
         }
 
+        internal fun pendingRuntimeMode(): String? =
+            activeServices.firstOrNull { it.hasPendingStart() }?.currentMode()
+
         fun onDefaultNetworkChanged(available: Boolean, committedGeneration: Long? = null) {
             for (boxService in activeServices) {
                 val start = boxService.startRequest.get()
@@ -1484,7 +1487,6 @@ class MeowBoxService(
                 "VPN service running mode=$mode generation=$serviceGeneration hasCommandServer=${commandServer != null}",
             )
             cancelPendingStartRetry("start_success")
-            MeowQuickSettingsTileService.requestRefresh(service)
         } catch (error: Throwable) {
             Log.e(TAG, "startOrReloadInternal failed", error)
             MeowDiagnostics.log(TAG, "startOrReloadInternal failed", error)
@@ -1663,7 +1665,6 @@ class MeowBoxService(
             // traffic/latency refresh already queued on the main looper must
             // not be able to publish notification 42 again after removal.
             foregroundNotification.stopAndClear()
-            MeowQuickSettingsTileService.requestRefresh(service)
         } else {
             MeowDiagnostics.log(
                 TAG,

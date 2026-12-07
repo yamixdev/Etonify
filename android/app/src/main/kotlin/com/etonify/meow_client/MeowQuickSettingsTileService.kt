@@ -11,6 +11,7 @@ import android.os.Handler
 import android.os.Looper
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
+import android.util.Log
 import android.widget.Toast
 import com.etonify.meow_client.singbox.MeowBoxService
 import com.etonify.meow_client.singbox.MeowProxyService
@@ -27,10 +28,12 @@ class MeowQuickSettingsTileService : TileService() {
         private const val MAX_LABEL_LENGTH = 18
 
         fun requestRefresh(context: android.content.Context) {
-            requestListeningState(
-                context,
-                ComponentName(context, MeowQuickSettingsTileService::class.java),
-            )
+            runCatching {
+                requestListeningState(
+                    context,
+                    ComponentName(context, MeowQuickSettingsTileService::class.java),
+                )
+            }.onFailure { Log.w("MeowQuickTile", "Tile refresh unavailable", it) }
         }
     }
 
@@ -39,17 +42,20 @@ class MeowQuickSettingsTileService : TileService() {
         updateTile()
     }
 
+    override fun onTileAdded() {
+        super.onTileAdded()
+        requestRefresh(this)
+    }
+
     override fun onClick() {
         super.onClick()
-        val activeMode = activeRuntimeMode()
+        val activeMode = SingboxController.confirmedRuntimeMode() ?: MeowBoxService.pendingRuntimeMode()
         if (activeMode == RuntimeServiceModeResolver.PROBE) {
             openApp()
             return
         }
         if (activeMode != null) {
             stopRuntime(activeMode)
-            renderTile(isActive = false)
-            scheduleRefreshes()
             return
         }
 
@@ -77,18 +83,7 @@ class MeowQuickSettingsTileService : TileService() {
         }
 
         startRuntime(targetMode)
-        renderTile(
-            isActive = true,
-        )
-        scheduleRefreshes()
     }
-
-    private fun activeRuntimeMode(): String? = RuntimeServiceModeResolver.activeMode(
-        runningMode = SingboxController.serviceMode.takeIf { SingboxController.running },
-        vpnRecorded = MeowApplication.isRecordedServiceAlive(RuntimeServiceModeResolver.VPN),
-        proxyRecorded = MeowApplication.isRecordedServiceAlive(RuntimeServiceModeResolver.PROXY),
-        probeRecorded = MeowApplication.isRecordedServiceAlive(RuntimeServiceModeResolver.PROBE),
-    )
 
     private fun stopRuntime(mode: String) {
         val stopToken = SingboxController.recordExternalStop("quick_tile_stop")
@@ -193,9 +188,11 @@ class MeowQuickSettingsTileService : TileService() {
     }
 
     private fun updateTile() {
+        val mode = SingboxController.confirmedRuntimeMode()
+        val active = mode == RuntimeServiceModeResolver.VPN || mode == RuntimeServiceModeResolver.PROXY
         renderTile(
-            isActive = activeRuntimeMode()?.let { it != RuntimeServiceModeResolver.PROBE } == true,
-            activeLabel = readActiveTileLabel(),
+            isActive = active,
+            activeLabel = if (active) readActiveTileLabel() else null,
         )
     }
 
@@ -209,12 +206,6 @@ class MeowQuickSettingsTileService : TileService() {
         tile.icon = Icon.createWithResource(this, R.drawable.ic_meow_status)
         tile.label = if (isActive) resolvedActiveLabel ?: TILE_LABEL else TILE_LABEL
         tile.updateTile()
-    }
-
-    private fun scheduleRefreshes() {
-        Handler(Looper.getMainLooper()).postDelayed({ requestRefresh(this) }, 350)
-        Handler(Looper.getMainLooper()).postDelayed({ requestRefresh(this) }, 1200)
-        Handler(Looper.getMainLooper()).postDelayed({ requestRefresh(this) }, 2500)
     }
 
     private fun formatActiveLabel(label: String?): String? {

@@ -1741,12 +1741,28 @@ class _ProxiesPageState extends State<ProxiesPage> {
     final bottomInset = appSystemNavigationBarInset(context);
     final entries = listMounted ? _visibleEntries() : const <_ProxyListEntry>[];
     final showPlaceholder = _showProxyListPlaceholder(entries);
+    final rowExtent = _proxyRowExtent(context);
+    final groupRowExtent = _proxyRowExtent(context, groupAction: true);
     return Padding(
       padding: EdgeInsets.only(bottom: bottomInset),
       child: ListView.builder(
         controller: widget.scrollController,
         physics: listMounted ? null : const NeverScrollableScrollPhysics(),
-        itemExtent: _proxyRowExtent(context),
+        itemExtent: widget.showGroupMembers ? null : rowExtent,
+        itemExtentBuilder: !widget.showGroupMembers
+            ? null
+            : (index, _) {
+                if (showPlaceholder) return index == 0 ? rowExtent : null;
+                if (index >= entries.length) return null;
+                final entry = entries[index];
+                final proxy = entry.proxy;
+                return entry.type == _ProxyListEntryType.tile &&
+                        proxy != null &&
+                        proxy.isGroup &&
+                        proxy.membersSelectable
+                    ? groupRowExtent
+                    : rowExtent;
+              },
         scrollCacheExtent: _kProxyListScrollCacheExtent,
         addAutomaticKeepAlives: false,
         addRepaintBoundaries: true,

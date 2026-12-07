@@ -5,6 +5,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import com.etonify.meow_client.MeowApplication
+import com.etonify.meow_client.MeowQuickSettingsTileService
 import com.etonify.meow_client.generated.runtimeEventClearLogs
 import com.etonify.meow_client.generated.runtimeEventClient
 import com.etonify.meow_client.generated.runtimeEventGroups
@@ -630,17 +631,21 @@ object SingboxController {
         }
     }
 
+    @Synchronized
+    internal fun confirmedRuntimeMode(): String? = serviceMode.takeIf { running && it.isNotEmpty() }
+
     fun setRunning(
         value: Boolean,
         mode: String = serviceMode,
         error: String? = null,
         eventRuntimeGeneration: Long? = null,
     ) {
-        val snapshot = synchronized(this) {
+        val (snapshot, modeChanged) = synchronized(this) {
+            val previousMode = serviceMode
             stateRevision.incrementAndGet()
             running = value
             serviceMode = if (value) mode else ""
-            runtimeStateSnapshot()
+            runtimeStateSnapshot() to (previousMode != serviceMode)
         }
         MeowDiagnostics.log(TAG, "setRunning value=$value mode=$serviceMode error=$error")
         if (!value) {
@@ -655,6 +660,9 @@ object SingboxController {
             trafficAvailable = false
         }
         emitCurrentState(error, eventRuntimeGeneration, snapshot)
+        if (modeChanged) {
+            MeowQuickSettingsTileService.requestRefresh(MeowApplication.application)
+        }
         emitCurrentStatus()
         if (value) {
             // Keep the native stream alive with the foreground VPN service.

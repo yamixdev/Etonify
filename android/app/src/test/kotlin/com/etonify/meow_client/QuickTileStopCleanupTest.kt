@@ -34,6 +34,20 @@ class QuickTileStopCleanupTest {
         MeowApplication.clearRuntimeIntent()
         MeowApplication.clearServiceState()
         ReflectionHelpers.setField(SingboxController, "running", false)
+        ReflectionHelpers.setField(SingboxController, "serviceMode", "")
+    }
+
+    @Test
+    fun `recorded VPN state is not a running tile state`() {
+        ReflectionHelpers.setField(SingboxController, "serviceMode", "vpn")
+        MeowApplication.writeServiceState("vpn")
+
+        assertNull(SingboxController.confirmedRuntimeMode())
+
+        ReflectionHelpers.setField(SingboxController, "running", true)
+        assertEquals("vpn", SingboxController.confirmedRuntimeMode())
+        ReflectionHelpers.setField(SingboxController, "running", false)
+        assertNull(SingboxController.confirmedRuntimeMode())
     }
 
     @Test

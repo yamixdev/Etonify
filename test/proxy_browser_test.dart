@@ -251,26 +251,52 @@ void main() {
     expect(expand, findsNothing);
   });
 
-  testWidgets('a hidden group shows its protocol after a member is selected', (
-    tester,
-  ) async {
-    final group = _proxy('Auto', children: ['Leaf', 'Other']);
-    Future<void> render(AppProxySummary proxy) async {
-      await tester.pumpWidget(
-        _app(_page(proxies: [proxy], showGroupMembers: false)),
+  testWidgets(
+    'a group shows configured protocols before a member is selected',
+    (tester) async {
+      final group = _proxy('Auto', children: ['Leaf', 'Other']);
+      Future<void> render(
+        AppProxySummary proxy, {
+        bool showMembers = false,
+        bool connected = false,
+      }) async {
+        await tester.pumpWidget(
+          _app(
+            _page(
+              proxies: [proxy],
+              showGroupMembers: showMembers,
+              connected: connected,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      }
+
+      const configured = 'VLESS · REALITY · GRPC / HYSTERIA2 · TLS';
+      await render(group.copyWith(protocolLabel: 'URLTest · $configured'));
+      expect(find.text('Auto'), findsOneWidget);
+      expect(find.textContaining('Automatic selection'), findsNothing);
+      expect(find.text(configured), findsOneWidget);
+
+      await render(
+        group.copyWith(protocolLabel: 'URLTest · $configured'),
+        showMembers: true,
       );
-      await tester.pumpAndSettle();
-    }
+      expect(find.text(configured), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('proxy-open-group-Auto')),
+        findsOneWidget,
+      );
 
-    await render(group.copyWith(protocolLabel: 'URLTest · auto'));
-    expect(find.text('Auto'), findsOneWidget);
-    expect(find.textContaining('Automatic selection'), findsNothing);
-    expect(find.textContaining('VLESS'), findsNothing);
-
-    await render(group.copyWith(protocolLabel: 'URLTest · HYSTERIA2 · TLS'));
-    expect(find.text('HYSTERIA2 · TLS'), findsOneWidget);
-    expect(find.textContaining('Automatic selection'), findsNothing);
-  });
+      await render(
+        group.copyWith(protocolLabel: 'URLTest · HYSTERIA2 · TLS'),
+        connected: true,
+      );
+      expect(find.text('HYSTERIA2 · TLS'), findsOneWidget);
+      expect(find.textContaining('Automatic selection'), findsNothing);
+    },
+  );
 
   testWidgets('proxy browser add action imports into the current profile', (
     tester,

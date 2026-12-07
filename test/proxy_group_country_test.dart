@@ -95,7 +95,7 @@ void main() {
         );
       });
 
-      test('a mixed group shows a protocol only after member selection', () {
+      test('a mixed group shows configured protocols before selection', () {
         const nodes = [
           Outbound(
             tag: 'a',
@@ -128,7 +128,10 @@ void main() {
         ];
         final result = _build(homeOnly, nodes, groups: groups);
         expect(result.displayProxy!.selectedChildTag, isNull);
-        expect(result.displayProxy!.protocolLabel, 'URLTest · auto');
+        expect(
+          result.displayProxy!.protocolLabel,
+          'URLTest · VLESS · REALITY · GRPC / HYSTERIA2 · TLS',
+        );
         final connected = _build(
           homeOnly,
           nodes,
@@ -270,7 +273,7 @@ void main() {
         ];
         final before = _build(homeOnly, nodes, groups: groups).displayProxy!;
         expect(before.childCount, 1);
-        expect(before.protocolLabel, 'URLTest · auto');
+        expect(before.protocolLabel, 'URLTest · VLESS / HYSTERIA2 · TLS');
         final result = _build(
           homeOnly,
           nodes,
@@ -290,6 +293,18 @@ void main() {
           _node('b', 'SE', exitCountry: 'DE'),
         ]);
         expect(result.displayProxy!.countryCode, 'SE');
+      });
+
+      test('routing-only references do not hide real protocols', () {
+        final result = _build(
+          homeOnly,
+          [_node('a', 'SE')],
+          groups: [
+            _group('auto', ['routing-only', 'a', 'a']),
+          ],
+        );
+        expect(result.displayProxy!.protocolLabel, 'URLTest · VLESS');
+        expect(result.displayProxy!.selectedChildTag, isNull);
       });
 
       test('cyclic membership remains safe and includes reachable leaves', () {
@@ -346,13 +361,15 @@ ProxyCacheBuildResult _build(
   bool markAllServersRussia = false,
 }) {
   final input = ProxyCacheBuildInput(
-    subscription: Subscription(
-      id: 'group-country',
-      name: 'Group country',
-      url: 'file:///group-country',
-      outbounds: nodes,
-      groups:
-          groups ?? [_group('auto', nodes.map((node) => node.tag).toList())],
+    subscription: compactSubscriptionForProxyCache(
+      Subscription(
+        id: 'group-country',
+        name: 'Group country',
+        url: 'file:///group-country',
+        outbounds: nodes,
+        groups:
+            groups ?? [_group('auto', nodes.map((node) => node.tag).toList())],
+      ),
     ),
     selectedProxyTag: 'auto',
     lowestLatency: null,

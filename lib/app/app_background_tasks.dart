@@ -1406,7 +1406,7 @@ String unselectedGroupProtocolLabel(
   const automatic = 'URLTest · auto';
   final pending = [groupTag];
   final seen = <String>{};
-  String? commonLabel;
+  final labels = <String>{};
   while (pending.isNotEmpty) {
     final tag = pending.removeLast();
     if (!seen.add(tag)) continue;
@@ -1423,10 +1423,8 @@ String unselectedGroupProtocolLabel(
       final profileAliases = config[xrayProfileSelectionAliasesKey];
       final profileRules = config[xrayProfileRulesKey];
       final children = <String>[
-        if (members is List)
-          ...members.whereType<String>()
-        else
-          ...?group?.outboundTags,
+        ...?group?.outboundTags,
+        if (members is List) ...members.whereType<String>(),
         ...?group?.fallbackOutboundTags,
         if (config[xrayProfileDefaultKey] case final String target) target,
         if (profileAliases is List) ...profileAliases.whereType<String>(),
@@ -1434,18 +1432,14 @@ String unselectedGroupProtocolLabel(
           for (final rule in profileRules.whereType<Map<String, dynamic>>())
             if (rule['outbound'] case final String target) target,
       ];
-      if (children.isEmpty) return automatic;
-      pending.addAll(children);
+      pending.addAll(children.reversed);
       continue;
     }
-    if (outbound == null || !isConcreteSubscriptionServer(outbound)) {
-      return automatic;
+    if (outbound != null && isConcreteSubscriptionServer(outbound)) {
+      labels.add(outboundProtocolLabel(outbound));
     }
-    final label = outboundProtocolLabel(outbound);
-    if (commonLabel != null && commonLabel != label) return automatic;
-    commonLabel = label;
   }
-  return commonLabel == null ? automatic : 'URLTest · $commonLabel';
+  return labels.isEmpty ? automatic : 'URLTest · ${labels.join(' / ')}';
 }
 
 List<AppProxySummary> _buildProxyChainSummaries(

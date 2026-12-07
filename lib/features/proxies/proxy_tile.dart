@@ -294,14 +294,14 @@ class _ProxyTileIdentity extends StatelessWidget {
             ),
           ),
         );
-    final hiddenGroup = proxy.isGroup && actions.onOpenGroup == null;
-    final groupProtocol = proxy.isGroup ? _groupMemberProtocols(proxy) : '';
     final subtitleText =
         subtitleOverride ??
-        (hiddenGroup ? groupProtocol : _localizedProxySubtitle(l10n, proxy));
-    Widget subtitle(String text) => Text(
+        (proxy.isGroup
+            ? _groupMemberProtocols(proxy)
+            : _localizedProxySubtitle(l10n, proxy));
+    Widget subtitle(String text, {int maxLines = 1}) => Text(
       text,
-      maxLines: 1,
+      maxLines: maxLines,
       overflow: TextOverflow.ellipsis,
       style: theme.textTheme.bodySmall?.copyWith(
         color: theme.colorScheme.onSurfaceVariant,
@@ -336,6 +336,14 @@ class _ProxyTileIdentity extends StatelessWidget {
                   ),
                 ),
               ),
+              if (subtitleText.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(left: 4, top: 3),
+                  child: subtitle(
+                    subtitleText,
+                    maxLines: proxy.isGroup && subtitleOverride == null ? 2 : 1,
+                  ),
+                ),
               if (actions.onOpenGroup != null)
                 Padding(
                   padding: const EdgeInsets.only(left: 4, top: 3),
@@ -366,14 +374,9 @@ class _ProxyTileIdentity extends StatelessWidget {
                             ? const Duration(milliseconds: 120)
                             : Duration.zero,
                       ),
-                      child: subtitle(subtitleText),
+                      child: subtitle(_localizedProxySubtitle(l10n, proxy)),
                     ),
                   ),
-                )
-              else if (subtitleText.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(left: 4, top: 3),
-                  child: subtitle(subtitleText),
                 ),
             ],
           ),
@@ -412,9 +415,9 @@ class _ProxyListCountryBadge extends StatelessWidget {
   }
 }
 
-// Retain fixed sliver geometry at ordinary text sizes, but leave room for two
-// title lines and a subtitle when the user enlarges the system font.
-double _proxyRowExtent(BuildContext context) {
+// Reserve two lines each for the title and protocol. Opening a group adds a
+// separate action whose height does not depend on the displayed protocol.
+double _proxyRowExtent(BuildContext context, {bool groupAction = false}) {
   final textTheme = Theme.of(context).textTheme;
   final scaler = MediaQuery.textScalerOf(context);
   final title = textTheme.bodyMedium;
@@ -423,11 +426,12 @@ double _proxyRowExtent(BuildContext context) {
       scaler.scale(subtitle?.fontSize ?? 12) * (subtitle?.height ?? 1.4);
   // The group button has a minimum height even at ordinary text sizes.
   final groupActionHeight = max(28.0, subtitleHeight + 8);
-  return max(
+  final baseExtent = max(
     _kProxySheetRowExtent,
     scaler.scale(title?.fontSize ?? 14) * (title?.height ?? 1.4) * 2 +
-        groupActionHeight +
+        max(groupActionHeight, subtitleHeight * 2) +
         // Outer padding/margins (10), title gap (3), pixel rounding (1).
         14,
   );
+  return groupAction ? baseExtent + groupActionHeight + 3 : baseExtent;
 }
