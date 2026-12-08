@@ -52,7 +52,7 @@ final _directTile = find.byKey(const ValueKey('dns-edit-direct'));
 final _proxyTile = find.byKey(const ValueKey('dns-edit-proxy'));
 
 void main() {
-  testWidgets('Yandex presets are available only in the direct DNS editor', (
+  testWidgets('shared DNS and Yandex presets belong to the direct DNS editor', (
     tester,
   ) async {
     final controller = AppSettingsController();
@@ -70,7 +70,7 @@ void main() {
       setDnsProxyPreset: (_) {},
       setDnsProxyResolver: (_) {},
       setDnsSecureOnly: (_) {},
-      setDnsDirectThroughProxy: (_) {},
+      setDnsDirectThroughProxy: controller.setDnsDirectThroughProxy,
     );
     await tester.pumpWidget(
       _dnsSettingsApp(
@@ -96,10 +96,30 @@ void main() {
     expect(controller.dnsDirectPreset, defaultDnsDirectPreset);
     expect(controller.dnsDirectResolver, defaultDnsDirectResolver);
 
+    controller.setDnsDirectThroughProxy(true);
+    await tester.tap(_directTile);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Same as proxy DNS'));
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(controller.dnsDirectPreset, sharedProxyDnsPreset);
+    expect(controller.dnsDirectResolver, sharedProxyDnsResolver);
+
     await tester.tap(_proxyTile);
     await tester.pumpAndSettle();
     expect(find.text('Yandex DNS'), findsNothing);
     expect(find.text('Yandex DoH'), findsNothing);
+    expect(find.widgetWithText(ChoiceChip, 'Same as proxy DNS'), findsNothing);
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.tap(_directTile);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Device network'));
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(controller.dnsDirectResolver, 'device://network');
+    expect(controller.dnsDirectThroughProxy, isFalse);
   });
 
   testWidgets('resolver help opens inline without changing the draft', (

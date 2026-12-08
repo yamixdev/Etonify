@@ -38,6 +38,8 @@ const String defaultUrlTestUrl = 'http://cp.cloudflare.com/';
 const int defaultUrlTestTimeoutSeconds = 5;
 const String defaultDnsDirectPreset = 'yandex';
 const String defaultDnsDirectResolver = 'udp://77.88.8.8';
+const String sharedProxyDnsPreset = 'proxy_dns';
+const String sharedProxyDnsResolver = 'proxy://resolver';
 const String yandexDohResolver = 'https://common.dot.dns.yandex.net/dns-query';
 const String defaultProxyUsername = 'etonify';
 const int proxyUsernameMaxLength = 64;
@@ -78,6 +80,7 @@ String normalizeDnsResolverInput(String value) {
     return normalized;
   }
   final lower = normalized.toLowerCase();
+  if (lower == sharedProxyDnsResolver) return sharedProxyDnsResolver;
   if (lower.startsWith('udp://') ||
       lower.startsWith('tcp://') ||
       lower.startsWith('tls://') ||
@@ -829,7 +832,12 @@ abstract class AppSettingsStore {
         : TrafficRulePreset.none;
     final storedDirectPreset = map[_dnsDirectPresetKey]?.toString();
     final storedDirectResolver =
-        _resolverValue(map[_dnsDirectResolverKey]?.toString(), '') ?? '';
+        _resolverValue(
+          map[_dnsDirectResolverKey]?.toString(),
+          '',
+          allowSharedProxyDns: true,
+        ) ??
+        '';
     final legacyRussiaResolver =
         _resolverValue(map[_russiaDnsDirectResolverKey]?.toString(), '') ?? '';
     final directThroughProxy = boolValue(
@@ -851,6 +859,7 @@ abstract class AppSettingsStore {
         ? defaultDnsDirectResolver
         : storedDirectResolver;
     final inferredDirectPreset = switch (directResolver) {
+      sharedProxyDnsResolver => sharedProxyDnsPreset,
       defaultDnsDirectResolver => defaultDnsDirectPreset,
       yandexDohResolver => 'yandex_doh',
       'device://network' => 'device',
@@ -1687,13 +1696,18 @@ String _migrateUrlTestUrl(String? value) {
   return normalized;
 }
 
-String? _resolverValue(String? value, String fallback) {
+String? _resolverValue(
+  String? value,
+  String fallback, {
+  bool allowSharedProxyDns = false,
+}) {
   final normalized = normalizeDnsResolverInput(value ?? '');
   if (normalized.isEmpty) {
     return fallback;
   }
   final lower = normalized.toLowerCase();
-  if (lower.startsWith('udp://') ||
+  if ((allowSharedProxyDns && lower == sharedProxyDnsResolver) ||
+      lower.startsWith('udp://') ||
       lower.startsWith('tcp://') ||
       lower.startsWith('tls://') ||
       lower.startsWith('https://') ||

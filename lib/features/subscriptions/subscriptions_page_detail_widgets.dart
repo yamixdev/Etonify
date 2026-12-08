@@ -361,11 +361,13 @@ class _OutboundRow extends StatelessWidget {
   const _OutboundRow({
     super.key,
     required this.outbound,
+    required this.protocolLabel,
     required this.onTap,
     this.memberCount,
   });
 
   final Outbound outbound;
+  final String protocolLabel;
   final VoidCallback? onTap;
   final int? memberCount;
 
@@ -373,17 +375,9 @@ class _OutboundRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context);
-    final meta = memberCount != null
-        ? '${outbound.type == 'urltest' ? l10n.subscriptionGroupAutomatic : l10n.subscriptionGroupSelector} · ${l10n.outboundsCount(memberCount!)}'
-        : SubscriptionServerCatalog.isGroup(outbound)
-        ? ''
-        : [
-            outbound.type.toUpperCase(),
-            ...[
-              _securityLabel(outbound),
-              _transportLabel(outbound),
-            ].whereType<String>().map((value) => value.toUpperCase()),
-          ].join(' · ');
+    final metaStyle = theme.textTheme.bodySmall?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    );
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(14),
@@ -411,16 +405,24 @@ class _OutboundRow extends StatelessWidget {
                       fontWeight: FontWeight.w600,
                     ),
                   ),
-                  if (meta.isNotEmpty) const Gap(3),
-                  if (meta.isNotEmpty)
+                  if (protocolLabel.isNotEmpty) ...[
+                    const Gap(3),
                     Text(
-                      meta,
+                      protocolLabel,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
+                      style: metaStyle,
                     ),
+                  ],
+                  if (memberCount case final count?) ...[
+                    const Gap(3),
+                    Text(
+                      '${outbound.type == 'urltest' ? l10n.subscriptionGroupAutomatic : l10n.subscriptionGroupSelector} · ${l10n.outboundsCount(count)}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: metaStyle,
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -437,38 +439,6 @@ class _OutboundRow extends StatelessWidget {
       ),
     );
   }
-}
-
-String? _securityLabel(Outbound outbound) {
-  final tls = outbound.config['tls'];
-  if (tls is! Map) {
-    return null;
-  }
-  final reality = tls['reality'];
-  if (reality is Map && reality['enabled'] == true) {
-    return 'reality';
-  }
-  if (tls['enabled'] == true) {
-    return 'tls';
-  }
-  return null;
-}
-
-String? _transportLabel(Outbound outbound) {
-  final transport = outbound.config['transport'];
-  final rawType = transport is Map
-      ? (transport['type'] as String?)?.trim().toLowerCase()
-      : null;
-  if (rawType == null || rawType.isEmpty) {
-    return null;
-  }
-  if (rawType == 'http') {
-    return _securityLabel(outbound) == 'tls' ||
-            _securityLabel(outbound) == 'reality'
-        ? 'https'
-        : 'http';
-  }
-  return rawType;
 }
 
 String _endpointWithPath(Outbound outbound) {

@@ -55,7 +55,7 @@ class MeowQuickSettingsTileService : TileService() {
             return
         }
         if (activeMode != null) {
-            stopRuntime(activeMode)
+            stopRuntime()
             return
         }
 
@@ -85,15 +85,11 @@ class MeowQuickSettingsTileService : TileService() {
         startRuntime(targetMode)
     }
 
-    private fun stopRuntime(mode: String) {
+    private fun stopRuntime() {
         val stopToken = SingboxController.recordExternalStop("quick_tile_stop")
+        // All runtime services live in this process. Starting a service to
+        // send STOP too can enqueue a second shutdown after the first one.
         MeowBoxService.requestStopAll("quick_tile_stop")
-        val serviceClass = serviceClass(mode)
-        startService(
-            Intent(this, serviceClass)
-                .setAction(MeowBoxService.ACTION_STOP)
-                .putExtra(MeowBoxService.EXTRA_STOP_REASON, "quick_tile"),
-        )
         Handler(Looper.getMainLooper()).postDelayed({
             SingboxController.runIfStoppedForStartToken(stopToken) {
                 stopService(Intent(this, MeowVpnService::class.java))

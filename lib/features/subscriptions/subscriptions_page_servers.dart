@@ -178,6 +178,9 @@ class _SubscriptionServersPageState extends State<_SubscriptionServersPage> {
                           return _OutboundRow(
                             key: ValueKey(outbound.tag),
                             outbound: outbound,
+                            protocolLabel: widget.catalog.protocolLabel(
+                              outbound,
+                            ),
                             memberCount:
                                 widget.showGroupMembers &&
                                     SubscriptionServerCatalog.isGroup(outbound)

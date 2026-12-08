@@ -326,6 +326,28 @@ void main() {
           () => SubscriptionStore.save(
             profile.copyWith(
               groups: [profile.groups.single.copyWith(type: strategy)],
+              outbounds: [
+                for (final outbound in profile.outbounds)
+                  switch (outbound.tag) {
+                    'server-0' => outbound.copyWith(
+                      config: {
+                        ...outbound.config,
+                        'tls': {'enabled': true},
+                        'transport': {'type': 'grpc', 'service_name': 'test'},
+                      },
+                    ),
+                    'server-299' => outbound.copyWith(
+                      config: {
+                        'type': 'hysteria2',
+                        'server': 'hysteria.example',
+                        'server_port': 443,
+                        'password': 'test-only',
+                        'tls': {'enabled': true},
+                      },
+                    ),
+                    _ => outbound,
+                  },
+              ],
             ),
           ),
         );
@@ -342,8 +364,15 @@ void main() {
           'Show servers inside groups',
         );
         expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
+        const groupProtocols = 'VLESS · TLS · GRPC / HYSTERIA2 · TLS';
         await tester.tap(find.text('Automatic group'));
         await _pumpUi(tester);
+        final shareSheet = find.byType(DraggableScrollableSheet).last;
+        expect(
+          find.descendant(of: shareSheet, matching: find.text(groupProtocols)),
+          findsOneWidget,
+        );
+        expect(find.text('URLTEST'), findsNothing);
         expect(find.text('Server 0'), findsNothing);
         expect(find.text('sing-box outbound'), findsOneWidget);
         expect(find.text('Pin server'), findsNothing);
@@ -382,6 +411,13 @@ void main() {
         );
         await tester.tap(find.text('Server 299'));
         await _pumpUi(tester);
+        expect(
+          find.descendant(
+            of: shareSheet,
+            matching: find.text('HYSTERIA2 · TLS'),
+          ),
+          findsOneWidget,
+        );
         expect(find.text('Share link'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },

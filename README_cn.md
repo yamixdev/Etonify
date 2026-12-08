@@ -1,171 +1,71 @@
 <div align="center">
 
+<img src="android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" width="76" height="76" alt="Etonify">
+
 # Etonify
 
-<img src="https://github.com/user-attachments/assets/c5a9780c-6b26-45e1-9458-42c23e204dde" width="640" alt="Etonify by MeowTeam">
-
-**开源 Android VPN 客户端。**
-
-使用 Flutter 和修改版 sing-box 核心。
-
-<p dir="ltr">
-<a href="README.md">English</a> · <a href="README_ru.md">Русский</a> · <a href="README_uk.md">Українська</a> · <b>简体中文</b> · <a href="README_fa.md">فارسی</a>
-</p>
+适用于 Android 的开源 VPN 客户端，基于 sing-box 的分支开发。
 
 <p dir="ltr">
   <a href="https://developer.android.com"><img src="https://img.shields.io/badge/Android-8.0%2B-14684D?style=flat&amp;logo=android&amp;logoColor=white" alt="Android 8.0+"></a>
   <a href="https://flutter.dev"><img src="https://img.shields.io/badge/Flutter-3.50.0-145D86?style=flat&amp;logo=flutter&amp;logoColor=white" alt="Flutter 3.50.0"></a>
 </p>
 
-**[下载 APK](https://github.com/yamixdev/Etonify/releases/latest)** · [更新记录](CHANGELOG.md) · [报告问题](https://github.com/yamixdev/Etonify/issues/new/choose) · [Telegram](https://t.me/etonify)
+**[下载 APK](https://github.com/yamixdev/Etonify/releases/latest)** · [更新记录](CHANGELOG.md) · [Telegram](https://t.me/etonify)
 
-[功能](#features) · [快速开始](#quick-start) · [兼容性](#compatibility) · [开发](#development)
+<p dir="ltr">
+<a href="README.md">English</a> · <a href="README_ru.md">Русский</a> · <a href="README_uk.md">Українська</a> · <b>简体中文</b> · <a href="README_fa.md">فارسی</a>
+</p>
 
 </div>
 
-Etonify 将订阅、代理选择、路由和连接诊断整合到一个 Android 应用中。界面支持浅色、深色主题和动态配色。
+<a id="quick-start"></a>
 
-> [!IMPORTANT]
-> Etonify 不提供 VPN 服务器，也不出售订阅。你需要自己的服务器或服务商提供的订阅。
+## 开始使用
+
+1. 到 [GitHub Releases](https://github.com/yamixdev/Etonify/releases) 下载 APK。不确定该选哪个？下载带 **universal** 的通用包。
+2. 打开 Etonify，点 **+**，用链接、二维码、文件或剪贴板导入订阅或服务器。
+3. 在代理列表中选一个节点或分组，开启连接，并在 Android 弹窗中允许 VPN 权限。
+
+连接前请准备自己的服务器，或从服务商获取订阅。
 
 <a id="features"></a>
 
-## 功能
+## Etonify 能做什么
 
-| 模块 | 你可以做什么 |
-| :--- | :--- |
-| 订阅 | 通过 URL、文件、剪贴板、二维码或支持的深层链接导入。更新配置，并查看服务商提供的流量和到期信息。 |
-| 节点与分组 | 手动选择节点或使用自动选择组。按订阅顺序查看嵌套分组、分享节点或分组，并将配置导出为 JSON，以便从文件导入。 |
-| 延迟测试 | 测试单个节点、分组成员或整个订阅。查看测试结果和可用节点计数，不将未经测试的节点视为不可用。 |
-| 路由 | 选择通过 VPN 或直连的应用，两种模式各有独立列表。配置流量规则、绕过局域网及本地规则集。 |
-| 流量面板 | 查看上传与下载速度、会话流量和运行时间。刷新当前出口 IP 及其国家旗帜。 |
-| DNS 与核心设置 | 配置直连或经代理访问的 DNS、加密 DNS 和 AdGuard DNS 过滤。调整网络策略、连接超时、TCP Keep Alive 和 UDP/NAT 参数。 |
-| 连接与诊断 | 使用 Android TUN VPN、本地 HTTP/SOCKS 代理，或同时使用两种模式。查看日志、核心兼容性、已应用配置的状态和进程资源。 |
+- **在 sing-box 内核上使用 Xray 订阅。** 兼容的配置能保留嵌套分组、路由规则和备用节点。例如，可以为 TCP 和 UDP 使用不同的负载均衡组，leastLoad 也能使用服务商设置的权重。
+- **为不同网络指定节点。** 可以给 Wi-Fi 和移动数据各选一个节点。车载 Wi-Fi 无法上网时，只要移动数据可用，就能通过 Wi-Fi 例外规则让 VPN 继续走移动网络。
+- **俄罗斯服务直连。** 使用这个预设时，列表中的 VK、Ozon 等服务会直连，其他流量走 VPN。预设按域名和 IP 网段匹配，也可以用自定义规则指定路由。
+- **一个配置可添加多个订阅源。** 可以把多个订阅链接放进同一个配置。如果某个订阅源更新失败，客户端会保留它上次下载的节点，并在更新记录中显示错误。
+- **连接前先测延迟。** VPN 关闭时也可以测试单个节点或整个分组。每个节点测完就会显示结果。
+- **看清哪条规则生效。** 在 **Check route** 中输入域名或 IP，就能看到匹配的规则和预计使用的线路。检查域名时，还能看到 A 和 AAAA 查询各自使用的 DNS。
 
-延迟测试通过代理发送请求，不是 ICMP ping。没有结果不等于已测得连接失败。分组结果和计数取决于成员已完成的测试。
-
-
-<a id="quick-start"></a>
-
-## 四步开始连接
-
-1. 从 [Releases](https://github.com/yamixdev/Etonify/releases) 安装适合设备的 APK。
-2. 添加订阅或导入节点配置。
-3. 选择节点或自动选择组。
-4. 启动连接，并允许 Android 创建 VPN。
-
-在 **关于 → 更新** 页面的菜单中选择 **Stable** 或 **Beta**。Beta 包含用于测试的预发布版本，应用显示的版本号不一定带有“beta”后缀。
-
-如果更新后出现分应用路由设置已重置的提示，请先进入该页面重新选择应用，再启用此功能。
-
-<a id="versions"></a>
-
-## 版本与要求
-
-| 组件 | 当前源码 |
-| :--- | :--- |
-| 客户端 | `0.3.13+45` |
-| 内置核心 | `v1.15.0-alpha.10-etonify.7` |
-| sing-box 基线 | `v1.15.0-alpha.10` |
-| Flutter SDK | `3.50.0` |
-| Android | 8.0 及以上 · API 26+ |
-| APK 架构 | `arm64-v8a` · `armeabi-v7a` |
-| 应用界面语言 | 英语和俄语 |
-
-> [!NOTE]
-> 这些是源码版本，不代表对应 APK 已经发布。已发布的 APK 请查看 [Releases](https://github.com/yamixdev/Etonify/releases)。核心基于 sing-box 的预发布版本。
-
-客户端版本见 [pubspec.yaml](pubspec.yaml)。核心二进制的版本与源码提交见 [libbox.provenance.json](android/app/libs/libbox.provenance.json)。目前支持的发布平台为 Android；其他 Flutter 平台目录不代表存在受支持的构建。
+想了解完整的功能和设置方法，在应用里打开 **Settings → About → Help**。技术细节见[内核设置](docs/core-settings.md)。
 
 <a id="compatibility"></a>
 
-## 配置兼容性
+## 兼容性
 
-**导入格式**
-
-`sing-box JSON` · `Xray JSON` · `Clash YAML` · `SIP008` · 节点链接
-
-**协议**
-
-`VLESS` · `VMess` · `Trojan` · `Shadowsocks` · `Hysteria / Hysteria2` · `TUIC` · `AnyTLS` · `NaiveProxy` · `HTTP` · `SOCKS`
-
-Etonify 将支持的 Xray 和 Clash 参数转换为自身的 sing-box 配置。导入配置并不意味着启用原核心的所有功能。兼容性取决于协议、传输方式和所用字段。
-
-- Android 构建不包含 WireGuard。
-- 多路复用需要服务器支持。sing-box multiplex 与 Xray Mux 不能互换。
-- 嵌套分组由配置中的引用关系确定，而不是根据 `cand-*` 等名称推断。导出分组时会保留其引用的成员和相关依赖。
-
-详细说明：[代理选择与嵌套分组](docs/proxy-selection-contract.md)、[核心设置与多路复用](docs/core-settings.md)、[早期 sing-box 配置迁移](docs/schema-1.14-compatibility.md)。
-
-<a id="privacy"></a>
-
-## 隐私与安全分享
-
-Etonify 连接你选择的 VPN 服务器。你的流量不会经过 MeowTeam 的服务器。客户端没有广告或数据分析 SDK。
-
-- **设备上的数据：**订阅、配置、已选服务器、设置、诊断日志和下载的规则在本地处理。在 Android 上，订阅和设置数据库使用受 Android Keystore 保护的密钥加密。这并不意味着导出的文件也已加密。
-- **发送给开发者的数据：**客户端不会自动发送配置或诊断日志。联系支持时，由你决定分享哪些数据。
-- **外部服务：**导入和刷新订阅会访问订阅 URL；客户端更新、规则和更新日志图片从 GitHub 及相应来源下载。延迟检测访问所配置的测试 URL，DNS 查询发送至所选解析器。这些服务能看到相关网络请求的信息，包括出口 IP 地址。
-- **“你的 IP”：**打开面板或手动刷新时，客户端向 Cloudflare 请求外部 IP 地址和国家信息。请求遵循设备当前的路由，包括 VPN 和分应用路由规则。
-
-VPN 本身不能保证匿名性：VPN 和 DNS 提供商能看到哪些数据，取决于协议、加密方式和你的设置。
-
-- 全局 HWID 发送默认开启，可在设置中关闭。关闭全局设置后，单个订阅保存的授权仍可能为该配置启用发送。添加订阅前，请检查全局设置、订阅设置和自定义请求头。
-- 允许不受信任的代理证书会跳过证书验证。请勿将其作为连接问题的通用修复方法。
-- 配置导出、备份、日志和截图可能包含订阅链接、访问密钥、密码、服务器地址或设备标识。分享前请检查并移除这些信息。
-
-请通过 [SECURITY.md](SECURITY.md) 中的联系方式私下报告漏洞，不要在公开 issue 中发布利用细节。
-
-<a id="development"></a>
-
-## 开发
-
-客户端使用仓库内已提交的 AAR，正常构建应用不会重新编译 Go 核心。CI 使用 Flutter `3.50.0` 和 JDK `21`；还需要安装 Android SDK 和 Python 3。
-
-<details>
-<summary>查看客户端准备、检查和 debug 构建步骤</summary>
-
-```powershell
-git clone --recurse-submodules https://github.com/yamixdev/Etonify.git
-cd Etonify
-flutter pub get
-flutter gen-l10n
-dart run pigeon --input pigeons/singbox_api.dart
-python scripts/verify_libbox.py
-flutter analyze
-flutter test
-flutter build apk --debug
-```
-
-发布构建需要在 `android/key.properties` 中配置签名。官方构建可能恢复用于 Happ 加密订阅兼容性的私有资源；如果希望在本地验证该功能，请阅读 [私有构建输入](.github/private/README.md)。
-
-</details>
-
-<details>
-<summary>内置核心如何固定版本</summary>
-
-子模块固定核心源码，而 Android 使用 `android/app/libs/libbox.aar` 进行编译。两者必须与源码 JAR、校验和及构建元数据一同更新。`scripts/verify_libbox.py` 检查提交是否一致以及 Android Java API 契约。
-
-核心替换要求：[内置 AAR 文档](android/app/libs/README.md)。独立的核心构建工具链：[ETONIFY_BASELINE](etonify-core/release/ETONIFY_BASELINE)。发布自动化：[GitHub Actions 指南](docs/github-actions.md)。
-
-</details>
-
-提交修改前，请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。
+- **Android 8.0 或更高版本。** 提供 ARM64、32 位 ARM 和通用 APK。
+- **界面语言。** 英语和俄语。
+- **导入格式。** 支持服务器链接、sing-box JSON、Xray JSON、Clash YAML 和 SIP008。Xray 与 Clash 配置的兼容性取决于配置中使用的字段。
+- **协议。** VLESS、VMess、Trojan、Shadowsocks、Hysteria、Hysteria2、TUIC、AnyTLS、NaiveProxy、HTTP 和 SOCKS。
 
 <a id="support"></a>
+<a id="privacy"></a>
 
-## 获取帮助或支持开发
+## 遇到问题？
 
-报告问题时，请提供应用版本、设备型号、Android 和厂商系统版本、复现步骤及已脱敏的日志。如果问题出现在更新之后，请注明最后一个正常工作的版本。
+请告诉我们 Etonify 版本、Android 版本，以及问题是怎么出现的。遇到连接问题时，可以在设置里导出日志。报告可能包含设备和网络信息，发出前记得检查，并删掉订阅链接和账号凭据。
 
-[创建 issue](https://github.com/yamixdev/Etonify/issues/new/choose) · [项目动态](https://t.me/etonify) · [私下支持](https://t.me/etonify?direct)
+可以在常规设置里管理是否向订阅服务商发送设备标识（HWID）。
 
-你可以通过 [Tribute](https://t.me/tribute/app?startapp=dQAQ) 或 [DonationAlerts](https://dalink.to/yamix31) 支持项目开发。
+[报告问题](https://github.com/yamixdev/Etonify/issues/new/choose) · [Telegram 支持](https://t.me/etonify?direct) · [私下报告安全漏洞](SECURITY.md)
 
+<a id="versions"></a>
+<a id="development"></a>
 <a id="license"></a>
 
-## 开发者与许可证
+## 源码与许可证
 
-由 MeowTeam 维护：[yamixdev](https://github.com/yamixdev) 和 [dudosxdev](https://github.com/dudosxdev)。基于 [sing-box](https://github.com/SagerNet/sing-box) 及其他开源组件。
-
-采用 [GNU GPL v3.0 或更新版本](LICENSE)。作者归属和第三方许可证见 [NOTICE.md](NOTICE.md) 与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+Etonify 由 MeowTeam 维护，采用 GPL-3.0-or-later 许可证。[参与开发](CONTRIBUTING.md) · [客户端版本](pubspec.yaml) · [内核版本](android/app/libs/libbox.provenance.json) · [许可证](LICENSE) · [致谢](NOTICE.md) · [第三方组件](THIRD_PARTY_NOTICES.md)

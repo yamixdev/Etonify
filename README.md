@@ -1,10 +1,10 @@
 <div align="center">
 
+<img src="android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" width="76" height="76" alt="Etonify">
+
 # Etonify
 
-<img src="https://github.com/user-attachments/assets/c5a9780c-6b26-45e1-9458-42c23e204dde" width="640" alt="Etonify by MeowTeam">
-
-**An open-source VPN client for Android, powered by sing-box.**
+Open-source VPN client for Android, built on a fork of sing-box.
 
 <p dir="ltr">
   <a href="https://developer.android.com"><img src="https://img.shields.io/badge/Android-8.0%2B-14684D?style=flat&amp;logo=android&amp;logoColor=white" alt="Android 8.0+"></a>
@@ -21,85 +21,51 @@
 
 <a id="quick-start"></a>
 
-## Getting started
+## Get connected
 
-1. Install the [latest APK](https://github.com/yamixdev/Etonify/releases/latest). Use the universal APK if you are unsure which one to pick.
-2. Add a subscription or import a server configuration.
-3. Pick a server or an automatic selection group, then connect and approve Android's VPN permission request.
+1. Download an APK from [GitHub Releases](https://github.com/yamixdev/Etonify/releases). Pick the **universal** APK if you're unsure which one you need.
+2. Open Etonify, tap **+**, and add a subscription or server from a link, QR code, file, or your clipboard.
+3. Pick a server or a group in **Proxies**, tap **Connect**, and grant Android's VPN permission.
 
-You need your own server or a subscription from a VPN provider.
+You'll need your own server or a subscription from a provider.
 
 <a id="features"></a>
 
-## Features
+## What you can do
 
-- Import subscriptions from links, files, the clipboard or QR codes.
-- Check latency, use automatic server selection, build proxy chains and exclude servers by country, protocol, security or transport.
-- Choose which apps use the VPN. Configure DNS and traffic rules or run a local HTTP/SOCKS proxy.
-- See connection speed, traffic, external IP and diagnostic logs.
+- **Xray profiles on a sing-box core.** Compatible profiles keep their nested groups, routing rules, and fallback servers. For example, Etonify can use different balancers for TCP and UDP and honor the provider's weights for leastLoad.
+- **A server for each network.** Assign one server to Wi-Fi and another to mobile data. If your car's Wi-Fi has no internet access, Wi-Fi exceptions can keep the VPN on mobile data when it's available.
+- **Russian services direct.** With this preset, services such as VK and Ozon use the direct connection while other traffic goes through the VPN. The preset matches domains and IP ranges, and you can override its choices with your own rules.
+- **One profile, multiple sources.** Add several subscription links to one profile. If a source fails to refresh, the app keeps its last downloaded servers and records the error in the update history.
+- **Test servers before connecting.** Check one server or an entire group while the VPN is off. Results appear as each check finishes.
+- **See which rule wins.** Enter a domain or IP in **Check route** to see which rule matches and where the traffic would go. For domains, the preview also shows which DNS handles A and AAAA queries.
+
+For the full feature overview and setup guides, open **Settings → About → Help**. For technical details, see [Core settings](docs/core-settings.md).
 
 <a id="compatibility"></a>
 
 ## Compatibility
 
-**Import formats** · sing-box JSON, Xray JSON, Clash YAML, SIP008 and server links.
+- **Android 8.0 and up.** APKs are available for ARM64 and 32-bit ARM, plus the universal APK.
+- **App languages.** English and Russian.
+- **Imports.** Server links, sing-box JSON, Xray JSON, Clash YAML, and SIP008. Support for Xray and Clash depends on the fields the profile uses.
+- **Protocols.** VLESS, VMess, Trojan, Shadowsocks, Hysteria and Hysteria2, TUIC, AnyTLS, NaiveProxy, HTTP, and SOCKS.
 
-**Protocols** · VLESS, VMess, Trojan, Shadowsocks, Hysteria, Hysteria2, TUIC, AnyTLS, NaiveProxy, HTTP and SOCKS. Xray and Clash compatibility depends on the fields used in the profile.
-
-**Android** · 8.0 or later. APKs are available for `arm64-v8a` and `armeabi-v7a`, plus a universal APK.
-
-See [proxy selection and nested groups](docs/proxy-selection-contract.md) and [core settings](docs/core-settings.md).
-
+<a id="support"></a>
 <a id="privacy"></a>
 
-<details>
-<summary>Privacy and safe sharing</summary>
+## Need help?
 
-Etonify sends VPN traffic through the server you choose. The app has no advertising or analytics SDKs.
+Tell us the app version, your Android version, and how to reproduce the issue. If it's a connection problem, you can export a log from **Settings → Logs**. The report can contain device and network details. Review it and remove subscription links and credentials before sharing.
 
-Profiles, settings and logs stay on the device unless you export or share them. Subscription and settings databases use encryption backed by Android Keystore. Redact subscription URLs, credentials and device identifiers before sharing logs or exports.
+You can manage whether the app sends your device ID (HWID) to subscription providers in **Settings → General**.
 
-The app contacts your subscription provider and DNS resolver, the configured latency test URL, and the sources for updates and rules. The external IP panel uses Cloudflare. HWID sharing is enabled by default and can be managed in [app and subscription settings](docs/subscription-hwid.md).
-
-Report vulnerabilities privately using [SECURITY.md](SECURITY.md).
-
-</details>
+[Report an issue](https://github.com/yamixdev/Etonify/issues/new/choose) · [Telegram support](https://t.me/etonify?direct) · [Report a security issue privately](SECURITY.md)
 
 <a id="versions"></a>
 <a id="development"></a>
-
-## Development
-
-The source tree contains client [`0.3.13+45`](pubspec.yaml) and libbox [`v1.15.0-alpha.10-etonify.7`](android/app/libs/libbox.provenance.json). CI uses Flutter `3.50.0` and JDK `21`. Local builds also require the Android SDK and Python 3.
-
-<details>
-<summary>Set up and check the client</summary>
-
-```sh
-git clone --recurse-submodules https://github.com/yamixdev/Etonify.git
-cd Etonify
-flutter pub get
-flutter gen-l10n
-dart run pigeon --input pigeons/singbox_api.dart
-python scripts/verify_libbox.py
-flutter analyze
-flutter test
-```
-
-Android builds use the [bundled libbox AAR](android/app/libs/README.md). See the [Android release workflow](.github/workflows/android-release.yml) and [private build inputs](.github/private/README.md) for release builds.
-
-</details>
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) before sending a patch.
-
-<a id="support"></a>
-
-## Support
-
-[Report a problem](https://github.com/yamixdev/Etonify/issues/new/choose) · [Telegram support](https://t.me/etonify?direct) · [Tribute](https://t.me/tribute/app?startapp=dQAQ) · [DonationAlerts](https://dalink.to/yamix31)
-
 <a id="license"></a>
 
-## License
+## Source and credits
 
-[GPL-3.0-or-later](LICENSE). Maintained by MeowTeam, [yamixdev](https://github.com/yamixdev) and [dudosxdev](https://github.com/dudosxdev). Built on [sing-box](https://github.com/SagerNet/sing-box). See [attribution](NOTICE.md) and [third-party licenses](THIRD_PARTY_NOTICES.md).
+MeowTeam maintains Etonify under the GPL-3.0-or-later license. [Contributing](CONTRIBUTING.md) · [Client version](pubspec.yaml) · [Bundled core](android/app/libs/libbox.provenance.json) · [License](LICENSE) · [Credits](NOTICE.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)

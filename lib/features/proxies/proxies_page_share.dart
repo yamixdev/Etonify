@@ -762,7 +762,9 @@ class _ProxyShareSheetState extends State<_ProxyShareSheet> {
                     const SizedBox(height: 8),
                     _ProxyShareSummary(proxy: widget.proxy),
                     const SizedBox(height: 12),
-                    if (config != null && widget.proxy.isGroup) ...[
+                    if (config != null &&
+                        widget.proxy.isGroup &&
+                        !widget.profileActionsOnly) ...[
                       Text(
                         l10n.shareGroupActiveServer,
                         style: theme.textTheme.labelLarge,
@@ -911,6 +913,9 @@ class _ProxyShareSummary extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context);
+    final subtitle = proxy.isGroup
+        ? _groupMemberProtocols(proxy)
+        : _localizedProxySubtitle(l10n, proxy);
     final latencyText = proxy.latencyChecking
         ? '... ms'
         : proxy.latencyUnavailable
@@ -939,15 +944,17 @@ class _ProxyShareSummary extends StatelessWidget {
                       fontWeight: FontWeight.w700,
                     ),
                   ),
-                  const SizedBox(height: 3),
-                  Text(
-                    _localizedProxySubtitle(l10n, proxy),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
+                  if (subtitle.isNotEmpty) ...[
+                    const SizedBox(height: 3),
+                    Text(
+                      subtitle,
+                      maxLines: proxy.isGroup ? 2 : 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
                     ),
-                  ),
+                  ],
                 ],
               ),
             ),

@@ -2190,7 +2190,14 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get dnsDirectThroughProxySubtitle =>
-      'With a proxy selected, DNS for direct routes goes through it. Website connections stay direct. Regional rules can select a separate DNS server.';
+      'With a proxy selected, queries to the configured direct DNS server go through it. Websites still connect directly.';
+
+  @override
+  String get dnsSharedProxyPreset => 'Same as proxy DNS';
+
+  @override
+  String get dnsSharedProxyDescription =>
+      'Direct sites use the same DNS server as proxy traffic. The sites themselves still connect directly.';
 
   @override
   String get dnsSystemProxyUnavailable =>

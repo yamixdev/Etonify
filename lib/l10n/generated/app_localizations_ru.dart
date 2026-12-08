@@ -2187,7 +2187,14 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get dnsDirectThroughProxySubtitle =>
-      'Если выбран прокси, через него пойдёт DNS для прямых маршрутов. Сайты открываются напрямую. Региональные правила могут выбрать отдельный DNS-сервер.';
+      'Если выбран прокси, через него идут запросы к указанному прямому DNS. Сайты открываются напрямую.';
+
+  @override
+  String get dnsSharedProxyPreset => 'Как для трафика через прокси';
+
+  @override
+  String get dnsSharedProxyDescription =>
+      'Прямые сайты используют тот же DNS-сервер, что и трафик через прокси. Сами сайты открываются напрямую.';
 
   @override
   String get dnsSystemProxyUnavailable =>

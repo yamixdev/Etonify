@@ -749,7 +749,10 @@ class AppSettingsController {
     if (requested == 'device://network' && dnsDirectThroughProxy) {
       return const AppSettingsChange.none();
     }
-    final normalized = dnsSecureOnly && !isEncryptedDnsResolver(requested)
+    final normalized =
+        dnsSecureOnly &&
+            requested != sharedProxyDnsResolver &&
+            !isEncryptedDnsResolver(requested)
         ? (requested == defaultDnsDirectResolver
               ? yandexDohResolver
               : defaultSecureDnsDirectResolver)
@@ -765,7 +768,9 @@ class AppSettingsController {
   }
 
   AppSettingsChange setDnsProxyPreset(String value) {
-    if (value == 'device') return const AppSettingsChange.none();
+    if (value == 'device' || value == sharedProxyDnsPreset) {
+      return const AppSettingsChange.none();
+    }
     if (dnsProxyPreset == value) {
       return const AppSettingsChange.none();
     }
@@ -783,7 +788,10 @@ class AppSettingsController {
 
   AppSettingsChange setDnsProxyResolver(String value) {
     final requested = normalizeDnsResolverInput(value);
-    if (requested == 'device://network') return const AppSettingsChange.none();
+    if (requested == 'device://network' ||
+        requested == sharedProxyDnsResolver) {
+      return const AppSettingsChange.none();
+    }
     final normalized = dnsSecureOnly && !isEncryptedDnsResolver(requested)
         ? defaultSecureDnsProxyResolver
         : requested;
@@ -1215,6 +1223,7 @@ class AppSettingsController {
   void syncDnsPresetValue({required bool isDirect}) {
     const directPresets = {
       'device': 'device://network',
+      sharedProxyDnsPreset: sharedProxyDnsResolver,
       defaultDnsDirectPreset: defaultDnsDirectResolver,
       'yandex_doh': yandexDohResolver,
       'cloudflare': 'udp://1.1.1.1',
@@ -1246,9 +1255,10 @@ class AppSettingsController {
     if (!dnsSecureOnly) {
       return;
     }
-    if (!isEncryptedDnsResolver(dnsDirectResolver) ||
-        dnsDirectPreset == 'device' ||
-        dnsDirectPreset == 'cloudflare') {
+    if (dnsDirectResolver != sharedProxyDnsResolver &&
+        (!isEncryptedDnsResolver(dnsDirectResolver) ||
+            dnsDirectPreset == 'device' ||
+            dnsDirectPreset == 'cloudflare')) {
       final useYandex = dnsDirectResolver == defaultDnsDirectResolver;
       dnsDirectPreset = useYandex ? 'yandex_doh' : 'cloudflare_dot';
       dnsDirectResolver = useYandex

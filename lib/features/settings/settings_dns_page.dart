@@ -56,9 +56,17 @@ class SettingsDnsPage extends ConsumerWidget {
     final settings = ref.read(appSettingsProvider).controller;
     final l10n = AppLocalizations.of(context);
     final secureOnly = settings.dnsSecureOnly;
-    final allowSystem = direct && !settings.dnsDirectThroughProxy;
+    final allowSystem =
+        direct &&
+        (!settings.dnsDirectThroughProxy ||
+            settings.dnsDirectResolver == sharedProxyDnsResolver);
     final presets = [
       if (direct) ...[
+        _DnsPreset(
+          sharedProxyDnsPreset,
+          l10n.dnsSharedProxyPreset,
+          sharedProxyDnsResolver,
+        ),
         _DnsPreset(
           defaultDnsDirectPreset,
           l10n.dnsYandexPreset,
@@ -92,15 +100,21 @@ class SettingsDnsPage extends ConsumerWidget {
         presets: presets.where(
           (preset) =>
               (allowSystem || preset.id != 'device') &&
-              (!secureOnly || isEncryptedDnsResolver(preset.value)),
+              (!secureOnly ||
+                  preset.id == sharedProxyDnsPreset ||
+                  isEncryptedDnsResolver(preset.value)),
         ),
       ),
     );
     if (result == null || !context.mounted) return;
     final latest = ref.read(appSettingsProvider).controller;
-    if ((latest.dnsSecureOnly && !isEncryptedDnsResolver(result)) ||
+    if ((latest.dnsSecureOnly &&
+            !(direct && result == sharedProxyDnsResolver) &&
+            !isEncryptedDnsResolver(result)) ||
         (result == 'device://network' &&
-            (!direct || latest.dnsDirectThroughProxy))) {
+            (!direct ||
+                (latest.dnsDirectThroughProxy &&
+                    latest.dnsDirectResolver != sharedProxyDnsResolver)))) {
       return;
     }
     final preset = presets.where((item) => item.value == result).firstOrNull;
@@ -108,6 +122,9 @@ class SettingsDnsPage extends ConsumerWidget {
     // Selecting a preset already applies its matching resolver. The address
     // setter repairs previously saved preset/address mismatches as well.
     if (direct) {
+      if (result == 'device://network' && latest.dnsDirectThroughProxy) {
+        commands.setDnsDirectThroughProxy(false);
+      }
       commands.setDnsDirectPreset(preset?.id ?? 'custom');
       commands.setDnsDirectResolver(result);
     } else {
@@ -125,6 +142,8 @@ class SettingsDnsPage extends ConsumerWidget {
     final directIsSystem =
         normalizeDnsResolverInput(settings.dnsDirectResolver) ==
         'device://network';
+    final directUsesProxyDns =
+        settings.dnsDirectResolver == sharedProxyDnsResolver;
     final fakeIpAvailable =
         settings.vpnInboundEnabled &&
         settings.splitRoutingMode == SplitRoutingMode.disabled;
@@ -179,12 +198,16 @@ class SettingsDnsPage extends ConsumerWidget {
                   ),
                   title: Text(l10n.dnsDirectThroughProxyTitle),
                   subtitle: Text(
-                    directIsSystem
+                    directUsesProxyDns
+                        ? l10n.dnsSharedProxyDescription
+                        : directIsSystem
                         ? l10n.dnsSystemProxyUnavailable
                         : l10n.dnsDirectThroughProxySubtitle,
                   ),
-                  value: settings.dnsDirectThroughProxy,
-                  onChanged: directIsSystem && !settings.dnsDirectThroughProxy
+                  value: directUsesProxyDns || settings.dnsDirectThroughProxy,
+                  onChanged:
+                      directUsesProxyDns ||
+                          (directIsSystem && !settings.dnsDirectThroughProxy)
                       ? null
                       : commands.setDnsDirectThroughProxy,
                 ),
@@ -227,7 +250,9 @@ class SettingsDnsPage extends ConsumerWidget {
     final l10n = AppLocalizations.of(context);
     final cs = Theme.of(context).colorScheme;
     final system = normalizeDnsResolverInput(resolver) == 'device://network';
-    final address = system
+    final address = direct && resolver == sharedProxyDnsResolver
+        ? l10n.dnsSharedProxyPreset
+        : system
         ? direct
               ? l10n.dnsPresetDevice
               : l10n.dnsSystemProxyUnavailable
@@ -277,8 +302,9 @@ class _DnsResolverSheet extends StatefulWidget {
 }
 
 class _DnsResolverSheetState extends State<_DnsResolverSheet> {
+  late bool _useSharedProxyDns = widget.resolver == sharedProxyDnsResolver;
   late final _controller = TextEditingController(
-    text: dnsResolverFieldText(widget.resolver),
+    text: _useSharedProxyDns ? '' : dnsResolverFieldText(widget.resolver),
   );
   String? _error;
   bool _showHelp = false;
@@ -290,6 +316,10 @@ class _DnsResolverSheetState extends State<_DnsResolverSheet> {
   }
 
   void _save() {
+    if (_useSharedProxyDns) {
+      Navigator.pop(context, sharedProxyDnsResolver);
+      return;
+    }
     final l10n = AppLocalizations.of(context);
     final value = normalizeDnsResolverInput(_controller.text);
     final uri = Uri.tryParse(value);
@@ -323,7 +353,9 @@ class _DnsResolverSheetState extends State<_DnsResolverSheet> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final theme = Theme.of(context);
-    final selected = normalizeDnsResolverInput(_controller.text);
+    final selected = _useSharedProxyDns
+        ? sharedProxyDnsResolver
+        : normalizeDnsResolverInput(_controller.text);
     return SafeArea(
       top: false,
       child: Padding(
@@ -376,11 +408,16 @@ class _DnsResolverSheetState extends State<_DnsResolverSheet> {
                 autocorrect: false,
                 enableSuggestions: false,
                 inputFormatters: [noNewlineInputFormatter],
-                onChanged: (_) => setState(() => _error = null),
+                onChanged: (_) => setState(() {
+                  _useSharedProxyDns = false;
+                  _error = null;
+                }),
                 onSubmitted: (_) => FocusScope.of(context).unfocus(),
                 decoration: InputDecoration(
                   labelText: l10n.dnsResolverTitle,
-                  hintText: widget.resolverHint,
+                  hintText: _useSharedProxyDns
+                      ? l10n.dnsSharedProxyPreset
+                      : widget.resolverHint,
                   errorText: _error,
                   errorMaxLines: 3,
                 ),
@@ -401,7 +438,10 @@ class _DnsResolverSheetState extends State<_DnsResolverSheet> {
                       ),
                       selected: selected == preset.value,
                       onSelected: (_) => setState(() {
-                        _controller.text = dnsResolverFieldText(preset.value);
+                        _useSharedProxyDns = preset.id == sharedProxyDnsPreset;
+                        _controller.text = _useSharedProxyDns
+                            ? ''
+                            : dnsResolverFieldText(preset.value);
                         _error = null;
                       }),
                     ),

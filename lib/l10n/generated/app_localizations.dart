@@ -3962,8 +3962,20 @@ abstract class AppLocalizations {
   /// No description provided for @dnsDirectThroughProxySubtitle.
   ///
   /// In en, this message translates to:
-  /// **'With a proxy selected, DNS for direct routes goes through it. Website connections stay direct. Regional rules can select a separate DNS server.'**
+  /// **'With a proxy selected, queries to the configured direct DNS server go through it. Websites still connect directly.'**
   String get dnsDirectThroughProxySubtitle;
+
+  /// No description provided for @dnsSharedProxyPreset.
+  ///
+  /// In en, this message translates to:
+  /// **'Same as proxy DNS'**
+  String get dnsSharedProxyPreset;
+
+  /// No description provided for @dnsSharedProxyDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Direct sites use the same DNS server as proxy traffic. The sites themselves still connect directly.'**
+  String get dnsSharedProxyDescription;
 
   /// No description provided for @dnsSystemProxyUnavailable.
   ///

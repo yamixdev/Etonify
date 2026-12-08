@@ -4973,6 +4973,42 @@ void main() {
       );
     });
 
+    test('RU traffic shares proxy DNS without changing its direct route', () {
+      final config = _defaultBuilder(
+        subscription,
+        useRussiaRouteData: true,
+        vpnInboundEnabled: true,
+        experimentalFakeIpEnabled: true,
+        dnsSecureOnly: true,
+        dnsDirectResolver: sharedProxyDnsResolver,
+        dnsProxyResolver: 'udp://1.1.1.1',
+      ).build();
+      final servers = (config['dns'] as Map)['servers'] as List;
+      expect(
+        servers.map((server) => server['tag']),
+        isNot(contains('dns-direct')),
+      );
+      final remote = servers.singleWhere(
+        (server) => server['tag'] == 'dns-remote',
+      );
+      expect(remote['type'], 'https');
+      expect(remote['detour'], 'select');
+      expect(remote['domain_resolver'], 'dns-local');
+      expect(
+        _domainDecision(config, 'dns', 'service.example.ru', {}),
+        'dns-remote',
+      );
+      expect(
+        _domainDecision(config, 'route', 'service.example.ru', {}),
+        'direct',
+      );
+      final direct = (config['outbounds'] as List).singleWhere(
+        (outbound) => outbound['tag'] == 'direct',
+      );
+      expect(direct['domain_resolver'], 'dns-remote');
+      expect((config['route'] as Map)['default_domain_resolver'], 'dns-local');
+    });
+
     test('returns real answers for GeoIP before the FakeIP fallback', () {
       final config = _defaultBuilder(
         subscription,

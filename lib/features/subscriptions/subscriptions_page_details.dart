@@ -117,6 +117,7 @@ class _SubscriptionDetailsPageState extends State<_SubscriptionDetailsPage> {
         );
         return;
       }
+      final isGroup = SubscriptionServerCatalog.isGroup(outbound);
       final summary = AppProxySummary(
         tag: outbound.tag,
         displayName: outbound.name,
@@ -134,16 +135,12 @@ class _SubscriptionDetailsPageState extends State<_SubscriptionDetailsPage> {
         latencyChecking: false,
         latencyUnavailable: false,
         latencyError: null,
-        protocolLabel: [
-          outbound.type.toUpperCase(),
-          if (_securityLabel(outbound) case final security?)
-            security.toUpperCase(),
-        ].join(' · '),
+        protocolLabel: catalog.protocolLabel(outbound),
         endpointLabel: _endpointWithPath(outbound),
+        isGroup: isGroup,
       );
       Map<String, dynamic>? groupConfig;
-      if (SubscriptionServerCatalog.isGroup(outbound) ||
-          outbound.config['detour'] is String) {
+      if (isGroup || outbound.config['detour'] is String) {
         try {
           groupConfig = catalog.exportGroup(tag);
         } on SubscriptionServerExportException {
@@ -153,10 +150,7 @@ class _SubscriptionDetailsPageState extends State<_SubscriptionDetailsPage> {
       await showProxyShareSheet(
         context,
         proxy: summary,
-        outbound:
-            SubscriptionServerCatalog.isGroup(outbound) && groupConfig == null
-            ? null
-            : outbound,
+        outbound: isGroup && groupConfig == null ? null : outbound,
         singboxConfig: groupConfig,
         sourceProfileId: widget.subscriptionId,
         profileActionsOnly: true,
@@ -1107,6 +1101,9 @@ class _SubscriptionDetailsPageState extends State<_SubscriptionDetailsPage> {
                         _OutboundRow(
                           key: ValueKey('subscription_preview_${outbound.tag}'),
                           outbound: outbound,
+                          protocolLabel: _serverCatalog!.protocolLabel(
+                            outbound,
+                          ),
                           memberCount:
                               subscription.showGroupMembers &&
                                   SubscriptionServerCatalog.isGroup(outbound)

@@ -6,6 +6,23 @@ import 'package:meow_client/models/subscription.dart';
 import 'package:meow_client/models/xray_provider_profile.dart';
 
 void main() {
+  test('proxy labels ignore non-string protocol metadata', () {
+    const node = Outbound(
+      tag: 'server',
+      name: 'Server',
+      config: {
+        'type': 'vless',
+        'security': false,
+        'transport': {'type': 42},
+      },
+    );
+    final catalog = SubscriptionServerCatalog(
+      Subscription(id: 'test', name: 'Test', url: '', outbounds: const [node]),
+    );
+
+    expect(catalog.protocolLabel(catalog.roots.single), 'VLESS');
+  });
+
   test('Xray group export drops deleted members without changing routes', () {
     const outbounds = [
       {'tag': 'candidate-a', 'protocol': 'vless'},
@@ -52,6 +69,7 @@ void main() {
     final catalog = SubscriptionServerCatalog(subscription);
     final exported = catalog.exportGroup(group.tag);
     expect(catalog.members(group.tag).map((node) => node.tag), ['available']);
+    expect(catalog.protocolLabel(catalog.node(group.tag)!), 'VLESS');
     expect(exported['outbounds'], [outbounds.first]);
     expect(exported['routing'], routing);
 

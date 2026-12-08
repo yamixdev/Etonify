@@ -359,11 +359,12 @@ class SingboxConfigBuilder {
         : hasProxies
         ? 'select'
         : 'direct';
-    final dnsFinal = trafficRuleUsesDirectDefault
-        ? 'dns-direct'
-        : hasProxies
+    final sharedDirectDns =
+        normalizeDnsResolverInput(dnsDirectResolver) == sharedProxyDnsResolver;
+    final directDnsTag = sharedDirectDns ? 'dns-remote' : 'dns-direct';
+    final dnsFinal = hasProxies && !trafficRuleUsesDirectDefault
         ? 'dns-remote'
-        : 'dns-direct';
+        : directDnsTag;
     final dnsRemoteDetour = hasProxies ? 'select' : 'direct';
     final dnsDirectDetour = dnsDirectThroughProxy && hasProxies
         ? dnsRemoteDetour
@@ -440,7 +441,7 @@ class SingboxConfigBuilder {
       dnsRulesBeforePreset.add({
         field: [rule.value],
         'action': reject ? 'reject' : 'route',
-        if (!reject) 'server': useProxy ? 'dns-remote' : 'dns-direct',
+        if (!reject) 'server': useProxy ? 'dns-remote' : directDnsTag,
       });
     }
 
@@ -468,11 +469,12 @@ class SingboxConfigBuilder {
               value: effectiveDnsProxyResolver,
               detour: dnsRemoteDetour,
             ),
-            _buildDnsServer(
-              tag: 'dns-direct',
-              value: effectiveDnsDirectResolver,
-              detour: dnsDirectDetour,
-            ),
+            if (!sharedDirectDns)
+              _buildDnsServer(
+                tag: directDnsTag,
+                value: effectiveDnsDirectResolver,
+                detour: dnsDirectDetour,
+              ),
             if (fakeIpActive)
               <String, Object>{
                 'type': 'fakeip',
@@ -499,37 +501,37 @@ class SingboxConfigBuilder {
                 {
                   'domain_suffix': _russiaDirectDomainSuffixes,
                   'action': 'route',
-                  'server': 'dns-direct',
+                  'server': directDnsTag,
                 },
               if (russiaCuratedDirectServicesActive)
                 {
                   'rule_set': 'ru-direct-services',
                   'action': 'route',
-                  'server': 'dns-direct',
+                  'server': directDnsTag,
                 },
               if (russiaInsideActive)
                 {
                   'rule_set': 'ru-geosite-ru-available-only-inside',
                   'action': 'route',
-                  'server': 'dns-direct',
+                  'server': directDnsTag,
                 },
               if (russiaDomainsActive)
                 {
                   'rule_set': 'ru-geosite-category-ru',
                   'action': 'route',
-                  'server': 'dns-direct',
+                  'server': directDnsTag,
                 },
               if (aiServicesActive)
                 {
                   'rule_set': 'ai-services',
                   'action': 'route',
-                  'server': hasProxies ? 'dns-remote' : 'dns-direct',
+                  'server': hasProxies ? 'dns-remote' : directDnsTag,
                 },
               if (socialServicesActive)
                 {
                   'rule_set': 'social-services',
                   'action': 'route',
-                  'server': hasProxies ? 'dns-remote' : 'dns-direct',
+                  'server': hasProxies ? 'dns-remote' : directDnsTag,
                 },
               if (fakeIpNeedsGeoIp) ...[
                 {
@@ -618,6 +620,9 @@ class SingboxConfigBuilder {
           {
             'type': 'direct',
             'tag': 'direct',
+            // A domain passed directly by a local SOCKS/HTTP client may
+            // reach this outbound without a previous intercepted DNS query.
+            if (sharedDirectDns && hasProxies) 'domain_resolver': directDnsTag,
             'tcp_fast_open': tcpFastOpenEnabled,
             'tcp_multi_path': tcpMultiPathEnabled,
           },

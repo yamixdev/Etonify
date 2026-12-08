@@ -58,6 +58,7 @@ import 'package:meow_client/app/vpn_notification_latency.dart';
 import 'package:meow_client/core/lowest_proxy_groups.dart';
 import 'package:meow_client/core/outbound_location.dart';
 import 'package:meow_client/core/proxy_group_country.dart';
+import 'package:meow_client/core/proxy_protocol_labels.dart';
 import 'package:meow_client/core/proxy_selection_catalog.dart';
 import 'package:meow_client/core/widgets/app_notice.dart';
 import 'package:meow_client/data/adblock/ad_block_rule_set_service.dart';

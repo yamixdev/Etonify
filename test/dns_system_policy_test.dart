@@ -26,4 +26,25 @@ void main() {
     );
     expect(controller.dnsDirectResolver, defaultSecureDnsDirectResolver);
   });
+
+  test(
+    'shared direct DNS follows secure policy through the proxy resolver',
+    () {
+      final controller = AppSettingsController();
+      controller.setDnsDirectPreset(sharedProxyDnsPreset);
+      controller.setDnsProxyResolver('udp://1.1.1.1');
+      controller.setDnsSecureOnly(true);
+
+      expect(controller.dnsDirectResolver, sharedProxyDnsResolver);
+      expect(controller.dnsProxyResolver, defaultSecureDnsProxyResolver);
+      expect(
+        controller.setDnsProxyPreset(sharedProxyDnsPreset).changed,
+        isFalse,
+      );
+      expect(
+        controller.setDnsProxyResolver(sharedProxyDnsResolver).changed,
+        isFalse,
+      );
+    },
+  );
 }

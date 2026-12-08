@@ -3,7 +3,6 @@ package com.etonify.meow_client
 import android.content.Intent
 import android.os.Looper
 import com.etonify.meow_client.singbox.MeowVpnService
-import com.etonify.meow_client.singbox.RuntimeServiceModeResolver
 import com.etonify.meow_client.singbox.SingboxController
 import java.time.Duration
 import org.junit.Assert.assertEquals
@@ -127,6 +126,7 @@ class QuickTileStopCleanupTest {
 
         runCleanup()
 
+        assertNull(shadowOf(MeowApplication.application).nextStartedService)
         assertNull(MeowApplication.readRuntimeIntent())
         assertNull(MeowApplication.readServiceState())
         val stopped = generateSequence { shadowOf(MeowApplication.application).nextStoppedService }
@@ -135,11 +135,7 @@ class QuickTileStopCleanupTest {
     }
 
     private fun stopFromTile() {
-        ReflectionHelpers.callInstanceMethod<Void>(
-            tile,
-            "stopRuntime",
-            ReflectionHelpers.ClassParameter.from(String::class.java, RuntimeServiceModeResolver.VPN),
-        )
+        ReflectionHelpers.callInstanceMethod<Void>(tile, "stopRuntime")
     }
 
     private fun runCleanup() {

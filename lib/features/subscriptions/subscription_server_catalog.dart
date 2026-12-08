@@ -1,7 +1,8 @@
+import 'package:meow_client/core/proxy_protocol_labels.dart';
+import 'package:meow_client/core/proxy_selection_catalog.dart';
 import 'package:meow_client/data/subscription/outbound_support.dart';
 import 'package:meow_client/data/subscription/parsers/xray_config_parser.dart';
 import 'package:meow_client/data/subscription/subscription_parser.dart';
-import 'package:meow_client/core/proxy_selection_catalog.dart';
 import 'package:meow_client/models/subscription.dart';
 import 'package:meow_client/models/xray_provider_profile.dart';
 
@@ -21,6 +22,7 @@ class SubscriptionServerCatalog {
       _nodes[node.tag] = node;
     }
     for (final group in visible.groups) {
+      _groups[group.tag] = group;
       final direct = group.config['_direct_outbounds'];
       if (direct is Map) {
         for (final entry in direct.entries) {
@@ -147,15 +149,25 @@ class SubscriptionServerCatalog {
   final Subscription _subscription;
 
   final _nodes = <String, Outbound>{};
+  final _groups = <String, SubscriptionGroup>{};
   final _children = <String, List<String>>{};
   final _fallbacks = <String, List<String>>{};
   final _memberCounts = <String, int>{};
+  final _groupProtocols = <String, String>{};
   late final List<Outbound> roots;
 
   static bool isGroup(Outbound node) =>
       node.type == 'urltest' || node.type == 'selector';
 
   Outbound? node(String tag) => _nodes[tag];
+
+  String protocolLabel(Outbound outbound) {
+    if (!isGroup(outbound)) return outboundProtocolLabel(outbound);
+    return _groupProtocols.putIfAbsent(
+      outbound.tag,
+      () => configuredGroupProtocols(outbound.tag, _groups, _nodes),
+    );
+  }
 
   List<Outbound> members(String tag) => [
     for (final child in _children[tag] ?? const <String>[]) ?_nodes[child],

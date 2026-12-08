@@ -748,6 +748,17 @@ void main() {
     expect(state.dnsProxyResolver, 'udp://dns.google:5353');
   });
 
+  test('keeps shared DNS for direct traffic when obsolete RU DNS is saved', () {
+    final state = _TestSettingsStore().mapState(const {
+      'dns_direct_resolver': sharedProxyDnsResolver,
+      'dns_proxy_resolver': sharedProxyDnsResolver,
+      'russia_dns_direct_resolver': '77.88.8.8',
+    });
+    expect(state.dnsDirectPreset, sharedProxyDnsPreset);
+    expect(state.dnsDirectResolver, sharedProxyDnsResolver);
+    expect(state.dnsProxyResolver, defaultSecureDnsProxyResolver);
+  });
+
   test(
     'normalizes split routing packages to a bounded Android package list',
     () {
