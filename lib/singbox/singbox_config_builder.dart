@@ -798,7 +798,14 @@ class SingboxConfigBuilder {
             entry.key.toString(),
   };
 
-  bool _isUsableOutbound(Outbound outbound) {
+  bool _isUsableOutbound(Outbound outbound) =>
+      isUsableOutbound(outbound, capabilities);
+
+  /// Whether this outbound can be included in the config for the current core.
+  static bool isUsableOutbound(
+    Outbound outbound,
+    LibboxCapabilities capabilities,
+  ) {
     if (!isSupportedOutboundConfig(outbound.config)) {
       return false;
     }
@@ -856,8 +863,8 @@ class SingboxConfigBuilder {
   /// Check if the outbound has a valid server address (valid IP or FQDN).
   /// Filters out garbage like `server: "admin"` that can't be resolved
   /// and poisons the entire urltest group.
-  bool _hasValidServer(Map<String, dynamic> config) {
-    final server = _resolveServerAddress(config);
+  static bool _hasValidServer(Map<String, dynamic> config) {
+    final server = outboundServerAddress(config);
     if (server.isEmpty) return false;
     // IPv4/IPv6 literal — always ok
     if (_looksLikeIp(server)) return true;
@@ -865,16 +872,16 @@ class SingboxConfigBuilder {
     return server.contains('.');
   }
 
-  /// Resolve the effective server address from config (same logic as
-  /// _normalizeServerAddress but returns the value instead of mutating).
-  static String _resolveServerAddress(Map<String, dynamic> config) {
-    final current = (config['server'] as String?)?.trim() ?? '';
+  /// Resolve the server address the core uses, including provider fallbacks.
+  static String outboundServerAddress(Map<String, dynamic> config) {
+    final rawServer = config['server'];
+    final current = rawServer is String ? rawServer.trim() : '';
     if (current.isNotEmpty && current != '0.0.0.0') return current;
 
     final tls = config['tls'];
     if (tls is Map) {
-      final sn = (tls['server_name'] as String?)?.trim() ?? '';
-      if (sn.isNotEmpty) return sn;
+      final name = tls['server_name'];
+      if (name is String && name.trim().isNotEmpty) return name.trim();
     }
 
     final transport = config['transport'];
@@ -1617,36 +1624,14 @@ class SingboxConfigBuilder {
   }
 
   static void _normalizeServerAddress(Map<String, dynamic> config) {
-    final currentServer = (config['server'] as String?)?.trim() ?? '';
+    final rawServer = config['server'];
+    final currentServer = rawServer is String ? rawServer.trim() : '';
     if (currentServer.isNotEmpty && currentServer != '0.0.0.0') {
       return;
     }
 
-    final tls = config['tls'];
-    if (tls is Map) {
-      final serverName = (tls['server_name'] as String?)?.trim() ?? '';
-      if (serverName.isNotEmpty) {
-        config['server'] = serverName;
-        return;
-      }
-    }
-
-    final transport = config['transport'];
-    if (transport is Map) {
-      final headers = transport['headers'];
-      if (headers is Map) {
-        final hostHeader = (headers['Host'] ?? headers['host']) as Object?;
-        final host = switch (hostHeader) {
-          final String value => value.trim(),
-          final List<dynamic> values when values.isNotEmpty =>
-            values.first.toString().trim(),
-          _ => '',
-        };
-        if (host.isNotEmpty) {
-          config['server'] = host;
-        }
-      }
-    }
+    final address = outboundServerAddress(config);
+    if (address.isNotEmpty) config['server'] = address;
   }
 
   static void _normalizeStableOutboundSchema(Map<String, dynamic> config) {

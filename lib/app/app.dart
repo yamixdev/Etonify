@@ -180,6 +180,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
   bool _refreshOverdueOnEntryPending = false;
   bool _backgroundSubscriptionSyncInFlight = false;
   bool _backgroundSubscriptionSyncQueued = false;
+  String? _subscriptionReloadDeferredUntilDisconnect;
   bool _backgroundSubscriptionReloadPending = false;
   bool _ownsStore = false;
   bool _ready = false;
@@ -5020,6 +5021,15 @@ class _MeowClientState extends ConsumerState<MeowClient>
         applyRuntime: false,
         resetRuntimeState: true,
       );
+    } else if (_subscriptionReloadDeferredUntilDisconnect == _activeProfileId) {
+      try {
+        await _ensureActiveSubscriptionHydratedForRuntime();
+      } catch (error) {
+        AppLogStore.warning(
+          'subscription refresh',
+          'Deferred reload failed: $error',
+        );
+      }
     }
     if (startAfterStop && mounted) {
       AppLogStore.info(
@@ -6877,6 +6887,30 @@ class _MeowClientState extends ConsumerState<MeowClient>
 
     final nextActiveId = normalized.activeSubscriptionId;
     final activeChanged = nextActiveId != _activeProfileId;
+    final previous = _activeSubscription;
+    final nextMetadata = subscriptions
+        .where((sub) => sub.id == nextActiveId)
+        .firstOrNull;
+    if (applyRuntime &&
+        _connected &&
+        !activeChanged &&
+        previous != null &&
+        previous.outbounds.isNotEmpty &&
+        nextMetadata != null &&
+        (nextMetadata.payloadRevision.isEmpty ||
+            nextMetadata.payloadRevision != previous.payloadRevision)) {
+      await _scheduleActiveSubscriptionHydration(
+        activeSubscriptionId: nextActiveId,
+        selectedProxyTag: normalized.selectedProxyTag,
+        preserveRuntimeState: true,
+        applyRuntime: true,
+        logSkippedRuntimeConfig: logSkippedRuntimeConfig,
+        restartRuntimeOnApply: restartRuntimeOnApply,
+        urlTestAfterApply: urlTestAfterApply,
+        validateBeforePublishing: true,
+      );
+      return;
+    }
     final shouldResetRuntimeState = activeChanged || resetRuntimeState;
     if ((shouldResetRuntimeState || applyRuntime) &&
         _offlineUrlTestSession != null &&
@@ -6977,9 +7011,11 @@ class _MeowClientState extends ConsumerState<MeowClient>
     required bool logSkippedRuntimeConfig,
     bool restartRuntimeOnApply = false,
     bool urlTestAfterApply = false,
+    bool validateBeforePublishing = false,
   }) {
     final generation = _subscriptionCoordinator.beginHydration();
     final exclusionRulesByProfile = _settings.proxyExclusionsByProfile;
+    final selectionGeneration = _proxySelection.generation;
     return (() async {
       final resolved = await _subscriptionCoordinator.resolveSubscriptions(
         activeSubscriptionId: activeSubscriptionId,
@@ -7015,6 +7051,40 @@ class _MeowClientState extends ConsumerState<MeowClient>
               ? _withCurrentProxyPins(subscription)
               : subscription,
       ];
+      if (validateBeforePublishing && _connected && !activeChanged) {
+        final candidate = subscriptions.firstWhere(
+          (sub) => sub.id == previousActiveId,
+        );
+        final rules = _exclusionsFor(candidate);
+        final preview = await _configCoordinator.buildRoutingPreviewConfig(
+          subscriptionOverride: (
+            subscription: rules.runtimeSubscription(candidate),
+            selectedTag: normalized.selectedProxyTag,
+          ),
+        );
+        if (!mounted ||
+            !_subscriptionCoordinator.isHydrationCurrent(generation) ||
+            _activeProfileId != previousActiveId ||
+            selectionGeneration != _proxySelection.generation ||
+            !identical(rules, _exclusionsFor(candidate))) {
+          return;
+        }
+        if (_connected &&
+            (preview.selectorDefaultTag == xrayProfileRejectTag ||
+                preview.startableOutboundCount == 0)) {
+          _subscriptionReloadDeferredUntilDisconnect = previousActiveId;
+          AppLogStore.warning(
+            'subscription refresh',
+            'Updated profile has no usable selected route; '
+                'keeping the active subscription until disconnect',
+          );
+          return;
+        }
+      }
+      if (_subscriptionReloadDeferredUntilDisconnect ==
+          normalized.activeSubscriptionId) {
+        _subscriptionReloadDeferredUntilDisconnect = null;
+      }
       if (shouldResetRuntimeState) {
         _latencyCoordinator.cancel();
       }
@@ -7120,7 +7190,14 @@ class _MeowClientState extends ConsumerState<MeowClient>
 
   Future<bool> _hydrateActiveSubscriptionForUse(int generation) async {
     final activeSubscription = _activeSubscription;
-    if (activeSubscription == null || activeSubscription.outbounds.isNotEmpty) {
+    if (activeSubscription == null) {
+      return true;
+    }
+    final loadDeferredReload =
+        !_connected &&
+        !_runtimeIntent.explicitStopInProgress &&
+        _subscriptionReloadDeferredUntilDisconnect == activeSubscription.id;
+    if (activeSubscription.outbounds.isNotEmpty && !loadDeferredReload) {
       return true;
     }
     final hydrateStopwatch = Stopwatch()..start();
@@ -7148,6 +7225,10 @@ class _MeowClientState extends ConsumerState<MeowClient>
     }
     if (_activeProfileId != activeSubscription.id) {
       return false;
+    }
+    if (loadDeferredReload) {
+      if (_connected || _runtimeIntent.explicitStopInProgress) return false;
+      _subscriptionReloadDeferredUntilDisconnect = null;
     }
     setState(() {
       _subscriptions = _replaceSubscription(
@@ -7457,6 +7538,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
           networkServerSettingsPage: Platform.isAndroid
               ? (_) => SettingsNetworkServersPage(
                   loadProfile: _loadNetworkServerProfile,
+                  capabilities: _latencyCoordinator.capabilities,
                 )
               : null,
           showQuickSettingsTileAction: Platform.isAndroid,

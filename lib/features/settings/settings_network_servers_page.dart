@@ -4,19 +4,25 @@ import 'package:meow_client/core/outbound_location.dart';
 import 'package:meow_client/core/proxy_group_country.dart';
 import 'package:meow_client/core/proxy_selection_catalog.dart';
 import 'package:meow_client/data/subscription/location_aliases.dart';
-import 'package:meow_client/data/subscription/outbound_support.dart';
 import 'package:meow_client/data/subscription/subscription_store.dart';
 import 'package:meow_client/features/settings/settings_ui.dart';
 import 'package:meow_client/l10n/generated/app_localizations.dart';
 import 'package:meow_client/models/subscription.dart';
 import 'package:meow_client/platform/network_server_settings.dart';
+import 'package:meow_client/singbox/libbox_capabilities.dart';
+import 'package:meow_client/singbox/singbox_config_builder.dart';
 import 'package:meow_client/widgets/country_flag_badge.dart';
 import 'package:meow_client/widgets/progressive_blur_scaffold.dart';
 
 class SettingsNetworkServersPage extends StatefulWidget {
-  const SettingsNetworkServersPage({super.key, required this.loadProfile});
+  const SettingsNetworkServersPage({
+    super.key,
+    required this.loadProfile,
+    this.capabilities = LibboxCapabilities.bundledLegacy,
+  });
 
   final Future<Subscription?> Function() loadProfile;
+  final LibboxCapabilities capabilities;
 
   @override
   State<SettingsNetworkServersPage> createState() =>
@@ -43,11 +49,24 @@ class _SettingsNetworkServersPageState
       final profile = await widget.loadProfile();
       final settings = await NetworkServerSettings.read(profile?.id ?? '');
       if (!mounted) return;
-      final servers = profile == null
-          ? const <_NetworkServerChoice>[]
-          : _choices(profile);
+      final markAllServersRussia = profile?.markAllServersRussia ?? false;
+      final visible = filterProxyDependencies([
+        for (final node in profile?.outbounds ?? const <Outbound>[])
+          if (!node.info.deleted &&
+              SingboxConfigBuilder.isUsableOutbound(node, widget.capabilities))
+            node,
+      ], profile?.groups ?? const []);
+      final servers = _choices(
+        visible.outbounds,
+        visible.groups,
+        markAllServersRussia: markAllServersRussia,
+      );
       final aliases = proxySelectionAliases(profile?.groups ?? const []);
-      final visibleByTag = {for (final server in servers) server.tag: server};
+      final visibleByTag = {
+        for (final server in servers)
+          for (final member in server.members) member.tag: member,
+        for (final server in servers) server.tag: server,
+      };
       setState(() {
         _profileId = profile?.id ?? '';
         _profileName = profile?.name ?? '';
@@ -55,17 +74,16 @@ class _SettingsNetworkServersPageState
         _serversByTag = {
           // Existing settings can still point at an individually selected
           // member of a group.
-          if (profile != null)
-            for (final node in profile.outbounds)
-              if ((settings.configured.containsValue(node.tag) ||
-                      settings.remembered.containsValue(node.tag)) &&
-                  isConcreteSubscriptionServer(node) &&
-                  node.config['_excluded_by_user'] != true)
-                node.tag: _NetworkServerChoice.forOutbound(
-                  node,
-                  profile.markAllServersRussia,
-                ),
-          for (final server in servers) server.tag: server,
+          for (final node in visible.outbounds)
+            if ((settings.configured.containsValue(node.tag) ||
+                    settings.remembered.containsValue(node.tag)) &&
+                isConcreteSubscriptionServer(node) &&
+                node.config['_excluded_by_user'] != true)
+              node.tag: _NetworkServerChoice.forOutbound(
+                node,
+                markAllServersRussia,
+              ),
+          ...visibleByTag,
           for (final entry in aliases.entries)
             if (!visibleByTag.containsKey(entry.key))
               entry.key: ?visibleByTag[entry.value],
@@ -110,12 +128,13 @@ class _SettingsNetworkServersPageState
       };
 
   Future<void> _pick(ServerNetwork network) async {
+    final configured = _settings?.configured[network] ?? '';
     final result = await Navigator.of(context).push<String>(
       MaterialPageRoute(
         builder: (context) => _NetworkServerPicker(
           title: _networkName(AppLocalizations.of(context), network),
           servers: _servers,
-          selected: _serversByTag[_settings?.configured[network]]?.tag ?? '',
+          selected: _serversByTag[configured]?.tag ?? configured,
         ),
       ),
     );
@@ -264,13 +283,13 @@ class _SettingsNetworkServersPageState
 }
 
 class _NetworkServerChoice {
-  const _NetworkServerChoice({
+  _NetworkServerChoice({
     required this.tag,
     required this.name,
     required this.type,
     required this.country,
     this.address = '',
-    this.memberCount,
+    this.members = const [],
   });
 
   factory _NetworkServerChoice.forOutbound(
@@ -288,7 +307,7 @@ class _NetworkServerChoice {
       country: country.isEmpty
           ? SubscriptionStore.inferCountryCodeFromName(node.name) ?? ''
           : country,
-      address: node.server,
+      address: SingboxConfigBuilder.outboundServerAddress(node.config),
     );
   }
 
@@ -297,66 +316,65 @@ class _NetworkServerChoice {
   final String type;
   final String country;
   final String address;
-  final int? memberCount;
+  final List<_NetworkServerChoice> members;
+  late final String searchText = '$name $type $address $country'.toLowerCase();
 
-  String detail(AppLocalizations l10n) {
-    final count = memberCount;
-    if (count == null) return type.toUpperCase();
+  String detail(AppLocalizations l10n, {required bool showAddress}) {
+    if (members.isEmpty) {
+      final protocol = type.toUpperCase();
+      return showAddress && address.isNotEmpty
+          ? '$protocol · $address'
+          : protocol;
+    }
     final mode = type == 'selector'
         ? l10n.subscriptionGroupSelector
         : l10n.subscriptionGroupAutomatic;
-    return '$mode · ${l10n.outboundsCount(count)}';
+    return '$mode · ${l10n.outboundsCount(members.length)}';
   }
 }
 
-List<_NetworkServerChoice> _choices(Subscription profile) {
+List<_NetworkServerChoice> _choices(
+  List<Outbound> outbounds,
+  List<SubscriptionGroup> groups, {
+  required bool markAllServersRussia,
+}) {
   final excluded = {
-    for (final node in profile.outbounds)
+    for (final node in outbounds)
       if (node.config['_excluded_by_user'] == true) node.tag,
   };
-  final visible = filterProxyDependencies(
-    profile.outbounds
-        .where((node) => isSupportedOutboundConfig(node.config))
-        .toList(growable: false),
-    profile.groups,
-  );
-  final concrete = concreteSubscriptionServerTags(
-    visible.outbounds,
-    visible.groups,
-  );
-  final catalog = ProxySelectionCatalog(visible.outbounds, visible.groups);
-  final countries = buildProxyGroupCountryCatalog(
-    visible.outbounds,
-    visible.groups,
-  );
+  final concrete = concreteSubscriptionServerTags(outbounds, groups);
+  final catalog = ProxySelectionCatalog(outbounds, groups);
+  final selectable = <String, _NetworkServerChoice>{
+    for (final node in outbounds)
+      if (concrete.contains(node.tag) &&
+          !excluded.contains(node.tag) &&
+          catalog.manualSelectionTags.contains(node.tag))
+        node.tag: _NetworkServerChoice.forOutbound(node, markAllServersRussia),
+  };
+  final countries = buildProxyGroupCountryCatalog(outbounds, groups);
   final choices = <String, _NetworkServerChoice>{};
   final groupedTags = <String>{};
   for (final group in catalog.groups) {
-    final members = group.outboundTags
-        .where((tag) => concrete.contains(tag) && !excluded.contains(tag))
-        .toSet();
+    final members = [
+      for (final tag in group.outboundTags.toSet()) ?selectable[tag],
+    ];
     if (members.isEmpty) continue;
-    groupedTags.addAll(members);
+    groupedTags.addAll(members.map((member) => member.tag));
     groupedTags.addAll(group.fallbackOutboundTags);
     final country = countries[group.tag] ?? '';
     choices[group.tag] = _NetworkServerChoice(
       tag: group.tag,
       name: group.name,
       type: group.type,
-      country: profile.markAllServersRussia ? 'RU' : country,
-      memberCount: members.length,
+      country: markAllServersRussia ? 'RU' : country,
+      members: members,
     );
   }
   for (final node in catalog.standaloneOutbounds) {
-    if (!concrete.contains(node.tag) ||
-        excluded.contains(node.tag) ||
-        groupedTags.contains(node.tag)) {
-      continue;
+    if (groupedTags.contains(node.tag)) continue;
+    if (selectable[node.tag] case final server?) {
+      choices[node.tag] = server;
     }
-    choices[node.tag] = _NetworkServerChoice.forOutbound(
-      node,
-      profile.markAllServersRussia,
-    );
   }
   return [for (final tag in catalog.candidateTags) ?choices[tag]];
 }
@@ -376,14 +394,22 @@ class _NetworkServerPicker extends StatefulWidget {
   State<_NetworkServerPicker> createState() => _NetworkServerPickerState();
 }
 
+typedef _NetworkServerRadioValue = ({String tag, String? groupTag});
+
 class _NetworkServerPickerState extends State<_NetworkServerPicker> {
   final _search = TextEditingController();
-  late final _searchIndex = [
-    for (final server in widget.servers)
-      '${server.name} ${server.type} ${server.address} ${server.country}'
-          .toLowerCase(),
-  ];
-  late List<_NetworkServerChoice> _visible = widget.servers;
+  late final _expandedGroups = <String>{
+    if (!widget.servers.any((server) => server.tag == widget.selected))
+      ?widget.servers
+          .where(
+            (server) =>
+                server.members.any((member) => member.tag == widget.selected),
+          )
+          .firstOrNull
+          ?.tag,
+  };
+  final _searchExpansion = <String, bool>{};
+  String _query = '';
 
   @override
   void dispose() {
@@ -393,23 +419,78 @@ class _NetworkServerPickerState extends State<_NetworkServerPicker> {
 
   void _filter(String value) {
     final query = value.trim().toLowerCase();
-    final country = kLocationAliases[query];
     setState(() {
-      _visible = query.isEmpty
-          ? widget.servers
-          : [
-              for (var index = 0; index < _searchIndex.length; index++)
-                if (_searchIndex[index].contains(query) ||
-                    widget.servers[index].country == country)
-                  widget.servers[index],
-            ];
+      if (query != _query) _searchExpansion.clear();
+      _query = query;
     });
+  }
+
+  void _toggleGroup(String tag, bool expanded) {
+    setState(() {
+      if (_query.isNotEmpty) {
+        _searchExpansion[tag] = !expanded;
+      } else if (expanded) {
+        _expandedGroups.remove(tag);
+      } else {
+        _expandedGroups.add(tag);
+      }
+    });
+  }
+
+  Iterable<
+    ({
+      _NetworkServerChoice server,
+      _NetworkServerRadioValue value,
+      bool expanded,
+    })
+  >
+  _visibleRows() sync* {
+    final searching = _query.isNotEmpty;
+    final country = kLocationAliases[_query];
+    bool matches(_NetworkServerChoice server) =>
+        server.searchText.contains(_query) || server.country == country;
+
+    for (final server in widget.servers) {
+      final matchesServer = !searching || matches(server);
+      final matchingMembers = searching
+          ? server.members.where(matches).toList()
+          : const <_NetworkServerChoice>[];
+      if (!matchesServer && matchingMembers.isEmpty) continue;
+
+      final expanded =
+          _searchExpansion[server.tag] ??
+          (_expandedGroups.contains(server.tag) || matchingMembers.isNotEmpty);
+      yield (
+        server: server,
+        value: (tag: server.tag, groupTag: null),
+        expanded: expanded,
+      );
+      if (!expanded) continue;
+      for (final member in matchesServer ? server.members : matchingMembers) {
+        yield (
+          server: member,
+          value: (tag: member.tag, groupTag: server.tag),
+          expanded: false,
+        );
+      }
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    final materialL10n = MaterialLocalizations.of(context);
     final navigator = Navigator.of(context);
+    final rows = _visibleRows().toList();
+    const keepCurrent = (tag: '', groupTag: null);
+    // A server can be a member of several groups. Only one visible copy
+    // participates in RadioGroup as the selected row.
+    final selected = widget.selected.isEmpty
+        ? keepCurrent
+        : rows
+              .where((row) => row.value.tag == widget.selected)
+              .firstOrNull
+              ?.value;
     return ProgressiveBlurScaffold(
       appBar: AppBar(title: Text(widget.title)),
       body: Column(
@@ -444,9 +525,11 @@ class _NetworkServerPickerState extends State<_NetworkServerPicker> {
           Expanded(
             child: Material(
               type: MaterialType.transparency,
-              child: RadioGroup<String>(
-                groupValue: widget.selected,
-                onChanged: (tag) => navigator.pop(tag),
+              child: RadioGroup<_NetworkServerRadioValue>(
+                groupValue: selected,
+                onChanged: (value) {
+                  if (value != null) navigator.pop(value.tag);
+                },
                 child: ListView.builder(
                   padding: EdgeInsets.fromLTRB(
                     16,
@@ -456,24 +539,34 @@ class _NetworkServerPickerState extends State<_NetworkServerPicker> {
                   ),
                   keyboardDismissBehavior:
                       ScrollViewKeyboardDismissBehavior.onDrag,
-                  itemCount: _visible.isEmpty ? 2 : _visible.length + 1,
+                  itemCount: rows.isEmpty ? 2 : rows.length + 1,
                   itemBuilder: (context, index) {
                     if (index == 0) {
                       return ListTile(
                         dense: true,
-                        leading: const Radio<String>(value: ''),
+                        selected: selected == keepCurrent,
+                        leading: const Radio<_NetworkServerRadioValue>(
+                          value: keepCurrent,
+                        ),
                         title: Text(l10n.networkServersKeepCurrent),
                         onTap: () => navigator.pop(''),
                       );
                     }
-                    if (_visible.isEmpty) {
+                    if (rows.isEmpty) {
                       return ListTile(
                         title: Text(l10n.subscriptionNoServersFound),
                       );
                     }
-                    final server = _visible[index - 1];
+                    final (:server, :value, :expanded) = rows[index - 1];
+                    final isMember = value.groupTag != null;
+                    final radio = Radio<_NetworkServerRadioValue>(value: value);
                     return ListTile(
+                      key: ValueKey(value),
                       dense: true,
+                      selected: value == selected,
+                      contentPadding: isMember
+                          ? const EdgeInsetsDirectional.only(start: 36, end: 16)
+                          : null,
                       leading: CountryFlagBadge(
                         countryCode: server.country,
                         size: 36,
@@ -483,8 +576,37 @@ class _NetworkServerPickerState extends State<_NetworkServerPicker> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
-                      subtitle: Text(server.detail(l10n)),
-                      trailing: Radio<String>(value: server.tag),
+                      subtitle: Text(
+                        server.detail(l10n, showAddress: isMember),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      trailing: server.members.isEmpty
+                          ? radio
+                          : Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Semantics(
+                                  expanded: expanded,
+                                  child: IconButton(
+                                    key: ValueKey(
+                                      'network-server-members-${server.tag}',
+                                    ),
+                                    tooltip: expanded
+                                        ? materialL10n.expandedIconTapHint
+                                        : l10n.proxyOpenGroup(server.name),
+                                    onPressed: () =>
+                                        _toggleGroup(server.tag, expanded),
+                                    icon: Icon(
+                                      expanded
+                                          ? Icons.expand_less
+                                          : Icons.expand_more,
+                                    ),
+                                  ),
+                                ),
+                                radio,
+                              ],
+                            ),
                       onTap: () => navigator.pop(server.tag),
                     );
                   },

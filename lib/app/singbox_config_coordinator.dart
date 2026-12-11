@@ -853,10 +853,15 @@ class SingboxConfigCoordinator {
     }
   }
 
-  Future<SingboxConfigBuildResult> buildRoutingPreviewConfig() async {
+  Future<SingboxConfigBuildResult> buildRoutingPreviewConfig({
+    ({Subscription subscription, String selectedTag})? subscriptionOverride,
+  }) async {
     await _ensureConfigDataReady?.call();
     return buildSingboxConfigInBackground(
-      _currentSingboxConfigBuildInput(returnConfig: true),
+      _currentSingboxConfigBuildInput(
+        returnConfig: true,
+        subscriptionOverride: subscriptionOverride,
+      ),
     );
   }
 
@@ -1436,13 +1441,16 @@ class SingboxConfigCoordinator {
     LibboxCapabilities? capabilitiesOverride,
     bool probeOnly = false,
     Iterable<String> additionalExcludedOutboundTags = const [],
+    ({Subscription subscription, String selectedTag})? subscriptionOverride,
   }) {
     final snapshot = _readSnapshot();
     return SingboxConfigBuildInput(
-      activeSubscription: snapshot.activeSubscription,
+      activeSubscription:
+          subscriptionOverride?.subscription ?? snapshot.activeSubscription,
       includeAndroidProfileId:
           Platform.isAndroid && !probeOnly && snapshot.vpnInboundEnabled,
-      selectedProxyTag: snapshot.selectedProxyTag,
+      selectedProxyTag:
+          subscriptionOverride?.selectedTag ?? snapshot.selectedProxyTag,
       excludedOutboundTags: {
         ...snapshot.excludedOutboundTags,
         ...additionalExcludedOutboundTags,
@@ -1495,7 +1503,9 @@ class SingboxConfigCoordinator {
       interruptExistingConnections: snapshot.interruptExistingConnections,
       urlTestStrictTolerance: snapshot.urlTestStrictTolerance,
       experimentalFakeIpEnabled: snapshot.experimentalFakeIpEnabled,
-      markAllServersRussia: snapshot.markAllServersRussia,
+      markAllServersRussia:
+          subscriptionOverride?.subscription.markAllServersRussia ??
+          snapshot.markAllServersRussia,
       capabilities: capabilitiesOverride ?? snapshot.capabilities,
       coreSettings: snapshot.coreSettings,
       outputConfigPath: outputConfigPath,

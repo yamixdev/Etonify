@@ -8,12 +8,18 @@ import 'package:meow_client/singbox/singbox_api.g.dart';
 import 'package:meow_client/widgets/country_flag_badge.dart';
 
 void main() {
-  testWidgets('saves a mobile choice separately from Wi-Fi and memory', (
+  testWidgets('saves group and member choices independently for each network', (
     tester,
   ) async {
+    tester.view.physicalSize = const Size(393, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    String? mobile;
+    String? wifi = 'wifi-proxy';
+    String? mobile = 'invalid-member';
     final writes = <(String, Object?)>[];
     var enabled = false;
     var remember = false;
@@ -32,7 +38,7 @@ void main() {
             enabled: enabled,
             remember: remember,
             wifiExceptionsEnabled: wifiExceptionsEnabled,
-            configuredWifi: 'wifi-proxy',
+            configuredWifi: wifi,
             configuredMobile: mobile,
           ),
         ];
@@ -54,9 +60,15 @@ void main() {
       writes.add(('wifiExceptions', wifiExceptionsEnabled));
     });
     mock('setConfigured', (arguments) {
-      expect(arguments[1], NetworkServerKind.mobile);
-      mobile = arguments[2] as String?;
-      writes.add(('mobile', mobile));
+      final tag = arguments[2] as String?;
+      switch (arguments[1]! as NetworkServerKind) {
+        case NetworkServerKind.wifi:
+          wifi = tag;
+          writes.add(('wifi', tag));
+        case NetworkServerKind.mobile:
+          mobile = tag;
+          writes.add(('mobile', tag));
+      }
     });
 
     await tester.pumpWidget(
@@ -78,6 +90,7 @@ void main() {
                   'outbounds': [
                     'wifi-proxy',
                     'travel-group',
+                    'backup-group',
                     'mobile-proxy',
                     'solo',
                   ],
@@ -86,7 +99,19 @@ void main() {
               SubscriptionGroup(
                 tag: 'travel-group',
                 name: 'LTE - Sweden',
-                outboundTags: ['mobile-proxy', 'extra'],
+                outboundTags: [
+                  'mobile-proxy',
+                  'extra',
+                  'excluded',
+                  'unsupported',
+                  'invalid-member',
+                  'incompatible-member',
+                ],
+              ),
+              SubscriptionGroup(
+                tag: 'backup-group',
+                name: 'Backup pool',
+                outboundTags: ['extra'],
               ),
             ],
             outbounds: [
@@ -103,7 +128,39 @@ void main() {
               Outbound(
                 tag: 'extra',
                 name: 'Provider node B',
-                config: {'type': 'trojan', 'server': 'other.test'},
+                config: {
+                  'type': 'trojan',
+                  'server': '0.0.0.0',
+                  'tls': {'server_name': 'other.test'},
+                },
+              ),
+              Outbound(
+                tag: 'excluded',
+                name: 'Excluded member',
+                config: {
+                  'type': 'vless',
+                  'server': 'excluded.test',
+                  '_excluded_by_user': true,
+                },
+              ),
+              Outbound(
+                tag: 'unsupported',
+                name: 'Unsupported member',
+                config: {'type': 'wireguard', 'server': 'unsupported.test'},
+              ),
+              Outbound(
+                tag: 'invalid-member',
+                name: 'Invalid address member',
+                config: {'type': 'trojan', 'server': 'admin'},
+              ),
+              Outbound(
+                tag: 'incompatible-member',
+                name: 'Incompatible member',
+                config: {
+                  'type': 'vless',
+                  'server': 'fragment.test',
+                  'xray_fragment': <String, dynamic>{},
+                },
               ),
               Outbound(
                 tag: 'solo',
@@ -116,6 +173,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    expect(find.text('Server unavailable'), findsOneWidget);
 
     final wifiExceptions = find.widgetWithText(
       SwitchListTile,
@@ -132,6 +190,14 @@ void main() {
     );
     await tester.tap(find.byKey(const ValueKey('network-servers-mobile')));
     await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<ListTile>(
+            find.widgetWithText(ListTile, 'Keep current server'),
+          )
+          .selected,
+      isFalse,
+    );
     expect(find.text('cand-07'), findsNothing);
     expect(find.text('Provider node B'), findsNothing);
     expect(find.text('cand-99'), findsOneWidget);
@@ -166,5 +232,85 @@ void main() {
     expect(writes.last, ('mobile', null));
     expect(find.text('Home server'), findsOneWidget);
     expect(find.text('LTE - Sweden'), findsNothing);
+
+    final mobileTile = find.byKey(const ValueKey('network-servers-mobile'));
+    final wifiTile = find.byKey(const ValueKey('network-servers-wifi'));
+    final members = find.byKey(
+      const ValueKey('network-server-members-travel-group'),
+    );
+    final writeCountBeforeExpansion = writes.length;
+    await tester.tap(mobileTile);
+    await tester.pumpAndSettle();
+    await tester.tap(members);
+    await tester.pumpAndSettle();
+    expect(find.text('cand-07'), findsOneWidget);
+    expect(find.text('Provider node B'), findsOneWidget);
+    expect(find.text('TROJAN · other.test'), findsOneWidget);
+    expect(find.text('Excluded member'), findsNothing);
+    expect(find.text('Unsupported member'), findsNothing);
+    expect(find.text('Invalid address member'), findsNothing);
+    expect(find.text('Incompatible member'), findsNothing);
+    expect(writes, hasLength(writeCountBeforeExpansion));
+
+    await tester.tap(members);
+    await tester.pumpAndSettle();
+    expect(find.text('Provider node B'), findsNothing);
+    await tester.enterText(find.byType(TextField), 'other.test');
+    await tester.pumpAndSettle();
+    expect(find.text('LTE - Sweden'), findsOneWidget);
+    expect(find.text('Backup pool'), findsOneWidget);
+    expect(find.text('cand-07'), findsNothing);
+    expect(find.text('Provider node B'), findsNWidgets(2));
+    await tester.tap(find.text('Provider node B').first);
+    await tester.pumpAndSettle();
+    expect(writes.last, ('mobile', 'extra'));
+    expect(
+      find.descendant(of: mobileTile, matching: find.text('Provider node B')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: wifiTile, matching: find.text('Home server')),
+      findsOneWidget,
+    );
+
+    await tester.tap(wifiTile);
+    await tester.pumpAndSettle();
+    await tester.tap(members);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('cand-07'));
+    await tester.pumpAndSettle();
+    expect(writes.last, ('wifi', 'mobile-proxy'));
+    expect(
+      find.descendant(of: mobileTile, matching: find.text('Provider node B')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: wifiTile, matching: find.text('cand-07')),
+      findsOneWidget,
+    );
+
+    await tester.tap(wifiTile);
+    await tester.pumpAndSettle();
+    expect(find.text('cand-07'), findsOneWidget);
+    final selectedMember = tester.widget<ListTile>(
+      find.widgetWithText(ListTile, 'cand-07'),
+    );
+    expect(selectedMember.selected, isTrue);
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(mobileTile);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'other.test');
+    await tester.pumpAndSettle();
+    expect(find.text('Provider node B'), findsNWidgets(2));
+    expect(
+      tester
+          .widgetList<ListTile>(
+            find.widgetWithText(ListTile, 'Provider node B'),
+          )
+          .where((tile) => tile.selected),
+      hasLength(1),
+    );
   });
 }

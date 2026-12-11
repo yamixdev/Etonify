@@ -267,6 +267,148 @@ void main() {
     }
   });
 
+  testWidgets('a rejected subscription update keeps the live server catalog', (
+    tester,
+  ) async {
+    Future<void> pumpUntil(bool Function() condition) async {
+      for (var attempt = 0; attempt < 30 && !condition(); attempt++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 35)),
+        );
+        await tester.pump(const Duration(milliseconds: 250));
+      }
+      expect(condition(), isTrue);
+    }
+
+    runtime.configPath = '${directory.path}/runtime-config.json';
+    AppLogStore.clear();
+    final state = AppSettingsController()
+        .toState(
+          onboardingCompleted: true,
+          acceptedLegalVersion: '0.2.1',
+          acceptedLegalAtMillis: 1,
+          activeProfileId: _subscription.id,
+          selectedProxyTag: 'test',
+        )
+        .copyWith(
+          localeCode: 'en',
+          autoConnectOnLaunch: false,
+          autoCheckServers: false,
+          autoCheckNoticeAcknowledged: true,
+          hwidDefaultNoticeShown: true,
+          homeNavigationMode: HomeNavigationMode.tabs,
+        );
+    final container = ProviderContainer(
+      overrides: [singboxRuntimeProvider.overrideWithValue(runtime)],
+    );
+    addTearDown(container.dispose);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MeowClient(store: MemoryAppSettingsStore(state)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final liveProfile = (await tester.runAsync(
+      () => SubscriptionStore.get(_subscription.id),
+    ))!;
+    container
+        .read(subscriptionCatalogProvider.notifier)
+        .replace(
+          subscriptions: [liveProfile],
+          activeProfileId: liveProfile.id,
+          selectedProxyTag: 'test',
+        );
+    runtime.stateRevision++;
+    runtime.controller.add({'type': 'state', ...runtime.snapshot()});
+    await tester.pumpAndSettle();
+    tester.widget<HomePage>(find.byType(HomePage)).actions.openProxies!();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    final reload = tester
+        .widget<ProxiesPage>(find.byType(ProxiesPage))
+        .onLocalListChanged!;
+
+    await tester.runAsync(
+      () => SubscriptionStore.save(
+        liveProfile.copyWith(
+          selectedProxyTag: 'provider',
+          outbounds: const [
+            Outbound(
+              tag: 'new-server',
+              name: 'Updated server',
+              config: {
+                'type': 'socks',
+                'server': '192.0.2.2',
+                'server_port': 1080,
+              },
+            ),
+          ],
+          groups: const [
+            SubscriptionGroup(
+              tag: 'provider',
+              name: 'Updated provider route',
+              outboundTags: ['new-server'],
+              config: {
+                xrayProfileKey: true,
+                xrayProfileUnsupportedKey: 'unsupported Xray loopback fallback',
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+    reload(liveProfile.id);
+    bool refreshRejected() => AppLogStore.entries.value.any(
+      (entry) =>
+          entry.message.contains('No usable provider route') ||
+          entry.message.contains(
+            'keeping the active subscription until disconnect',
+          ),
+    );
+    await pumpUntil(refreshRejected);
+    final catalog = container.read(subscriptionCatalogProvider);
+    expect(catalog.activeSubscription!.outbounds.map((node) => node.tag), [
+      'test',
+    ]);
+    expect(catalog.selectedProxyTag, 'test');
+    expect(runtime.stopCalls, 0);
+    expect(runtime.startCalls, 0);
+    expect(
+      SubscriptionStore.getMetadata(liveProfile.id)!.selectedProxyTag,
+      'provider',
+    );
+
+    tester
+        .widget<HomePage>(find.byType(HomePage, skipOffstage: false))
+        .onToggleConnection();
+    await pumpUntil(
+      () =>
+          container
+              .read(subscriptionCatalogProvider)
+              .activeSubscription
+              ?.outbounds
+              .firstOrNull
+              ?.tag ==
+          'new-server',
+    );
+    expect(runtime.running, isFalse);
+    expect(
+      container
+          .read(subscriptionCatalogProvider)
+          .activeSubscription!
+          .outbounds
+          .single
+          .tag,
+      'new-server',
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 16));
+    var storageClosed = false;
+    unawaited(SubscriptionStore.close().then((_) => storageClosed = true));
+    await pumpUntil(() => storageClosed);
+  });
+
   testWidgets('a stale pin request shows a notice instead of throwing', (
     tester,
   ) async {
