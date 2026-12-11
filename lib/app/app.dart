@@ -2736,6 +2736,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
       onRuntimeLifecycleTimeout: _handleRuntimeLifecycleTimeout,
       cacheStartedBuild: _cacheLastStartedBuild,
       syncRuntimeState: _syncRuntimeState,
+      readRuntimeStatus: _singboxRuntime.status,
       readConfigPath: _singboxRuntime.getConfigPath,
       refreshCapabilities: _refreshCoreCapabilities,
       allowRuntimeApply: () => !_splitRoutingResetSession.pending,
@@ -7042,6 +7043,10 @@ class _MeowClientState extends ConsumerState<MeowClient>
       final previousActiveId = _activeProfileId;
       final previousSelectedTag = _selectedProxyTag;
       final activeChanged = normalized.activeSubscriptionId != previousActiveId;
+      final previousLiveSubscription =
+          validateBeforePublishing && _connected && !activeChanged
+          ? _activeSubscription
+          : null;
       final shouldResetRuntimeState = activeChanged || !preserveRuntimeState;
       final preserveLatencyDuringReload =
           !preserveRuntimeState && !activeChanged && _connected;
@@ -7051,7 +7056,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
               ? _withCurrentProxyPins(subscription)
               : subscription,
       ];
-      if (validateBeforePublishing && _connected && !activeChanged) {
+      if (previousLiveSubscription != null) {
         final candidate = subscriptions.firstWhere(
           (sub) => sub.id == previousActiveId,
         );
@@ -7139,11 +7144,49 @@ class _MeowClientState extends ConsumerState<MeowClient>
         _scheduleActiveOutboundIpRefresh();
       }
       if (applyRuntime) {
-        await _configCoordinator.emitCurrentConfigLogAsync(
+        final publishedSubscription = _activeSubscription;
+        final result = await _configCoordinator.emitCurrentConfigLogAsync(
           'subscriptions reloaded',
           restartRuntime: restartRuntimeOnApply,
         );
-        if (urlTestAfterApply && mounted && _connected) {
+        if (!mounted) return;
+        final active = _activeSubscription;
+        if (previousLiveSubscription != null &&
+            result.status == SingboxConfigApplyStatus.failed &&
+            _configCoordinator.isCurrentApplyResult(result) &&
+            _connected &&
+            selectionGeneration == _proxySelection.generation &&
+            active != null &&
+            active.id == previousActiveId &&
+            publishedSubscription != null &&
+            (identical(active, publishedSubscription) ||
+                (active.payloadRevision.isNotEmpty &&
+                    active.payloadRevision ==
+                        publishedSubscription.payloadRevision))) {
+          _subscriptionReloadDeferredUntilDisconnect = previousActiveId;
+          _runtimeOperations.synchronizeSelection(previousSelectedTag);
+          setState(() {
+            ref
+                .read(subscriptionCatalogProvider.notifier)
+                .replace(
+                  subscriptions: _replaceSubscription(
+                    _withCurrentProxyPins(previousLiveSubscription),
+                  ),
+                  activeProfileId: previousActiveId,
+                  selectedProxyTag: previousSelectedTag,
+                );
+            _rebuildDerivedCaches();
+          });
+          _resetActiveProxyIpState(rebuild: false);
+          unawaited(_syncQuickSettingsTileLabel());
+          _scheduleActiveOutboundIpRefresh();
+          AppLogStore.warning(
+            'subscription refresh',
+            'Live config failed to apply; keeping the active subscription until disconnect',
+          );
+          return;
+        }
+        if (urlTestAfterApply && result.success && _connected) {
           _scheduleGroupUrlTest(
             reason: 'subscription_composition_changed',
             delay: const Duration(milliseconds: 2500),

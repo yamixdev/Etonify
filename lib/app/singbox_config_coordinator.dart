@@ -372,6 +372,9 @@ class SingboxConfigCoordinator {
   SingboxConfigApplyResult get lastApplyResult => _lastApplyResult;
   int get lastApplyAtMillis => _lastApplyAtMillis;
 
+  bool isCurrentApplyResult(SingboxConfigApplyResult result) =>
+      identical(_lastApplyResult, result) && _isCurrentApply(result.generation);
+
   void dispose() {
     _runtimeConfigApplyGeneration++;
     _singboxConfigBuildGeneration++;

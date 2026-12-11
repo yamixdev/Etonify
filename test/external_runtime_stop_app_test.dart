@@ -267,9 +267,10 @@ void main() {
     }
   });
 
-  testWidgets('a rejected subscription update keeps the live server catalog', (
-    tester,
-  ) async {
+  Future<void> checkRejectedSubscriptionUpdate(
+    WidgetTester tester, {
+    required bool invalidRoute,
+  }) async {
     Future<void> pumpUntil(bool Function() condition) async {
       for (var attempt = 0; attempt < 30 && !condition(); attempt++) {
         await tester.runAsync(
@@ -281,6 +282,11 @@ void main() {
     }
 
     runtime.configPath = '${directory.path}/runtime-config.json';
+    if (!invalidRoute) {
+      final blockedDirectory = File('${directory.path}/blocked-config-path');
+      blockedDirectory.writeAsStringSync('Cannot use a file as a directory.');
+      runtime.configPath = '${blockedDirectory.path}/runtime-config.json';
+    }
     AppLogStore.clear();
     final state = AppSettingsController()
         .toState(
@@ -329,10 +335,11 @@ void main() {
         .widget<ProxiesPage>(find.byType(ProxiesPage))
         .onLocalListChanged!;
 
+    final refreshedTag = invalidRoute ? 'provider' : 'new-server';
     await tester.runAsync(
       () => SubscriptionStore.save(
         liveProfile.copyWith(
-          selectedProxyTag: 'provider',
+          selectedProxyTag: refreshedTag,
           outbounds: const [
             Outbound(
               tag: 'new-server',
@@ -344,16 +351,18 @@ void main() {
               },
             ),
           ],
-          groups: const [
-            SubscriptionGroup(
-              tag: 'provider',
-              name: 'Updated provider route',
-              outboundTags: ['new-server'],
-              config: {
-                xrayProfileKey: true,
-                xrayProfileUnsupportedKey: 'unsupported Xray loopback fallback',
-              },
-            ),
+          groups: [
+            if (invalidRoute)
+              const SubscriptionGroup(
+                tag: 'provider',
+                name: 'Updated provider route',
+                outboundTags: ['new-server'],
+                config: {
+                  xrayProfileKey: true,
+                  xrayProfileUnsupportedKey:
+                      'unsupported Xray loopback fallback',
+                },
+              ),
           ],
         ),
       ),
@@ -363,10 +372,19 @@ void main() {
       (entry) =>
           entry.message.contains('No usable provider route') ||
           entry.message.contains(
+            'Failed to build or validate config reason=subscriptions reloaded',
+          ) ||
+          entry.message.contains(
             'keeping the active subscription until disconnect',
           ),
     );
-    await pumpUntil(refreshRejected);
+    await pumpUntil(
+      () =>
+          refreshRejected() &&
+          !tester
+              .widget<HomePage>(find.byType(HomePage, skipOffstage: false))
+              .connecting,
+    );
     final catalog = container.read(subscriptionCatalogProvider);
     expect(catalog.activeSubscription!.outbounds.map((node) => node.tag), [
       'test',
@@ -376,7 +394,7 @@ void main() {
     expect(runtime.startCalls, 0);
     expect(
       SubscriptionStore.getMetadata(liveProfile.id)!.selectedProxyTag,
-      'provider',
+      refreshedTag,
     );
 
     tester
@@ -407,7 +425,16 @@ void main() {
     var storageClosed = false;
     unawaited(SubscriptionStore.close().then((_) => storageClosed = true));
     await pumpUntil(() => storageClosed);
-  });
+  }
+
+  testWidgets(
+    'a rejected subscription update keeps the live server catalog',
+    (tester) => checkRejectedSubscriptionUpdate(tester, invalidRoute: true),
+  );
+  testWidgets(
+    'a subscription update that fails to stage keeps the live server catalog',
+    (tester) => checkRejectedSubscriptionUpdate(tester, invalidRoute: false),
+  );
 
   testWidgets('a stale pin request shows a notice instead of throwing', (
     tester,
