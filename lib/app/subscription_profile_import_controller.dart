@@ -90,7 +90,7 @@ class SubscriptionProfileImportController {
                   .fold<int>(0, max) +
               1;
     final plannedById = <String, Subscription>{};
-    final plannedIds = <String>[];
+    final remappedIds = <String, String>{};
     final addedIds = <String>{};
     final updatedIds = <String>{};
 
@@ -123,16 +123,33 @@ class SubscriptionProfileImportController {
       }
 
       final id = normalized.id;
-      if (!plannedById.containsKey(id)) {
-        plannedIds.add(id);
+      if (importedId.isNotEmpty && importedId != id) {
+        remappedIds[importedId] = id;
       }
       plannedById[id] = normalized;
       usedIds.add(id);
       _indexSubscription(byIdentity, normalized);
     }
 
+    // Targets may refer to a profile later in the backup. Resolve them only
+    // after all local IDs are known, including a chain's own profile.
     return SubscriptionProfileImportResult(
-      subscriptions: [for (final id in plannedIds) plannedById[id]!],
+      subscriptions: [
+        for (final profile in plannedById.values)
+          if (remappedIds.isEmpty || profile.proxyChains.isEmpty)
+            profile
+          else
+            profile.copyWith(
+              proxyChains: [
+                for (final chain in profile.proxyChains)
+                  if (remappedIds[chain.targetSubscriptionId.trim()]
+                      case final id?)
+                    chain.copyWith(targetSubscriptionId: id)
+                  else
+                    chain,
+              ],
+            ),
+      ],
       addedCount: addedIds.length,
       updatedCount: updatedIds.length,
     );
@@ -147,7 +164,7 @@ class SubscriptionProfileImportController {
     if (id.isNotEmpty) {
       byIdentity['id:$id'] = subscription;
     }
-    if (url.isNotEmpty) {
+    if (subscription.hasRemoteUrl) {
       byIdentity['url:$url'] = subscription;
     }
   }

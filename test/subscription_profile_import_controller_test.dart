@@ -75,6 +75,69 @@ void main() {
     expect(result.subscriptions.single.name, 'Imported');
   });
 
+  for (final name in ['config.txt', 'clipboard', 'QR']) {
+    test('local imports named $name only match by profile ID', () {
+      final url = 'meow-file://$name';
+      final first = profile(id: 'a', name: 'First', url: url);
+      final second = profile(id: 'b', name: 'Second', url: url);
+      final restored = SubscriptionProfileImportController.merge(
+        existing: const [],
+        imported: [first, second],
+      );
+      expect(restored.addedCount, 2);
+      expect(restored.subscriptions.map((p) => p.id), ['a', 'b']);
+
+      final repeated = SubscriptionProfileImportController.merge(
+        existing: [first],
+        imported: [
+          second,
+          first.copyWith(name: 'New'),
+        ],
+      );
+      expect(repeated.addedCount, 1);
+      expect(repeated.updatedCount, 1);
+      expect(repeated.subscriptions.map((p) => (p.id, p.name)), [
+        ('b', 'Second'),
+        ('a', 'New'),
+      ]);
+    });
+  }
+
+  test(
+    'restore remaps own and later chain targets but keeps external ones',
+    () {
+      final owner = profile(id: 'a', name: 'A', url: 'https://example.com/a');
+      final target = profile(id: 'b', name: 'B', url: 'https://example.com/b');
+      final chains = [
+        for (final id in ['a', 'b', 'external', ''])
+          SubscriptionProxyChain(
+            tag: 'chain-$id',
+            name: 'Chain',
+            targetTag: 'exit',
+            detourTag: 'entry',
+            targetSubscriptionId: id,
+          ),
+      ];
+      final result = SubscriptionProfileImportController.merge(
+        existing: [
+          owner.copyWith(id: 'stored-a'),
+          target.copyWith(id: 'stored-b'),
+        ],
+        imported: [
+          owner.copyWith(proxyChains: chains),
+          target,
+        ],
+      );
+      expect(
+        result.subscriptions.first.proxyChains.map(
+          (c) => c.targetSubscriptionId,
+        ),
+        ['stored-a', 'stored-b', 'external', ''],
+      );
+      expect(chains.first.targetSubscriptionId, 'a');
+    },
+  );
+
   test('new profiles append after existing profiles in backup order', () {
     final result = SubscriptionProfileImportController.merge(
       existing: [

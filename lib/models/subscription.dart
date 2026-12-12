@@ -754,6 +754,15 @@ class Subscription {
   final UrlTestConfig urlTestConfig;
   final SubscriptionInfo? info;
   final List<SubscriptionSource> sources;
+
+  /// Local import URLs describe the origin (e.g. a filename), not a provider.
+  bool get hasRemoteUrl {
+    final uri = Uri.tryParse(url.trim());
+    return uri != null &&
+        uri.host.isNotEmpty &&
+        (uri.scheme == 'https' || uri.scheme == 'http');
+  }
+
   List<SubscriptionSource> get effectiveSources => sources.isNotEmpty
       ? sources
       : [
