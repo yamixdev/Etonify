@@ -250,7 +250,7 @@ class _SubscriptionCard extends StatelessWidget {
         l10n.unlimitedSymbol,
       );
     }
-    final refreshable = _hasRefreshableSources(subscription);
+    final refreshable = subscription.hasRefreshableSources;
     final lastUpdatedText = subscription.lastUpdated > 0
         ? _subscriptionLastUpdatedText(context, subscription.lastUpdated)
         : null;

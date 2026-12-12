@@ -65,6 +65,57 @@ void main() {
   });
   String url(String path) => 'http://127.0.0.1:${server.port}/$path';
 
+  test('only the first remote addition enables automatic refresh', () async {
+    final local = (await SubscriptionStore.addFromContent(
+      node('file.test'),
+    )).subscription;
+    expect(local.hasRefreshableSources, isFalse);
+    expect(local.disableAutoUpdate, isTrue);
+    final mixed = (await SubscriptionStore.addFromUrl(
+      url('mixed'),
+      targetProfileId: local.id,
+    )).subscription;
+    expect(mixed.disableAutoUpdate, isFalse);
+    expect(mixed.nextAutoRefreshAtMillis(), isNotNull);
+    await SubscriptionStore.updateMetadata(
+      mixed.id,
+      (profile) => profile.copyWith(disableAutoUpdate: true),
+    );
+
+    void expectDisabled() {
+      final saved = SubscriptionStore.getMetadata(mixed.id)!;
+      expect(saved.disableAutoUpdate, isTrue);
+      expect(saved.nextAutoRefreshAtMillis(), isNull);
+    }
+
+    final remoteId = mixed.sources.last.id;
+    expect(
+      SubscriptionStore.getMetadata(mixed.id)!.hasRefreshableSources,
+      isTrue,
+    );
+    await SubscriptionStore.refreshSource(mixed.id, remoteId);
+    expectDisabled();
+    await SubscriptionStore.setSourceEnabled(mixed.id, remoteId, false);
+    expectDisabled();
+    expect(
+      SubscriptionStore.getMetadata(mixed.id)!.hasRefreshableSources,
+      isFalse,
+    );
+    await SubscriptionStore.addFromUrl(
+      url('mixed-two'),
+      targetProfileId: mixed.id,
+    );
+    expectDisabled();
+    expect(
+      SubscriptionStore.getMetadata(mixed.id)!.hasRefreshableSources,
+      isTrue,
+    );
+    await SubscriptionStore.setSourceEnabled(mixed.id, remoteId, true);
+    expectDisabled();
+    await SubscriptionStore.refresh(mixed.id);
+    expectDisabled();
+  });
+
   test(
     'scheduled refresh reuses an unchanged due source and leaves fresh sources alone',
     () async {

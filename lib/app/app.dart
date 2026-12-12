@@ -3149,7 +3149,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
       return;
     }
     final l10n = AppLocalizations.of(context);
-    if (SubscriptionStore.isLocalFileImportUrl(subscription.url)) {
+    if (!subscription.hasRefreshableSources) {
       _showAppSnackBar(l10n.refreshActiveSubscriptionUnavailable);
       return;
     }
@@ -3175,7 +3175,8 @@ class _MeowClientState extends ConsumerState<MeowClient>
       }
       _showAppSnackBar(l10n.activeSubscriptionRefreshComplete(updated.name));
       if (_activeProfileId == updated.id &&
-          !SubscriptionStore.isLocalFileImportUrl(updated.url)) {
+          updated.effectiveSources.length == 1 &&
+          updated.hasRefreshableSources) {
         await _offerLikelyHwidFix(updated);
       }
     } catch (error) {
@@ -11530,8 +11531,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
   }) {
     final activeSubscription = _activeSubscription;
     final canRefreshActiveSubscription =
-        activeSubscription != null &&
-        !SubscriptionStore.isLocalFileImportUrl(activeSubscription.url);
+        activeSubscription?.hasRefreshableSources ?? false;
     return HomePresentationBuilder(
       data: HomePresentationData(
         connected: _connected,

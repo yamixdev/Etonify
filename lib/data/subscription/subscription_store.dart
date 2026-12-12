@@ -1983,7 +1983,15 @@ class SubscriptionStore {
       id: imported.id,
       snapshot: imported.copyWith(sources: const []),
     );
-    final merged = await _composeSources(current, [...sources, added]);
+    // Local imports start with updates disabled. Only the first remote
+    // addition changes that default, even if an existing source is disabled.
+    final firstRemote =
+        imported.hasRemoteUrl &&
+        !sources.any((source) => source.snapshot.hasRemoteUrl);
+    final merged = await _composeSources(
+      firstRemote ? current.copyWith(disableAutoUpdate: false) : current,
+      [...sources, added],
+    );
     final saved = await _saveUnlocked(merged);
     if (isCancelled?.call() ?? false) {
       await _saveUnlocked(current);
@@ -2047,11 +2055,6 @@ class SubscriptionStore {
         0,
         (v, s) => s.lastUpdated > v ? s.lastUpdated : v,
       ),
-      // A local-only profile gains refresh when its first remote source is added.
-      disableAutoUpdate:
-          current.disableAutoUpdate &&
-          !(isLocalFileImportUrl(current.url) &&
-              refreshedSources.any((s) => !isLocalFileImportUrl(s.url))),
     );
   }
 
@@ -2402,8 +2405,7 @@ class SubscriptionStore {
     final now = DateTime.now().millisecondsSinceEpoch;
     final sources = [
       for (final source in profile.sources)
-        if (source.enabled &&
-            !isLocalFileImportUrl(source.url) &&
+        if (source.canRefresh &&
             (!onlyDueSources ||
                 (profile.sourceAutoRefreshAtMillis(source) ??
                         double.infinity) <=

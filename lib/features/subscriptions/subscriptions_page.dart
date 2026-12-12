@@ -77,14 +77,6 @@ String _subscriptionLastUpdatedText(BuildContext context, int milliseconds) {
 bool subscriptionCountNeedsHydration(Subscription subscription) =>
     subscription.cachedVisibleProxyCount < 0;
 
-bool _hasRefreshableSources(Subscription subscription) =>
-    subscription.effectiveSources.any(
-      (source) =>
-          source.enabled &&
-          source.url.isNotEmpty &&
-          !SubscriptionStore.isLocalFileImportUrl(source.url),
-    );
-
 enum _HappImportDecision { sendHwid, withoutHwid }
 
 enum _SubscriptionSortMode { manual, name, updated, servers }
@@ -691,7 +683,7 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
       return;
     }
     final subscription = SubscriptionStore.getMetadata(id);
-    if (subscription != null && !_hasRefreshableSources(subscription)) {
+    if (subscription != null && !subscription.hasRefreshableSources) {
       setState(() {
         _error = AppLocalizations.of(
           context,
@@ -726,12 +718,7 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
         _reload();
         final l10n = AppLocalizations.of(context);
         final remote = updated.effectiveSources
-            .where(
-              (source) =>
-                  source.enabled &&
-                  source.url.isNotEmpty &&
-                  !SubscriptionStore.isLocalFileImportUrl(source.url),
-            )
+            .where((source) => source.canRefresh)
             .toList();
         final failed = remote
             .where((source) => source.lastError != null)
@@ -860,7 +847,7 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
     }
     _haptic();
     final refreshable = _subscriptions
-        .where(_hasRefreshableSources)
+        .where((profile) => profile.hasRefreshableSources)
         .toList(growable: false);
     setState(() {
       _loading = true;

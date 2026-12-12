@@ -436,9 +436,7 @@ void main() {
     (tester) => checkRejectedSubscriptionUpdate(tester, invalidRoute: false),
   );
 
-  testWidgets('a stale pin request shows a notice instead of throwing', (
-    tester,
-  ) async {
+  Future<ProviderContainer> pumpOfflineHome(WidgetTester tester) async {
     runtime.running = false;
     final state = AppSettingsController()
         .toState(
@@ -466,6 +464,45 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    return container;
+  }
+
+  testWidgets('home refresh follows enabled sources in a file profile', (
+    tester,
+  ) async {
+    final container = await pumpOfflineHome(tester);
+    final local = _subscription.copyWith(url: 'meow-file://config.txt');
+    final remote = SubscriptionSource(
+      id: 'remote',
+      snapshot: _subscription.copyWith(url: 'https://example.test/profile'),
+    );
+    for (final enabled in [true, false]) {
+      final mixed = local.copyWith(
+        disableAutoUpdate: true,
+        sources: [
+          ...local.effectiveSources,
+          remote.copyWith(enabled: enabled),
+        ],
+      );
+      container
+          .read(subscriptionCatalogProvider.notifier)
+          .replace(
+            subscriptions: [mixed],
+            activeProfileId: mixed.id,
+            selectedProxyTag: mixed.selectedProxyTag,
+          );
+      await tester.pumpAndSettle();
+      final home = tester.widget<HomePage>(find.byType(HomePage));
+      expect(home.actions.refreshActiveSubscription != null, enabled);
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 16));
+  });
+
+  testWidgets('a stale pin request shows a notice instead of throwing', (
+    tester,
+  ) async {
+    final container = await pumpOfflineHome(tester);
     container
         .read(subscriptionCatalogProvider.notifier)
         .replace(

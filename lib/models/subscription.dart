@@ -660,6 +660,7 @@ class SubscriptionSource {
   final String? lastError;
   String get name => snapshot.name;
   String get url => snapshot.url;
+  bool get canRefresh => enabled && snapshot.hasRemoteUrl;
   int get lastUpdated => snapshot.lastUpdated;
 
   SubscriptionSource copyWith({
@@ -763,6 +764,12 @@ class Subscription {
         (uri.scheme == 'https' || uri.scheme == 'http');
   }
 
+  bool get hasRefreshableSources =>
+      !isLocalList &&
+      (sources.isEmpty
+          ? hasRemoteUrl
+          : sources.any((source) => source.canRefresh));
+
   List<SubscriptionSource> get effectiveSources => sources.isNotEmpty
       ? sources
       : [
@@ -795,13 +802,7 @@ class Subscription {
   }
 
   int? sourceAutoRefreshAtMillis(SubscriptionSource source) {
-    final uri = Uri.tryParse(source.url.trim());
-    if (!source.enabled ||
-        uri == null ||
-        uri.host.isEmpty ||
-        (uri.scheme != 'https' && uri.scheme != 'http')) {
-      return null;
-    }
+    if (!source.canRefresh) return null;
     final interval = Duration(minutes: autoRefreshMinutes);
     final due = source.lastUpdated + interval.inMilliseconds;
     final retry =
