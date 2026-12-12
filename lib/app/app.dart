@@ -5023,15 +5023,8 @@ class _MeowClientState extends ConsumerState<MeowClient>
         applyRuntime: false,
         resetRuntimeState: true,
       );
-    } else if (_subscriptionReloadDeferredUntilDisconnect == _activeProfileId) {
-      try {
-        await _ensureActiveSubscriptionHydratedForRuntime();
-      } catch (error) {
-        AppLogStore.warning(
-          'subscription refresh',
-          'Deferred reload failed: $error',
-        );
-      }
+    } else {
+      await _reloadDeferredSubscriptionAfterStop();
     }
     if (startAfterStop && mounted) {
       AppLogStore.info(
@@ -5041,6 +5034,23 @@ class _MeowClientState extends ConsumerState<MeowClient>
       await _startConnection(source: 'queued_after_stop:$reason');
     }
     return true;
+  }
+
+  Future<void> _reloadDeferredSubscriptionAfterStop() async {
+    if (!mounted ||
+        _connected ||
+        _runtimeIntent.explicitStopInProgress ||
+        _subscriptionReloadDeferredUntilDisconnect != _activeProfileId) {
+      return;
+    }
+    try {
+      await _ensureActiveSubscriptionHydratedForRuntime();
+    } catch (error) {
+      AppLogStore.warning(
+        'subscription refresh',
+        'Deferred reload failed: $error',
+      );
+    }
   }
 
   Future<void> _startConnection({required String source}) async {
@@ -7062,19 +7072,35 @@ class _MeowClientState extends ConsumerState<MeowClient>
           (sub) => sub.id == previousActiveId,
         );
         final rules = _exclusionsFor(candidate);
-        final preview = await _configCoordinator.buildRoutingPreviewConfig(
-          subscriptionOverride: (
-            subscription: rules.runtimeSubscription(candidate),
-            selectedTag: normalized.selectedProxyTag,
-          ),
-        );
-        if (!mounted ||
-            !_subscriptionCoordinator.isHydrationCurrent(generation) ||
-            _activeProfileId != previousActiveId ||
-            selectionGeneration != _proxySelection.generation ||
-            !identical(rules, _exclusionsFor(candidate))) {
+        bool stillCurrent() =>
+            mounted &&
+            _subscriptionCoordinator.isHydrationCurrent(generation) &&
+            _activeProfileId == previousActiveId &&
+            selectionGeneration == _proxySelection.generation &&
+            identical(rules, _exclusionsFor(candidate));
+
+        final SingboxConfigBuildResult preview;
+        try {
+          preview = await _configCoordinator.buildRoutingPreviewConfig(
+            subscriptionOverride: (
+              subscription: rules.runtimeSubscription(candidate),
+              selectedTag: normalized.selectedProxyTag,
+            ),
+          );
+        } catch (error) {
+          if (!stillCurrent()) return;
+          // The store already has the new payload. A rejected preview (e.g.
+          // all servers excluded) must not leave the old catalog after stop.
+          _subscriptionReloadDeferredUntilDisconnect = previousActiveId;
+          AppLogStore.warning(
+            'subscription refresh',
+            'Live config preview failed (${error.runtimeType}); '
+                'keeping the active subscription until disconnect',
+          );
+          if (!_connected) await _reloadDeferredSubscriptionAfterStop();
           return;
         }
+        if (!stillCurrent()) return;
         if (_connected &&
             (preview.selectorDefaultTag == xrayProfileRejectTag ||
                 preview.startableOutboundCount == 0)) {
@@ -9557,6 +9583,9 @@ class _MeowClientState extends ConsumerState<MeowClient>
       _networkRecovery.cancelDecision();
       if (mounted) {
         setState(() => _setConnectionPhase(AppConnectionPhase.idle));
+        if (snapshot['running'] == false) {
+          unawaited(_reloadDeferredSubscriptionAfterStop());
+        }
       }
     } else if (stateRevision != null &&
         stateRevision <= _manualStartStateRevision &&

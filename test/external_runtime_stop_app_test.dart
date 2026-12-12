@@ -18,6 +18,7 @@ import 'package:meow_client/features/home/home_page.dart';
 import 'package:meow_client/features/home/traffic_dashboard_page.dart';
 import 'package:meow_client/features/proxies/proxies_page.dart';
 import 'package:meow_client/logging/app_log_store.dart';
+import 'package:meow_client/models/proxy_exclusion_rules.dart';
 import 'package:meow_client/models/subscription.dart';
 import 'package:meow_client/models/xray_provider_profile.dart';
 import 'package:meow_client/singbox/libbox_capabilities.dart';
@@ -38,6 +39,8 @@ const _subscription = Subscription(
     ),
   ],
 );
+
+enum _ReloadFailure { invalidRoute, staging, allExcluded }
 
 class _Runtime extends Fake implements SingboxRuntime {
   final controller = StreamController<Map<String, dynamic>>.broadcast();
@@ -269,8 +272,10 @@ void main() {
 
   Future<void> checkRejectedSubscriptionUpdate(
     WidgetTester tester, {
-    required bool invalidRoute,
+    required _ReloadFailure failure,
+    bool stopFromNotification = false,
   }) async {
+    final invalidRoute = failure == _ReloadFailure.invalidRoute;
     Future<void> pumpUntil(bool Function() condition) async {
       for (var attempt = 0; attempt < 30 && !condition(); attempt++) {
         await tester.runAsync(
@@ -282,7 +287,7 @@ void main() {
     }
 
     runtime.configPath = '${directory.path}/runtime-config.json';
-    if (!invalidRoute) {
+    if (failure == _ReloadFailure.staging) {
       final blockedDirectory = File('${directory.path}/blocked-config-path');
       blockedDirectory.writeAsStringSync('Cannot use a file as a directory.');
       runtime.configPath = '${blockedDirectory.path}/runtime-config.json';
@@ -297,6 +302,12 @@ void main() {
           selectedProxyTag: 'test',
         )
         .copyWith(
+          proxyExclusionsByProfile: {
+            if (failure == _ReloadFailure.allExcluded)
+              _subscription.id: ProxyExclusionRules(
+                conditions: [ProxyExclusionCondition(country: 'DE')],
+              ),
+          },
           localeCode: 'en',
           autoConnectOnLaunch: false,
           autoCheckServers: false,
@@ -344,6 +355,7 @@ void main() {
             Outbound(
               tag: 'new-server',
               name: 'Updated server',
+              info: OutboundInfo(country: 'DE'),
               config: {
                 'type': 'socks',
                 'server': '192.0.2.2',
@@ -397,9 +409,13 @@ void main() {
       refreshedTag,
     );
 
-    tester
-        .widget<HomePage>(find.byType(HomePage, skipOffstage: false))
-        .onToggleConnection();
+    if (stopFromNotification) {
+      runtime.stopFromNotification();
+    } else {
+      tester
+          .widget<HomePage>(find.byType(HomePage, skipOffstage: false))
+          .onToggleConnection();
+    }
     await pumpUntil(
       () =>
           container
@@ -429,12 +445,28 @@ void main() {
 
   testWidgets(
     'a rejected subscription update keeps the live server catalog',
-    (tester) => checkRejectedSubscriptionUpdate(tester, invalidRoute: true),
+    (tester) => checkRejectedSubscriptionUpdate(
+      tester,
+      failure: _ReloadFailure.invalidRoute,
+    ),
   );
   testWidgets(
     'a subscription update that fails to stage keeps the live server catalog',
-    (tester) => checkRejectedSubscriptionUpdate(tester, invalidRoute: false),
+    (tester) => checkRejectedSubscriptionUpdate(
+      tester,
+      failure: _ReloadFailure.staging,
+    ),
   );
+  for (final external in [false, true]) {
+    testWidgets(
+      'all-excluded update is loaded after disconnect (notification=$external)',
+      (tester) => checkRejectedSubscriptionUpdate(
+        tester,
+        failure: _ReloadFailure.allExcluded,
+        stopFromNotification: external,
+      ),
+    );
+  }
 
   Future<ProviderContainer> pumpOfflineHome(WidgetTester tester) async {
     runtime.running = false;
