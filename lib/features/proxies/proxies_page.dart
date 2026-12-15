@@ -687,6 +687,9 @@ class _ProxiesPageState extends State<ProxiesPage> {
   bool _isProxyChain(AppProxySummary proxy) =>
       widget.isProxyChainTag?.call(proxy.tag) ?? false;
 
+  bool _isChainEntry(AppProxySummary proxy) =>
+      !_isProxyChain(proxy) && !isSyntheticProxyTag(proxy.tag);
+
   void _updateBrowser(VoidCallback update) => setState(update);
 
   ProxyPanelMetrics? get _sheetMetrics => widget.sheetMetricsListenable?.value;
@@ -2071,20 +2074,13 @@ class _ProxiesPageState extends State<ProxiesPage> {
     final runtimeStates = widget.runtimeStates;
     final checkLatency = _chainLatencyCheck(profileId);
     final localTargets = widget.proxies
-        .where(
-          (proxy) =>
-              !proxy.isGroup &&
-              !_isProxyChain(proxy) &&
-              !isSyntheticProxyTag(proxy.tag),
-        )
+        .where((proxy) => !proxy.isGroup && _isChainEntry(proxy))
         .toList(growable: false);
     final sources = await widget.loadProxyChainTargetSources?.call();
     if (!mounted || widget.profileId != profileId) {
       return;
     }
-    final detours = widget.proxies
-        .where((proxy) => !_isProxyChain(proxy))
-        .toList(growable: false);
+    final detours = widget.proxies.where(_isChainEntry).toList(growable: false);
     if (detours.isEmpty) return;
     if (sources == null ||
         sources.isEmpty ||
@@ -2255,7 +2251,7 @@ class _ProxiesPageState extends State<ProxiesPage> {
     final detours = widget.proxies
         .where(
           (candidate) =>
-              !_isProxyChain(candidate) &&
+              _isChainEntry(candidate) &&
               candidate.tag != chain?.detourTag &&
               candidate.tag != localExitTag,
         )

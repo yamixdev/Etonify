@@ -14,8 +14,8 @@ class ProxySelectionCatalog {
         .where((outbound) => !outbound.info.deleted)
         .map((outbound) => outbound.tag)
         .toSet();
-    final serviceTags = providerDirectOutbounds(groups).keys;
-    liveTags.addAll(serviceTags);
+    final services = providerDirectOutbounds(groups);
+    liveTags.addAll(services.keys);
     final liveGroups = groups
         .map(
           (group) => group.copyWith(
@@ -74,22 +74,18 @@ class ProxySelectionCatalog {
     }
     final groupByTag = {for (final group in liveGroups) group.tag: group};
     final concreteTags = concreteSubscriptionServerTags(outbounds, liveGroups);
-    // Keep provider routing intact. A URLTest wrapping an Xray routing
-    // profile cannot reproduce its per-destination rules. Plain groups
-    // compete as a unit, never against their own individual members.
-    // Exclude profiles that could implicitly promote a DIRECT dependency.
-    final providerRouting =
-        serviceTags.isNotEmpty ||
-        groups.any((group) => group.config[xrayProfileKey] == true);
+    // URLTest compares the selected leaves but dials through the winning
+    // group, keeping the provider's routing, balancing and fallback rules.
+    final unsafe = _unsafeAutomaticRoutes(groups, services);
     final roots = {
       for (final group in this.groups)
         if (group.outboundTags.any(concreteTags.contains)) group.tag,
       for (final node in standaloneOutbounds)
         if (concreteTags.contains(node.tag)) node.tag,
     };
-    automaticCandidates = providerRouting
-        ? const []
-        : candidateTags.where(roots.contains).toList(growable: false);
+    automaticCandidates = candidateTags
+        .where((tag) => roots.contains(tag) && !unsafe.contains(tag))
+        .toList(growable: false);
     final seen = <String>{};
     manualSelectionTags = candidateTags.toSet();
     void visit(String tag) {
@@ -128,9 +124,10 @@ class ProxySelectionCatalog {
     final normalized = normalizeProxySelectionTag(preferredTag);
     if (manualSelectionTags.contains(normalized)) return normalized;
     if (isLowestProxyTag(normalized)) {
-      return supportsFastest && preferredTag.trim() == lowestProxyTag
+      if (preferredTag.trim() != lowestProxyTag) return defaultTag;
+      return supportsFastest
           ? lowestProxyTag
-          : defaultTag;
+          : automaticCandidates.singleOrNull ?? defaultTag;
     }
     final alias = proxySelectionAliases(groups)[normalized];
     if (alias != null) return alias;
@@ -143,6 +140,46 @@ class ProxySelectionCatalog {
     }
     return defaultTag;
   }
+}
+
+// A provider may attach the same service map to every group. Only exclude
+// routes that can actually select DIRECT, including through nested groups.
+// Xray's imported block targets are deliberately fail-closed.
+Set<String> _unsafeAutomaticRoutes(
+  List<SubscriptionGroup> groups,
+  Map<String, Map<String, dynamic>> services,
+) {
+  final unsafe = {
+    for (final service in services.entries)
+      if (service.value['type'] != 'block') service.key,
+    for (final group in groups)
+      if (group.config[xrayProfileUnsupportedKey] != null) group.tag,
+  };
+  if (unsafe.isEmpty) return unsafe;
+  final parents = <String, Set<String>>{};
+  for (final group in groups) {
+    final config = group.config;
+    final targets = {
+      ...group.outboundTags,
+      ...group.fallbackOutboundTags,
+      if (config['outbounds'] case final List<dynamic> refs)
+        ...refs.whereType<String>(),
+      if (config[xrayProfileDefaultKey] case final String tag) tag,
+      if (config[xrayProfileRulesKey] case final List<dynamic> rules)
+        for (final rule in rules.whereType<Map<dynamic, dynamic>>())
+          if (rule['outbound'] case final String tag) tag,
+    };
+    for (final target in targets) {
+      (parents[target] ??= {}).add(group.tag);
+    }
+  }
+  final pending = unsafe.toList();
+  while (pending.isNotEmpty) {
+    for (final parent in parents[pending.removeLast()] ?? const <String>{}) {
+      if (unsafe.add(parent)) pending.add(parent);
+    }
+  }
+  return unsafe;
 }
 
 /// A manual member can belong to several groups. Only use an unambiguous

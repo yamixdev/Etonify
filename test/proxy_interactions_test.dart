@@ -114,6 +114,115 @@ Widget _page({
 }
 
 void main() {
+  testWidgets('fastest follows the manual choice and names the nested server', (
+    tester,
+  ) async {
+    const subscription = Subscription(
+      id: 'sub',
+      name: 'Sub',
+      url: '',
+      outbounds: [
+        Outbound(
+          tag: 'se',
+          name: 'Швеция',
+          info: OutboundInfo(country: 'SE'),
+          config: {
+            'type': 'vless',
+            'server': 'se.example',
+            '_group_only': true,
+          },
+        ),
+        Outbound(
+          tag: 'de',
+          name: 'Германия',
+          config: {
+            'type': 'vless',
+            'server': 'de.example',
+            '_group_only': true,
+          },
+        ),
+      ],
+      groups: [
+        SubscriptionGroup(
+          tag: 'north',
+          name: 'LTE Авто',
+          outboundTags: ['se'],
+          config: {
+            '_xray_profile': true,
+            '_xray_profile_default': 'se',
+            '_direct_outbounds': {
+              'reject': {'type': 'block'},
+            },
+          },
+        ),
+        SubscriptionGroup(
+          tag: 'west',
+          name: 'EU Авто',
+          outboundTags: ['de'],
+          config: {'_xray_profile': true, '_xray_profile_default': 'de'},
+        ),
+      ],
+    );
+    final cache = buildProxyCache(
+      const ProxyCacheBuildInput(
+        subscription: subscription,
+        selectedProxyTag: 'se',
+        lowestLatency: 439,
+        runtimeLowestOutboundTag: 'north',
+        runtimeLowestSelections: {'lowest': 'north'},
+        runtimeGroupSelections: {'north': 'se'},
+        runtimeLatencies: {'se': 439},
+        urlTestInFlight: false,
+        unavailableLatencyTags: {},
+        latencyErrors: {},
+        markAllServersRussia: false,
+      ),
+    );
+    expect(cache.displayProxy!.tag, 'se');
+    expect(cache.totalTopLevelProxyCount, 2);
+    final selections = <String>[];
+    await tester.pumpWidget(
+      _app(
+        Scaffold(
+          body: ProxiesPage(
+            proxies: cache.activeProxies,
+            selectedTag: 'se',
+            activeProxy: cache.displayProxy,
+            connected: true,
+            progressiveBlurEnabled: false,
+            hapticEnabled: false,
+            onSelected: selections.add,
+            onUrlTest: () async {},
+          ),
+        ),
+        locale: const Locale('ru'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final fastest = find.byKey(const ValueKey('proxy-select-lowest'));
+    expect(fastest, findsOneWidget);
+    expect(
+      tester.getTopLeft(fastest).dy,
+      greaterThan(
+        tester
+            .getTopLeft(find.byKey(const ValueKey('proxy-current-choice')))
+            .dy,
+      ),
+    );
+    expect(
+      tester.getTopLeft(fastest).dy,
+      lessThan(
+        tester.getTopLeft(find.byKey(const ValueKey('proxy-select-north'))).dy,
+      ),
+    );
+    expect(find.text('Самый быстрый · Швеция'), findsOneWidget);
+    expect(find.textContaining('Автовыбор · VLESS'), findsOneWidget);
+    expect(cache.activeProxies.first.countryCode, 'SE');
+    expect(cache.activeProxies.first.latency, 439);
+    await tester.tap(fastest);
+    expect(selections, ['lowest']);
+  });
+
   testWidgets('manual chooser updates each ping without selecting the server', (
     tester,
   ) async {

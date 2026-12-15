@@ -461,6 +461,44 @@ void main() {
     expect(controller.isLatencyInvalidated('vless-other'), isFalse);
   });
 
+  test('fastest drops a failed server behind a provider balancer', () {
+    final controller = ProxyRuntimeController();
+    addTearDown(controller.dispose);
+    controller.applyGroupUpdates(
+      _input(
+        selectedProxyTag: 'lowest',
+        groups: const [
+          SubscriptionGroup(
+            tag: 'profile',
+            name: 'Profile',
+            outboundTags: ['vless-1'],
+            config: {
+              'outbounds': ['pool'],
+            },
+          ),
+          SubscriptionGroup(
+            tag: 'pool',
+            name: 'Pool',
+            outboundTags: ['vless-1'],
+          ),
+        ],
+        rawGroups: [
+          {'tag': 'lowest', 'selected': 'profile'},
+          {'tag': 'profile', 'selected': 'pool'},
+          {
+            'tag': 'pool',
+            'selected': 'vless-1',
+            'items': [
+              {'tag': 'vless-1', 'status': 'unavailable', 'time': 100},
+            ],
+          },
+        ],
+      ),
+    );
+    expect(controller.runtimeLowestSelections, isEmpty);
+    expect(controller.runtimeGroupSelections['profile'], 'pool');
+  });
+
   test('failed lowest endpoint is no longer presented as selected', () {
     final controller = ProxyRuntimeController();
     addTearDown(controller.dispose);

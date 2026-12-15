@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:meow_client/core/lowest_proxy_groups.dart';
+import 'package:meow_client/core/proxy_selection_catalog.dart';
 import 'package:meow_client/logging/app_log_store.dart';
 import 'package:meow_client/models/subscription.dart';
 
@@ -363,12 +364,12 @@ class ProxyRuntimeController {
     // UI-isolate allocation pressure on large subscriptions.
     final updatedTimes = <String, int>{};
     String? runtimeSelected;
-    final subscriptionGroupTags = input.activeSubscription.groups
-        .map((group) => group.tag)
-        .toSet();
+    final subscriptionGroups = {
+      for (final group in input.activeSubscription.groups) group.tag: group,
+    };
     final groupSelections = Map<String, String>.fromEntries(
       runtimeGroupSelections.entries.where(
-        (entry) => subscriptionGroupTags.contains(entry.key),
+        (entry) => subscriptionGroups.containsKey(entry.key),
       ),
     );
     final lowestSelections = Map<String, String>.fromEntries(
@@ -394,7 +395,7 @@ class ProxyRuntimeController {
         } else {
           lowestSelections.remove(tag);
         }
-      } else if (subscriptionGroupTags.contains(tag)) {
+      } else if (subscriptionGroups.containsKey(tag)) {
         if (group['selected'] case final String selected) {
           final childTag = selected.trim();
           if (childTag.isEmpty) {
@@ -516,11 +517,12 @@ class ProxyRuntimeController {
     // marked unavailable. For nested provider groups, validate the confirmed
     // leaf selection rather than only the group tag.
     lowestSelections.removeWhere((_, selectedTag) {
-      final selectedLeaf = groupSelections[selectedTag];
-      final effectiveTag = selectedLeaf != null && selectedLeaf.isNotEmpty
-          ? selectedLeaf
-          : selectedTag;
-      return unavailableAfterUpdate(effectiveTag);
+      final leaf = resolveRuntimeGroupLeaf(
+        subscriptionGroups,
+        selectedTag,
+        groupSelections,
+      );
+      return unavailableAfterUpdate(leaf ?? selectedTag);
     });
 
     final pendingRuntimeSelectTag = input.pendingRuntimeSelectTag;

@@ -782,30 +782,52 @@ AppProxySummary _fastestSummary(
           chosen.latencyError == null
       ? chosen
       : null;
-  final protocol = 'URLTest · ${child?.protocolLabel ?? 'auto'}';
+  return fastestProxySummary(
+    child,
+    highlighted: isLowestProxyTag(input.selectedProxyTag),
+    checking: input.urlTestInFlight,
+    unavailable:
+        child == null &&
+        catalog.automaticCandidates.every(
+          input.unavailableLatencyTags.contains,
+        ),
+  );
+}
+
+/// Keep the group tag for routing and show its confirmed server in the row.
+/// Use the same presentation for the initial cache and live group updates.
+AppProxySummary fastestProxySummary(
+  AppProxySummary? child, {
+  required bool highlighted,
+  bool checking = false,
+  bool unavailable = false,
+}) {
+  final member = child?.selectedChildName?.trim() ?? '';
+  final name = member.isEmpty || member.toLowerCase() == 'proxy'
+      ? child?.displayName
+      : member;
+  final label = child?.protocolLabel ?? 'auto';
+  final protocol = label.startsWith('URLTest · ') ? label : 'URLTest · $label';
   return AppProxySummary(
     tag: lowestProxyTag,
-    displayName: lowestProxyDisplayName(lowestProxyTag, child?.displayName),
+    displayName: lowestProxyDisplayName(lowestProxyTag, name),
     countryCode: child?.countryCode ?? '',
     type: child?.type ?? 'urltest',
     server: '',
     port: 0,
     ip: child?.ip ?? '',
+    ipChecking: child?.ipChecking ?? false,
     detailText: protocol,
     protocolLabel: protocol,
     endpointLabel: child?.endpointLabel ?? '',
     selectedChildTag: child?.tag,
-    selectedChildName: child?.displayName,
+    selectedChildName: name,
     latency: child?.latency,
     latencyFresh: child?.latencyFresh ?? false,
-    latencyChecking: child?.latencyChecking ?? input.urlTestInFlight,
-    latencyUnavailable:
-        child == null &&
-        catalog.automaticCandidates.every(
-          input.unavailableLatencyTags.contains,
-        ),
-    latencyError: null,
-    highlighted: isLowestProxyTag(input.selectedProxyTag),
+    latencyChecking: child?.latencyChecking ?? checking,
+    latencyUnavailable: child?.latencyUnavailable ?? unavailable,
+    latencyError: child?.latencyError,
+    highlighted: highlighted,
   );
 }
 

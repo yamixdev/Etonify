@@ -1796,23 +1796,11 @@ class _MeowClientState extends ConsumerState<MeowClient>
         final allUnavailable =
             members.isNotEmpty &&
             members.every(_unavailableLatencyTags.contains);
-        return AppProxySummary(
-          tag: lowestProxyTag,
-          displayName: lowestProxyBaseLabel(lowestProxyTag),
-          countryCode: '',
-          type: 'urltest',
-          server: '',
-          port: 0,
-          detailText: 'URLTest · auto',
-          ip: '',
-          latency: null,
-          latencyFresh: false,
-          latencyChecking: _urlTestInFlight,
-          latencyUnavailable: allUnavailable,
-          latencyError: null,
-          protocolLabel: 'URLTest · auto',
-          endpointLabel: '',
+        return fastestProxySummary(
+          null,
           highlighted: true,
+          checking: _urlTestInFlight,
+          unavailable: allUnavailable,
         );
       }
       final selectedGroup = _subscriptionGroupForTag(
@@ -1821,18 +1809,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
       final selectedSummary = selectedGroup == null
           ? _displaySummaryForOutbound(selectedOutbound)
           : _displaySummaryForGroup(selectedGroup);
-      return selectedSummary.copyWith(
-        tag: normalizedTag,
-        displayName: lowestProxyDisplayName(
-          normalizedTag,
-          selectedSummary.displayName,
-        ),
-        detailText: 'URLTest · ${selectedSummary.displayName}',
-        protocolLabel: 'URLTest · ${selectedSummary.protocolLabel}',
-        selectedChildTag: selectedSummary.tag,
-        selectedChildName: selectedSummary.displayName,
-        highlighted: true,
-      );
+      return fastestProxySummary(selectedSummary, highlighted: true);
     }
 
     final group = _activeGroupByTagLookup[normalizedTag];
@@ -2049,27 +2026,8 @@ class _MeowClientState extends ConsumerState<MeowClient>
       final selectedWithRuntime = selected.isGroup
           ? selected
           : _withDirectRuntimeProxyState(selected);
-      return proxy.copyWith(
-        displayName: lowestProxyDisplayName(
-          proxy.tag,
-          selectedWithRuntime.displayName,
-        ),
-        countryCode: selectedWithRuntime.countryCode,
-        type: selectedWithRuntime.type,
-        detailText: 'URLTest · ${selectedWithRuntime.displayName}',
-        ip: selectedWithRuntime.ip,
-        ipChecking: selectedWithRuntime.ipChecking,
-        latency: selectedWithRuntime.latency,
-        clearLatency: selectedWithRuntime.latency == null,
-        latencyFresh: selectedWithRuntime.latencyFresh,
-        latencyChecking: selectedWithRuntime.latencyChecking,
-        latencyUnavailable: selectedWithRuntime.latencyUnavailable,
-        latencyError: selectedWithRuntime.latencyError,
-        clearLatencyError: selectedWithRuntime.latencyError == null,
-        protocolLabel: 'URLTest · ${selectedWithRuntime.protocolLabel}',
-        endpointLabel: selectedWithRuntime.endpointLabel,
-        selectedChildTag: selectedWithRuntime.tag,
-        selectedChildName: selectedWithRuntime.displayName,
+      return fastestProxySummary(
+        selectedWithRuntime,
         highlighted: proxy.tag == _selectedProxyTag,
       );
     }

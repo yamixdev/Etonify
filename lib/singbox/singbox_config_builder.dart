@@ -213,6 +213,12 @@ class SingboxConfigBuilder {
         if (!reachable.contains(group.tag)) group.tag,
     };
     final selectionCatalog = ProxySelectionCatalog(outbounds, visibleGroups);
+    final automaticCandidates = selectionCatalog.automaticCandidates
+        .where(
+          (tag) =>
+              !unavailableProfiles.contains(tag) && !blockedTags.contains(tag),
+        )
+        .toList(growable: false);
     final selectableOutboundTags = selectionCatalog.standaloneOutbounds
         .map((outbound) => outbound.tag)
         .toList(growable: false);
@@ -294,7 +300,7 @@ class SingboxConfigBuilder {
       ...chainTags,
       ...selectableOutboundTags,
       ...manualTags,
-      if (selectionCatalog.supportsFastest) lowestProxyTag,
+      if (automaticCandidates.length > 1) lowestProxyTag,
     }.toList(growable: false);
     final hasProxies = outboundTags.isNotEmpty;
     final normalizedSplitRoutingPackages = _normalizedSplitRoutingPackages();
@@ -337,7 +343,10 @@ class SingboxConfigBuilder {
     final explicitProfileUnavailable =
         unavailableProfiles.contains(configuredSelection) ||
         unavailableProfiles.contains(aliases[configuredSelection]);
-    final preferred = selectionCatalog.resolveSelection(configuredSelection);
+    final preferred =
+        isLowestProxyTag(configuredSelection) && automaticCandidates.length == 1
+        ? automaticCandidates.single
+        : selectionCatalog.resolveSelection(configuredSelection);
     final selectorDefault = explicitProfileUnavailable
         ? xrayProfileRejectTag
         : !hasProxies
@@ -612,11 +621,8 @@ class SingboxConfigBuilder {
           if (hasProxies) ...groupOutbounds.values,
           ...chainOutbounds,
           ...outbounds.map(_buildProxyOutbound),
-          if (selectionCatalog.supportsFastest)
-            _urlTestOutbound(
-              lowestProxyTag,
-              selectionCatalog.automaticCandidates,
-            ),
+          if (automaticCandidates.length > 1)
+            _urlTestOutbound(lowestProxyTag, automaticCandidates),
           ...serviceOutbounds.values,
           if (selectorDefault == xrayProfileRejectTag ||
               visibleGroups.any(

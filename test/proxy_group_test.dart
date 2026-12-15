@@ -129,6 +129,40 @@ void main() {
     final catalog = ProxySelectionCatalog(nodes, const [group]);
     expect(catalog.candidateTags, ['provider', 'b']);
     expect(catalog.supportsFastest, isFalse);
+    expect(catalog.resolveSelection(lowestProxyTag), 'b');
+    final mixed = ProxySelectionCatalog(
+      [
+        ...nodes,
+        const Outbound(
+          tag: 'c',
+          name: 'C',
+          config: {'type': 'trojan', 'server': 'c.example'},
+        ),
+      ],
+      [
+        group,
+        const SubscriptionGroup(
+          tag: 'parent',
+          name: 'Parent',
+          outboundTags: ['a'],
+          config: {
+            'outbounds': ['provider'],
+          },
+        ),
+        const SubscriptionGroup(
+          tag: 'safe',
+          name: 'Safe',
+          outboundTags: ['c'],
+          config: {
+            'outbounds': ['c'],
+            '_direct_outbounds': {
+              'bypass': {'tag': 'bypass', 'type': 'direct'},
+            },
+          },
+        ),
+      ],
+    );
+    expect(mixed.automaticCandidates, ['safe', 'b']);
   });
 
   test(
@@ -1414,6 +1448,29 @@ void main() {
     expect(payload.groups, hasLength(4));
     expect(payload.groups.first['outbounds'], hasLength(4));
     expect(payload.groups.last['outbounds'], hasLength(4));
+    final subscription = Subscription(
+      id: 'grouped',
+      name: 'Grouped',
+      url: '',
+      outbounds: payload.outbounds.map(Outbound.fromMap).toList(),
+      groups: payload.groups.map(SubscriptionGroup.fromMap).toList(),
+    );
+    final plan = _defaultBuilder(
+      subscription,
+      selectedProxyTag: lowestProxyTag,
+      capabilities: LibboxCapabilities.parseOrLegacy(
+        '{"api_version":1,"supports_provider_profiles":true}',
+      ),
+    ).build();
+    final nodes = (plan['outbounds'] as List).cast<Map<String, dynamic>>();
+    expect(nodes.first['default'], lowestProxyTag);
+    final fastest = nodes.singleWhere((node) => node['tag'] == lowestProxyTag);
+    final catalog = ProxySelectionCatalog(
+      subscription.outbounds,
+      subscription.groups,
+    );
+    expect(fastest['outbounds'], catalog.candidateTags);
+    expect(fastest['outbounds'], hasLength(4));
   });
 
   test('keeps Xray balancer members scoped to their source config', () {
@@ -1673,10 +1730,8 @@ void main() {
         outbounds[outbounds[aliases.first]!['fallback']]!['server'],
         'reserve-one.example',
       );
-      expect(
-        outbounds.values.where((outbound) => outbound['tag'] == 'lowest'),
-        isEmpty,
-      );
+      expect(outbounds[lowestProxyTag]!['outbounds'], catalog.candidateTags);
+      expect(catalog.resolveSelection(lowestProxyTag), lowestProxyTag);
       expect(
         SingboxConfigBuilder.xrayProfileCompatibilityError(
           subscription,
@@ -1703,6 +1758,7 @@ void main() {
       final selector = legacyOutbounds.singleWhere((o) => o['tag'] == 'select');
       expect(selector['default'], xrayProfileRejectTag);
       expect(selector['outbounds'], isNot(contains(profile.tag)));
+      expect(selector['outbounds'], isNot(contains(lowestProxyTag)));
       expect(
         selector['outbounds'],
         contains(catalog.standaloneOutbounds.single.tag),

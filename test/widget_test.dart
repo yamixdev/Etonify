@@ -683,6 +683,7 @@ void main() {
         localizationsDelegates: appLocalizationsDelegates,
         home: ProxiesPage(
           proxies: [
+            _proxy(lowestProxyTag, 'Lowest'),
             _proxy('entry', 'Entry', latency: 110),
             _proxy('exit', 'Exit'),
           ],
