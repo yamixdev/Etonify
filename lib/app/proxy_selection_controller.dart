@@ -253,7 +253,7 @@ class ProxySelectionController {
     return ProxySelectionCatalog(
       subscription.outbounds,
       subscription.groups,
-    ).resolveSelection(normalized);
+    ).resolveSelection(preferredTag);
   }
 
   static String effectiveSelectedProxyTag({

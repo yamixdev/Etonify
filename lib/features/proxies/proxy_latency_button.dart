@@ -1,5 +1,55 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widget_previews.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:meow_client/l10n/app_localizations.dart';
+import 'package:meow_client/models/proxy_runtime_visual_state.dart';
+
+class ManualServerPing extends StatelessWidget {
+  const ManualServerPing({
+    super.key,
+    required this.name,
+    required this.state,
+    required this.fallback,
+    required this.onTest,
+  });
+
+  final String name;
+  final ValueListenable<ProxyRuntimeVisualState?> state;
+  final ProxyRuntimeVisualState fallback;
+  final VoidCallback? onTest;
+
+  @override
+  Widget build(BuildContext context) =>
+      ValueListenableBuilder<ProxyRuntimeVisualState?>(
+        valueListenable: state,
+        builder: (context, value, _) {
+          final l10n = AppLocalizations.of(context);
+          final current = value ?? fallback;
+          final delay = current.latency;
+          final label = current.latencyChecking
+              ? l10n.checkingLatencyShort
+              : current.latencyUnavailable ||
+                    current.latencyError?.isNotEmpty == true
+              ? l10n.proxyUnavailable
+              : delay == null || delay <= 0
+              ? l10n.proxyLatencyNoResult
+              : '${current.latencyFresh ? '' : '≈ '}$delay ms';
+          return ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 100),
+            child: ProxyLatencyButton(
+              label: '${l10n.urlTestTitle} · $name',
+              onPressed: current.latencyChecking ? null : onTest,
+              child: Text(
+                label,
+                textAlign: TextAlign.center,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          );
+        },
+      );
+}
 
 /// A separate gesture target: scrolling cancels the tap recognizer, and taps
 /// never fall through to the surrounding server-selection row.

@@ -81,6 +81,9 @@ object SingboxController {
     internal fun networkServerLabel(): String? = networkSelection
         ?.takeIf { running && it.runtime == activeRuntimeGeneration }
         ?.choice?.let { it.label ?: it.tag }
+    internal fun networkTileLabel(): String? = networkSelection
+        ?.takeIf { running && it.runtime == activeRuntimeGeneration }
+        ?.choice?.let { if (it.tag == "lowest") "Auto" else it.tileLabel ?: it.label ?: it.tag }
     internal fun committedNetworkServerTag(runtime: Long, network: Long): String? =
         networkSelection?.takeIf { it.runtime == runtime && it.network == network }?.choice?.tag
     val externalStopRevision: Long get() = externalStopGeneration.get()

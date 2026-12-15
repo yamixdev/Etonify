@@ -4,6 +4,36 @@ import 'package:meow_client/models/subscription.dart';
 import 'package:meow_client/models/url_test_progress.dart';
 
 void main() {
+  test('fastest follows the working server after the previous one fails', () {
+    final controller = ProxyRuntimeController();
+    addTearDown(controller.dispose);
+    controller.runtimeLowestSelections['lowest'] = 'vless-1';
+    controller.applyGroupUpdates(
+      _input(
+        selectedProxyTag: 'lowest',
+        rawGroups: [
+          {'tag': 'select', 'selected': 'lowest'},
+          {
+            'tag': 'lowest',
+            'selected': 'vless-2',
+            'items': [
+              {'tag': 'vless-1', 'status': 'unavailable', 'time': 100},
+              {
+                'tag': 'vless-2',
+                'status': 'available',
+                'delay': 87,
+                'time': 100,
+              },
+            ],
+          },
+        ],
+      ),
+    );
+    expect(controller.runtimeLowestSelections['lowest'], 'vless-2');
+    expect(controller.runtimeLatencies['vless-2'], 87);
+    expect(controller.unavailableLatencyTags, contains('vless-1'));
+  });
+
   test('an explicit empty provider selection clears the previous egress', () {
     final controller = ProxyRuntimeController();
     addTearDown(controller.dispose);

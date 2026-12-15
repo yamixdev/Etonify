@@ -12,6 +12,22 @@ import org.robolectric.annotation.Config
 @Config(sdk = [28], manifest = Config.NONE)
 class NetworkServerRuntimeConfigTest {
     @Test
+    fun `tile uses the group without renaming the server or leaking metadata to the core`() {
+        val config = """
+            {"etonify_profile_id":"sub",
+             "etonify_profile_server_labels":{"leaf":"de-salaman"},
+             "etonify_profile_tile_labels":{"leaf":"Швеция"},
+             "outbounds":[{"type":"selector","tag":"select","default":"leaf","outbounds":["leaf"]}]}
+        """.trimIndent()
+        val root = JSONObject(config)
+        val choice = requireNotNull(NetworkServerProfile.removeFrom(root)).choice("leaf")
+        assertEquals("Швеция", choice.tileLabel)
+        assertEquals("de-salaman", choice.label)
+        assertFalse(root.has(NetworkServerProfile.TILE_LABELS_CONFIG_KEY))
+        assertFalse(JSONObject(NetworkServerProfile.coreConfig(config)).has(NetworkServerProfile.TILE_LABELS_CONFIG_KEY))
+    }
+
+    @Test
     fun `startup primes the selector and binds only independent proxy sockets`() {
         val config = """
             {"outbounds":[

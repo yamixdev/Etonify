@@ -59,6 +59,7 @@ class _SettingsNetworkServersPageState
       final servers = _choices(
         visible.outbounds,
         visible.groups,
+        fastestName: AppLocalizations.of(context).proxyLowestName,
         markAllServersRussia: markAllServersRussia,
       );
       final aliases = proxySelectionAliases(profile?.groups ?? const []);
@@ -89,7 +90,7 @@ class _SettingsNetworkServersPageState
               entry.key: ?visibleByTag[entry.value],
           if (servers.firstOrNull case final first?)
             for (final tag in reservedProxyTags.where(isSyntheticProxyTag))
-              tag: first,
+              if (!visibleByTag.containsKey(tag)) tag: first,
         };
         _settings = settings;
       });
@@ -289,6 +290,7 @@ class _NetworkServerChoice {
     required this.type,
     required this.country,
     this.address = '',
+    this.ping,
     this.members = const [],
   });
 
@@ -308,6 +310,7 @@ class _NetworkServerChoice {
           ? SubscriptionStore.inferCountryCodeFromName(node.name) ?? ''
           : country,
       address: SingboxConfigBuilder.outboundServerAddress(node.config),
+      ping: node.info.latestPing,
     );
   }
 
@@ -316,12 +319,15 @@ class _NetworkServerChoice {
   final String type;
   final String country;
   final String address;
+  final int? ping;
   final List<_NetworkServerChoice> members;
   late final String searchText = '$name $type $address $country'.toLowerCase();
 
   String detail(AppLocalizations l10n, {required bool showAddress}) {
     if (members.isEmpty) {
-      final protocol = type.toUpperCase();
+      final protocol = ping == null || ping! <= 0
+          ? type.toUpperCase()
+          : '${type.toUpperCase()} · ≈ $ping ms';
       return showAddress && address.isNotEmpty
           ? '$protocol · $address'
           : protocol;
@@ -336,6 +342,7 @@ class _NetworkServerChoice {
 List<_NetworkServerChoice> _choices(
   List<Outbound> outbounds,
   List<SubscriptionGroup> groups, {
+  required String fastestName,
   required bool markAllServersRussia,
 }) {
   final excluded = {
@@ -376,7 +383,16 @@ List<_NetworkServerChoice> _choices(
       choices[node.tag] = server;
     }
   }
-  return [for (final tag in catalog.candidateTags) ?choices[tag]];
+  return [
+    for (final tag in catalog.candidateTags) ?choices[tag],
+    if (catalog.supportsFastest && choices.length > 1)
+      _NetworkServerChoice(
+        tag: lowestProxyTag,
+        name: fastestName,
+        type: 'urltest',
+        country: '',
+      ),
+  ];
 }
 
 class _NetworkServerPicker extends StatefulWidget {

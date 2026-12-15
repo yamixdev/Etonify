@@ -17,6 +17,7 @@ import com.etonify.meow_client.singbox.MeowBoxService
 import com.etonify.meow_client.singbox.MeowProxyService
 import com.etonify.meow_client.singbox.MeowProbeService
 import com.etonify.meow_client.singbox.MeowVpnService
+import com.etonify.meow_client.singbox.NetworkServerProfile
 import com.etonify.meow_client.singbox.RuntimeServiceModeResolver
 import com.etonify.meow_client.singbox.SingboxController
 import org.json.JSONObject
@@ -217,7 +218,7 @@ class MeowQuickSettingsTileService : TileService() {
     }
 
     private fun readActiveTileLabel(): String? {
-        SingboxController.networkServerLabel()?.let { return it }
+        SingboxController.networkTileLabel()?.let { return it }
         val persistedLabel = runCatching {
             val value = openFileInput(QUICK_TILE_LABEL_FILE).bufferedReader().use { it.readText() }
             value.trim().ifEmpty { null }
@@ -237,7 +238,12 @@ class MeowQuickSettingsTileService : TileService() {
                 }
                 val selected = outbound.optString("default").trim()
                 if (selected.isNotEmpty()) {
-                    return@runCatching selected
+                    if (selected == "lowest") return@runCatching "Auto"
+                    return@runCatching root.optJSONObject(NetworkServerProfile.TILE_LABELS_CONFIG_KEY)
+                        ?.optString(selected)?.takeIf(String::isNotBlank)
+                        ?: root.optJSONObject(NetworkServerProfile.LABELS_CONFIG_KEY)
+                            ?.optString(selected)?.takeIf(String::isNotBlank)
+                        ?: selected
                 }
             }
             null

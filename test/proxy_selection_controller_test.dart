@@ -273,6 +273,13 @@ void main() {
       ],
     );
 
+    expect(
+      controller.validSelectedProxyTagForSubscription(
+        subscription,
+        lowestProxyTag,
+      ),
+      lowestProxyTag,
+    );
     for (final legacyTag in const <String>[
       mixedProxyTag,
       lowestOpenProxyTag,

@@ -333,7 +333,8 @@ Future<ProxyMetadataReplacement> replaceProxyMetadataInBackground(
 }, debugName: 'etonify-proxy-metadata');
 
 const androidVpnProfileConfigKey = 'etonify_profile_id';
-const _androidVpnServerLabelsConfigKey = 'etonify_profile_server_labels';
+const androidVpnServerLabelsConfigKey = 'etonify_profile_server_labels';
+const androidVpnTileLabelsConfigKey = 'etonify_profile_tile_labels';
 const androidVpnSelectionAliasesConfigKey = 'etonify_profile_selection_aliases';
 
 class SingboxConfigBuildInput {
@@ -691,6 +692,20 @@ AppProxySummary _buildHomeDisplayProxy(
     );
   }
 
+  if (isLowestProxyTag(selectedTag)) {
+    final chosen = _runtimeLowestOutboundTagFor(input, lowestProxyTag);
+    final group = groupByTag[chosen];
+    final leaf = outboundByTag[chosen];
+    return _fastestSummary(
+      input,
+      catalog,
+      group != null
+          ? groupSummary(group)
+          : leaf == null
+          ? null
+          : summaryForOutbound(leaf),
+    );
+  }
   final group = groupByTag[selectedTag];
   if (group != null) {
     return groupSummary(group);
@@ -746,10 +761,52 @@ String _resolveDisplayedProxyTag(
   )) {
     return selectedTag;
   }
+  if (catalog.supportsFastest && isLowestProxyTag(selectedTag)) {
+    return selectedTag;
+  }
   final legacyChoice = isSyntheticProxyTag(selectedTag)
       ? _runtimeLowestOutboundTagFor(input, lowestProxyTag)
       : null;
   return catalog.resolveSelection(legacyChoice ?? selectedTag);
+}
+
+AppProxySummary _fastestSummary(
+  ProxyCacheBuildInput input,
+  ProxySelectionCatalog catalog,
+  AppProxySummary? chosen,
+) {
+  final child =
+      chosen != null &&
+          catalog.automaticCandidates.contains(chosen.tag) &&
+          !chosen.latencyUnavailable &&
+          chosen.latencyError == null
+      ? chosen
+      : null;
+  final protocol = 'URLTest · ${child?.protocolLabel ?? 'auto'}';
+  return AppProxySummary(
+    tag: lowestProxyTag,
+    displayName: lowestProxyDisplayName(lowestProxyTag, child?.displayName),
+    countryCode: child?.countryCode ?? '',
+    type: child?.type ?? 'urltest',
+    server: '',
+    port: 0,
+    ip: child?.ip ?? '',
+    detailText: protocol,
+    protocolLabel: protocol,
+    endpointLabel: child?.endpointLabel ?? '',
+    selectedChildTag: child?.tag,
+    selectedChildName: child?.displayName,
+    latency: child?.latency,
+    latencyFresh: child?.latencyFresh ?? false,
+    latencyChecking: child?.latencyChecking ?? input.urlTestInFlight,
+    latencyUnavailable:
+        child == null &&
+        catalog.automaticCandidates.every(
+          input.unavailableLatencyTags.contains,
+        ),
+    latencyError: null,
+    highlighted: isLowestProxyTag(input.selectedProxyTag),
+  );
 }
 
 // Only primary references are navigable/testable group members. Fallbacks
@@ -912,6 +969,13 @@ ProxyCacheBuildResult buildProxyCache(ProxyCacheBuildInput input) {
     groupSummaries.add(groupSummary);
   }
 
+  if (catalog.supportsFastest) {
+    proxySummariesByTag[lowestProxyTag] = _fastestSummary(
+      input,
+      catalog,
+      proxySummariesByTag[_runtimeLowestOutboundTagFor(input, lowestProxyTag)],
+    );
+  }
   final activeTag = _resolveDisplayedProxyTag(input, subscription, catalog);
   final activeProxy = proxySummariesByTag[activeTag];
 
@@ -923,6 +987,7 @@ ProxyCacheBuildResult buildProxyCache(ProxyCacheBuildInput input) {
       _fallbackDisplayProxy(subscription, selectableOutbounds);
 
   final topLevelSummaries = <AppProxySummary>[
+    if (catalog.supportsFastest) proxySummariesByTag[lowestProxyTag]!,
     ...groupSummaries.where(
       (group) => catalog.candidateTags.contains(group.tag),
     ),
@@ -955,7 +1020,9 @@ ProxyCacheBuildResult buildProxyCache(ProxyCacheBuildInput input) {
         for (final proxy in children) proxy.tag: proxy,
       displayProxy.tag: displayProxy,
     },
-    totalTopLevelProxyCount: topLevelSummaries.length,
+    // The automatic mode is not another server in the profile counter.
+    totalTopLevelProxyCount:
+        topLevelSummaries.length - (catalog.supportsFastest ? 1 : 0),
     unsupportedWireGuardCount: unsupportedWireGuardCount,
     concreteServerTags: concreteTags,
     groupCountryCodes: groupCountryCodes,
@@ -1058,13 +1125,18 @@ _buildSingboxConfig(SingboxConfigBuildInput input) {
       .where((outbound) => outbound['tag'] == 'select')
       .firstOrNull;
   final selectorDefaultTag = selector?['default'] as String?;
-  final legacyAutomaticReplacement = (selector?['outbounds'] as List?)
-      ?.whereType<String>()
-      .firstWhere((tag) => tag != 'direct', orElse: () => '');
+  final selectorTags =
+      (selector?['outbounds'] as List?)?.whereType<String>() ??
+      const <String>[];
+  final legacyAutomaticReplacement = selectorTags
+      .where((tag) => tag != 'direct' && !isSyntheticProxyTag(tag))
+      .firstOrNull;
   final runtimeConfig = <String, dynamic>{
     if (input.includeAndroidProfileId && profile != null) ...{
       androidVpnProfileConfigKey: profile.id,
-      _androidVpnServerLabelsConfigKey: {
+      androidVpnTileLabelsConfigKey: proxyTileGroupLabels(profile.groups),
+      androidVpnServerLabelsConfigKey: {
+        if (selectorTags.contains(lowestProxyTag)) lowestProxyTag: 'Auto',
         for (final server in profile.outbounds) server.tag: server.name,
         for (final group in profile.groups) group.tag: group.name,
         for (final chain in profile.proxyChains) chain.tag: chain.name,
@@ -1074,7 +1146,7 @@ _buildSingboxConfig(SingboxConfigBuildInput input) {
         if (legacyAutomaticReplacement != null &&
             legacyAutomaticReplacement.isNotEmpty)
           for (final tag in reservedProxyTags.where(isSyntheticProxyTag))
-            tag: legacyAutomaticReplacement,
+            if (!selectorTags.contains(tag)) tag: legacyAutomaticReplacement,
       },
     },
     ...config,

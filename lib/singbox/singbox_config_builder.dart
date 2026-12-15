@@ -2,7 +2,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:meow_client/core/lowest_proxy_groups.dart'
-    show isLowestProxyTag;
+    show isLowestProxyTag, lowestProxyTag;
 import 'package:meow_client/core/proxy_selection_catalog.dart';
 import 'package:meow_client/data/local/app_settings_store.dart';
 import 'package:meow_client/data/routing/traffic_rule_override.dart';
@@ -294,6 +294,7 @@ class SingboxConfigBuilder {
       ...chainTags,
       ...selectableOutboundTags,
       ...manualTags,
+      if (selectionCatalog.supportsFastest) lowestProxyTag,
     }.toList(growable: false);
     final hasProxies = outboundTags.isNotEmpty;
     final normalizedSplitRoutingPackages = _normalizedSplitRoutingPackages();
@@ -611,6 +612,11 @@ class SingboxConfigBuilder {
           if (hasProxies) ...groupOutbounds.values,
           ...chainOutbounds,
           ...outbounds.map(_buildProxyOutbound),
+          if (selectionCatalog.supportsFastest)
+            _urlTestOutbound(
+              lowestProxyTag,
+              selectionCatalog.automaticCandidates,
+            ),
           ...serviceOutbounds.values,
           if (selectorDefault == xrayProfileRejectTag ||
               visibleGroups.any(
@@ -1108,12 +1114,24 @@ class SingboxConfigBuilder {
     final memberTags = group.outboundTags
         .where(visibleOutboundTags.contains)
         .toList(growable: false);
+    return _urlTestOutbound(
+      group.tag,
+      memberTags,
+      method: group.urlTestConfig.method,
+    );
+  }
+
+  Map<String, dynamic> _urlTestOutbound(
+    String tag,
+    List<String> memberTags, {
+    String? method,
+  }) {
     return {
       'type': 'urltest',
-      'tag': group.tag,
+      'tag': tag,
       'outbounds': memberTags,
       if (_supportsLegacyUrlTestConfigExtensions)
-        ...?_urltestMethodEntry(group.urlTestConfig.method),
+        ...?_urltestMethodEntry(method),
       'url': activeSubscription?.urlTestConfig.url ?? urlTestUrl,
       'interval': _urltestInterval(
         activeSubscription?.urlTestConfig.intervalSeconds ??

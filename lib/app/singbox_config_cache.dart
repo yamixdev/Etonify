@@ -2,7 +2,7 @@ part of 'app_background_tasks.dart';
 
 // Bump when config generation/validation semantics change, even if the native
 // contract stays the same. Only one entry is retained, in private app storage.
-const _configCacheSchema = 11;
+const _configCacheSchema = 12;
 
 Map<String, Object?> _subscriptionConfigIdentity(Subscription subscription) => {
   'id': subscription.id,
@@ -402,6 +402,8 @@ SingboxConfigBuildResult _restoreConfigEntry(
                   ? jsonDecode(json) as Map<String, dynamic>
                   : Map<String, dynamic>.of(decodedConfig))
               ..remove(androidVpnProfileConfigKey)
+              ..remove(androidVpnServerLabelsConfigKey)
+              ..remove(androidVpnTileLabelsConfigKey)
               ..remove(androidVpnSelectionAliasesConfigKey))
           : const <String, dynamic>{},
       proxyOutboundTagsByIndex:

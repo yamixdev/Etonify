@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meow_client/app/app_background_tasks.dart';
 import 'package:meow_client/features/proxies/proxies_page.dart';
+import 'package:meow_client/features/proxies/proxy_latency_button.dart';
 import 'package:meow_client/features/proxies/proxy_panel_shell.dart';
 import 'package:meow_client/l10n/app_localizations.dart';
 import 'package:meow_client/models/app_view_models.dart';
@@ -113,6 +114,46 @@ Widget _page({
 }
 
 void main() {
+  testWidgets('manual chooser updates each ping without selecting the server', (
+    tester,
+  ) async {
+    final ping = ValueNotifier<ProxyRuntimeVisualState?>(null);
+    addTearDown(ping.dispose);
+    var tested = 0;
+    var selected = 0;
+    await tester.pumpWidget(
+      _app(
+        Scaffold(
+          body: ListTile(
+            title: const Text('Server A'),
+            onTap: () => selected++,
+            trailing: ManualServerPing(
+              name: 'Server A',
+              state: ping,
+              fallback: const ProxyRuntimeVisualState(latency: 140),
+              onTest: () => tested++,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('≈ 140 ms'));
+    await tester.pump();
+    expect(tested, 1);
+    expect(selected, 0);
+    ping.value = const ProxyRuntimeVisualState(latency: 27, latencyFresh: true);
+    await tester.pump();
+    expect(find.text('27 ms'), findsOneWidget);
+    ping.value = const ProxyRuntimeVisualState(
+      latency: 27,
+      latencyUnavailable: true,
+    );
+    await tester.pump();
+    expect(find.text('27 ms'), findsNothing);
+    await tester.tap(find.text('Server A'));
+    expect(selected, 1);
+  });
+
   testWidgets('current choice keeps the group hint until protocols are known', (
     tester,
   ) async {

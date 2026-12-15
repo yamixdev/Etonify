@@ -14,7 +14,8 @@ class ProxySelectionCatalog {
         .where((outbound) => !outbound.info.deleted)
         .map((outbound) => outbound.tag)
         .toSet();
-    liveTags.addAll(providerDirectOutbounds(groups).keys);
+    final serviceTags = providerDirectOutbounds(groups).keys;
+    liveTags.addAll(serviceTags);
     final liveGroups = groups
         .map(
           (group) => group.copyWith(
@@ -73,6 +74,22 @@ class ProxySelectionCatalog {
     }
     final groupByTag = {for (final group in liveGroups) group.tag: group};
     final concreteTags = concreteSubscriptionServerTags(outbounds, liveGroups);
+    // Keep provider routing intact. A URLTest wrapping an Xray routing
+    // profile cannot reproduce its per-destination rules. Plain groups
+    // compete as a unit, never against their own individual members.
+    // Exclude profiles that could implicitly promote a DIRECT dependency.
+    final providerRouting =
+        serviceTags.isNotEmpty ||
+        groups.any((group) => group.config[xrayProfileKey] == true);
+    final roots = {
+      for (final group in this.groups)
+        if (group.outboundTags.any(concreteTags.contains)) group.tag,
+      for (final node in standaloneOutbounds)
+        if (concreteTags.contains(node.tag)) node.tag,
+    };
+    automaticCandidates = providerRouting
+        ? const []
+        : candidateTags.where(roots.contains).toList(growable: false);
     final seen = <String>{};
     manualSelectionTags = candidateTags.toSet();
     void visit(String tag) {
@@ -101,6 +118,8 @@ class ProxySelectionCatalog {
   late final Set<String> memberTags;
   late final List<Outbound> standaloneOutbounds;
   late final List<String> candidateTags;
+  late final List<String> automaticCandidates;
+  bool get supportsFastest => automaticCandidates.length > 1;
   late final Set<String> manualSelectionTags;
 
   String get defaultTag => candidateTags.firstOrNull ?? '';
@@ -108,7 +127,11 @@ class ProxySelectionCatalog {
   String resolveSelection(String preferredTag) {
     final normalized = normalizeProxySelectionTag(preferredTag);
     if (manualSelectionTags.contains(normalized)) return normalized;
-    if (isLowestProxyTag(normalized)) return defaultTag;
+    if (isLowestProxyTag(normalized)) {
+      return supportsFastest && preferredTag.trim() == lowestProxyTag
+          ? lowestProxyTag
+          : defaultTag;
+    }
     final alias = proxySelectionAliases(groups)[normalized];
     if (alias != null) return alias;
     // Old selections of hidden dependencies still resolve to their owner.
@@ -120,6 +143,33 @@ class ProxySelectionCatalog {
     }
     return defaultTag;
   }
+}
+
+/// A manual member can belong to several groups. Only use an unambiguous
+/// owner for a tile. An explicitly selected group always keeps its own name.
+Map<String, String> proxyTileGroupLabels(Iterable<SubscriptionGroup> groups) {
+  final names = <String, String>{};
+  final owners = <String, String>{};
+  final ambiguous = <String>{};
+  for (final group in groups) {
+    if (group.config['_provider_root'] == true ||
+        group.config['_group_only'] == true) {
+      continue;
+    }
+    final name = group.name.trim();
+    if (name.isEmpty) continue;
+    names[group.tag] = name;
+    for (final tag in [...group.outboundTags, ...group.fallbackOutboundTags]) {
+      if (owners.putIfAbsent(tag, () => group.tag) != group.tag) {
+        ambiguous.add(tag);
+      }
+    }
+  }
+  return {
+    for (final entry in owners.entries)
+      if (!ambiguous.contains(entry.key)) entry.key: names[entry.value]!,
+    ...names,
+  };
 }
 
 /// A chain exit must be a concrete proxy whose outbound can take a detour.

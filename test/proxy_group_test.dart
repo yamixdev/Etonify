@@ -19,6 +19,138 @@ import 'package:meow_client/singbox/libbox_capabilities.dart';
 import 'package:meow_client/models/xray_provider_profile.dart';
 
 void main() {
+  test('fastest is opt-in and shares the concrete probe results', () {
+    const subscription = Subscription(
+      id: 'flat',
+      name: 'Flat',
+      url: '',
+      outbounds: [
+        Outbound(
+          tag: 'slow',
+          name: 'Slow',
+          config: {
+            'type': 'trojan',
+            'server': 'slow.example',
+            'server_port': 443,
+            'password': 'p',
+          },
+        ),
+        Outbound(
+          tag: 'fast',
+          name: 'Fast',
+          config: {
+            'type': 'trojan',
+            'server': 'fast.example',
+            'server_port': 443,
+            'password': 'p',
+          },
+        ),
+      ],
+    );
+    for (final tag in ['slow', lowestProxyTag]) {
+      final plan = _defaultBuilder(
+        subscription,
+        selectedProxyTag: tag,
+      ).buildPlan();
+      final nodes = (plan.config['outbounds'] as List)
+          .cast<Map<String, dynamic>>();
+      expect(nodes.first['default'], tag);
+      expect(nodes.first['outbounds'], contains(lowestProxyTag));
+      final auto = nodes.singleWhere((node) => node['tag'] == lowestProxyTag);
+      expect(auto['type'], 'urltest');
+      expect(auto['outbounds'], ['slow', 'fast']);
+      expect(plan.urlTestOutboundTags, unorderedEquals(['slow', 'fast']));
+      for (final entry in plan.proxyOutboundTagsByIndex.entries) {
+        expect(nodes[entry.key]['tag'], entry.value);
+      }
+    }
+    const input = ProxyCacheBuildInput(
+      subscription: subscription,
+      selectedProxyTag: lowestProxyTag,
+      lowestLatency: 5,
+      runtimeLowestOutboundTag: 'fast',
+      runtimeLowestSelections: {lowestProxyTag: 'fast'},
+      urlTestInFlight: false,
+      runtimeLatencies: {'fast': 31},
+      unavailableLatencyTags: {'slow'},
+      latencyErrors: {},
+      runtimeGroupSelections: {},
+      markAllServersRussia: false,
+    );
+    for (final result in [buildProxyCache(input), buildHomeProxyCache(input)]) {
+      expect(result.displayProxy!.tag, lowestProxyTag);
+      expect(result.displayProxy!.selectedChildTag, 'fast');
+      expect(result.displayProxy!.latency, 31);
+      expect(result.totalTopLevelProxyCount, 2);
+      expect(result.concreteServerTags, unorderedEquals(['slow', 'fast']));
+    }
+    expect(buildProxyCache(input).activeProxies.first.tag, lowestProxyTag);
+    final rules = ProxyExclusionRules(excludedTags: {'slow'});
+    final eligible = rules.eligibleSubscription(subscription);
+    final catalog = ProxySelectionCatalog(eligible.outbounds, eligible.groups);
+    expect(catalog.supportsFastest, isFalse);
+    expect(catalog.resolveSelection(lowestProxyTag), 'fast');
+    final runtime = _defaultBuilder(
+      rules.runtimeSubscription(subscription),
+      selectedProxyTag: lowestProxyTag,
+    ).build();
+    expect(
+      (runtime['experimental']
+          as Map<String, dynamic>)['url_test_excluded_tags'],
+      ['slow'],
+    );
+  });
+
+  test('fastest cannot implicitly select a provider direct dependency', () {
+    const nodes = [
+      Outbound(
+        tag: 'a',
+        name: 'A',
+        config: {'type': 'trojan', 'server': 'a.example'},
+      ),
+      Outbound(
+        tag: 'b',
+        name: 'B',
+        config: {'type': 'trojan', 'server': 'b.example'},
+      ),
+    ];
+    const group = SubscriptionGroup(
+      tag: 'provider',
+      name: 'Provider',
+      outboundTags: ['a'],
+      config: {
+        'type': 'selector',
+        'outbounds': ['a', 'bypass'],
+        '_direct_outbounds': {
+          'bypass': {'tag': 'bypass', 'type': 'direct'},
+        },
+      },
+    );
+    final catalog = ProxySelectionCatalog(nodes, const [group]);
+    expect(catalog.candidateTags, ['provider', 'b']);
+    expect(catalog.supportsFastest, isFalse);
+  });
+
+  test(
+    'tile shows the unique owning group without guessing shared members',
+    () {
+      const sweden = SubscriptionGroup(
+        tag: 'se',
+        name: 'Швеция',
+        outboundTags: ['de-1', 'de-2'],
+      );
+      const other = SubscriptionGroup(
+        tag: 'other',
+        name: 'Other',
+        outboundTags: ['de-2'],
+      );
+      final labels = proxyTileGroupLabels([sweden, other]);
+      expect(labels['de-1'], 'Швеция');
+      expect(labels['se'], 'Швеция');
+      expect(labels, isNot(contains('de-2')));
+    },
+  );
+
   test(
     'runtime retains membership so removing an exclusion needs no restart',
     () {
@@ -262,7 +394,12 @@ void main() {
         containsAll(['parent', 'nested', 'leaf', 'standalone']),
       );
       expect(root['outbounds'], isNot(contains('orphan-helper')));
-      expect(outbounds.map((node) => node['tag']), isNot(contains('lowest')));
+      expect(
+        outbounds.singleWhere(
+          (node) => node['tag'] == lowestProxyTag,
+        )['outbounds'],
+        ['parent', 'standalone'],
+      );
     }
   });
   test(
@@ -648,6 +785,7 @@ void main() {
         expect(cache.displayProxy?.ip, '203.0.113.1');
       }
       expect(buildProxyCache(input).activeProxies.map((node) => node.tag), [
+        lowestProxyTag,
         ...catalog.roots.map((node) => node.tag),
       ]);
       final lowestInput = ProxyCacheBuildInput(
@@ -2010,7 +2148,7 @@ void main() {
     expect(pool.outboundTags, isNot(contains(reserve.tag)));
   });
 
-  test('keeps provider URLTest tuning without generating a global group', () {
+  test('keeps provider URLTest tuning with a separate fastest group', () {
     const group = SubscriptionGroup(
       tag: 'group-auto',
       name: 'Auto group',
@@ -2119,9 +2257,15 @@ void main() {
       'standalone',
       'leaf-1',
       'leaf-2',
+      lowestProxyTag,
     ]);
     expect(selector['default'], 'group-auto');
-    expect(outbounds.map((entry) => entry['tag']), isNot(contains('lowest')));
+    final fastest = outbounds.singleWhere(
+      (entry) => entry['tag'] == lowestProxyTag,
+    );
+    expect(fastest['outbounds'], ['group-auto', 'standalone']);
+    expect(fastest['url'], groupUrltest['url']);
+    expect(fastest['method'], isNot('setback'));
     expect(
       outbounds.map((entry) => entry['tag']).toSet().intersection({
         'lowest-open',
@@ -2163,7 +2307,7 @@ void main() {
     );
     expect(
       stableOutbounds.map((entry) => entry['tag']),
-      isNot(contains(lowestProxyTag)),
+      contains(lowestProxyTag),
     );
     final stableGroup = stableOutbounds.firstWhere(
       (entry) => entry['tag'] == 'group-auto',
@@ -2975,8 +3119,13 @@ void main() {
         .cast<Map<String, dynamic>>();
     final selector = outbounds.firstWhere((entry) => entry['tag'] == 'select');
     expect(selector['default'], 'leaf-fi');
-    expect(selector['outbounds'], ['leaf-fi', 'leaf-ru', 'leaf-kz', 'leaf-us']);
-    expect(outbounds.map((entry) => entry['tag']), isNot(contains('lowest')));
+    expect(selector['outbounds'], [
+      'leaf-fi',
+      'leaf-ru',
+      'leaf-kz',
+      'leaf-us',
+      lowestProxyTag,
+    ]);
     expect(
       outbounds.map((entry) => entry['tag']).toSet().intersection({
         'lowest-open',
@@ -3036,7 +3185,7 @@ void main() {
         (entry) => entry['tag'] == 'select',
       );
       expect(selector['default'], 'leaf-fi');
-      expect(selector['outbounds'], ['leaf-fi', 'leaf-us']);
+      expect(selector['outbounds'], ['leaf-fi', 'leaf-us', lowestProxyTag]);
 
       final cache = buildProxyCache(
         ProxyCacheBuildInput(
@@ -3239,7 +3388,7 @@ void main() {
     expect(selectedGroup.countryCode, 'US');
   });
 
-  test('legacy runtime selection resolves to the active provider group', () {
+  test('fastest preserves the selected provider group and its latency', () {
     const subscription = Subscription(
       id: 'sub',
       name: 'Sub',
@@ -3309,13 +3458,13 @@ void main() {
     );
 
     final active = cache.displayProxy!;
-    expect(active.tag, 'group-auto');
-    expect(active.selectedChildTag, 'leaf-us');
+    expect(active.tag, lowestProxyTag);
+    expect(active.selectedChildTag, 'group-auto');
     expect(active.countryCode, 'US');
     expect(active.latency, 42);
   });
 
-  test('legacy runtime selection uses only the current server latency', () {
+  test('fastest uses only the current server latency', () {
     const subscription = Subscription(
       id: 'sub',
       name: 'Sub',
@@ -3365,7 +3514,8 @@ void main() {
       ),
     );
     final active = cache.displayProxy!;
-    expect(active.tag, 'leaf-fr');
+    expect(active.tag, lowestProxyTag);
+    expect(active.selectedChildTag, 'leaf-fr');
     expect(active.latency, isNull);
     expect(active.latencyFresh, isFalse);
   });

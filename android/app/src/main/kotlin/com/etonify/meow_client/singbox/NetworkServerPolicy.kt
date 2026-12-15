@@ -111,17 +111,20 @@ internal data class NetworkServerProfile(
     val defaultTag: String,
     val labels: Map<String, String> = emptyMap(),
     val selectionAliases: Map<String, String> = emptyMap(),
+    val tileLabels: Map<String, String> = emptyMap(),
 ) {
-    fun choice(tag: String) = NetworkServerChoice(id, tag, labels[tag])
+    fun choice(tag: String) = NetworkServerChoice(id, tag, labels[tag], tileLabels[tag])
 
     companion object {
         const val CONFIG_KEY = "etonify_profile_id"
         const val LABELS_CONFIG_KEY = "etonify_profile_server_labels"
+        const val TILE_LABELS_CONFIG_KEY = "etonify_profile_tile_labels"
         const val ALIASES_CONFIG_KEY = "etonify_profile_selection_aliases"
         const val REJECTED_PROFILE_TAG = "etonify-xray-reject"
 
         fun removeFrom(config: JSONObject): NetworkServerProfile? {
             val labels = config.remove(LABELS_CONFIG_KEY) as? JSONObject
+            val tileLabels = config.remove(TILE_LABELS_CONFIG_KEY) as? JSONObject
             val aliases = config.remove(ALIASES_CONFIG_KEY) as? JSONObject
             val id = (config.remove(CONFIG_KEY) as? String)?.takeIf(String::isNotBlank) ?: return null
             val outbounds = config.optJSONArray("outbounds") ?: return null
@@ -143,24 +146,33 @@ internal data class NetworkServerProfile(
                     val newTag = aliases.optString(oldTag)
                     if (oldTag !in tags && newTag in tags) oldTag to newTag else null
                 }?.toMap().orEmpty()
-                return NetworkServerProfile(id, tags, outbound.optString("default"), names, selectionAliases)
+                val tileNames = tags.mapNotNull { tag ->
+                    tileLabels?.optString(tag)?.trim()?.takeIf(String::isNotEmpty)?.let { tag to it }
+                }.toMap()
+                return NetworkServerProfile(id, tags, outbound.optString("default"), names, selectionAliases, tileNames)
             }
             return null
         }
 
         fun coreConfig(config: String): String {
             if (!config.contains("\"$CONFIG_KEY\"") && !config.contains("\"$LABELS_CONFIG_KEY\"") &&
-                !config.contains("\"$ALIASES_CONFIG_KEY\"")) return config
+                !config.contains("\"$TILE_LABELS_CONFIG_KEY\"") && !config.contains("\"$ALIASES_CONFIG_KEY\"")) return config
             val root = JSONObject(config)
             root.remove(CONFIG_KEY)
             root.remove(LABELS_CONFIG_KEY)
+            root.remove(TILE_LABELS_CONFIG_KEY)
             root.remove(ALIASES_CONFIG_KEY)
             return root.toString()
         }
     }
 }
 
-internal data class NetworkServerChoice(val profileId: String, val tag: String, val label: String?)
+internal data class NetworkServerChoice(
+    val profileId: String,
+    val tag: String,
+    val label: String?,
+    val tileLabel: String? = null,
+)
 
 private val outboundSocketOptions = listOf(
     "protect_path", "bind_interface", "inet4_bind_address", "inet6_bind_address",
