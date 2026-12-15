@@ -11,6 +11,7 @@ import 'package:meow_client/data/update/app_update_channel.dart';
 import 'package:meow_client/data/update/app_update_service.dart';
 import 'package:meow_client/features/settings/changelog_page.dart';
 import 'package:meow_client/features/settings/settings_ui.dart';
+import 'package:meow_client/features/settings/update_installation.dart';
 import 'package:meow_client/features/settings/update_package_details.dart';
 import 'package:meow_client/l10n/generated/app_localizations.dart';
 import 'package:meow_client/singbox/singbox_runtime.dart';
@@ -45,15 +46,12 @@ class _SettingsUpdatePageState extends State<SettingsUpdatePage>
   bool _downloading = false;
   bool _installing = false;
   bool _clearingUpdateCache = false;
-  bool? _canInstallApks;
   AppUpdateVerificationResult? _verification;
   String? _downloadedFilePath;
   late String _currentVersion = widget.currentVersion;
   int _currentVersionCode = 0;
   late AppUpdateInstallMode _installMode = widget.installMode;
   late AppUpdateChannel _updateChannel = widget.updateChannel;
-  AppUpdateInfo? _pendingAutoInstallInfo;
-  bool _resumingAutoInstall = false;
   AppUpdateDownloadOperation? _downloadOperation;
 
   @override
@@ -76,23 +74,6 @@ class _SettingsUpdatePageState extends State<SettingsUpdatePage>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       unawaited(_refreshInstalledVersion());
-      unawaited(_resumePendingAutoInstall());
-    }
-  }
-
-  Future<void> _resumePendingAutoInstall() async {
-    if (_resumingAutoInstall) return;
-    _resumingAutoInstall = true;
-    try {
-      final canInstall = await _refreshInstallPermissionStatus(
-        showFeedback: true,
-      );
-      final pending = _pendingAutoInstallInfo;
-      if (!canInstall || pending == null || !mounted || _downloading) return;
-      _pendingAutoInstallInfo = null;
-      await _download(pending, installAfterDownload: true);
-    } finally {
-      _resumingAutoInstall = false;
     }
   }
 
@@ -322,12 +303,6 @@ class _SettingsUpdatePageState extends State<SettingsUpdatePage>
       }
     }
 
-    if (mode == AppUpdateInstallMode.auto) {
-      _pendingAutoInstallInfo = info;
-      final canInstall = await _ensureInstallPermission();
-      if (!canInstall || !mounted) return;
-      _pendingAutoInstallInfo = null;
-    }
     await _download(
       info,
       installAfterDownload: mode == AppUpdateInstallMode.auto,
@@ -588,10 +563,15 @@ class _SettingsUpdatePageState extends State<SettingsUpdatePage>
         });
         return;
       }
-      final canInstall = await _ensureInstallPermission();
-      if (!mounted || !canInstall) return;
-      await AppUpdateService.instance.launchInstaller(
-        SingboxRuntime.instance.installDownloadedApk,
+      final info = _result?.info;
+      await launchUpdateInstaller(
+        context: context,
+        service: AppUpdateService.instance,
+        runtime: SingboxRuntime.instance,
+        isCurrent: () =>
+            mounted &&
+            identical(_result?.info, info) &&
+            _cachedInstallerPath == path,
       );
     } catch (error) {
       if (!mounted) return;
@@ -626,51 +606,6 @@ class _SettingsUpdatePageState extends State<SettingsUpdatePage>
     );
     if (!mounted) return;
     setState(() => _verification = verification);
-  }
-
-  Future<bool> _refreshInstallPermissionStatus({
-    bool showFeedback = false,
-  }) async {
-    final canInstall = await SingboxRuntime.instance.canInstallApks();
-    if (!mounted) return canInstall;
-    final previous = _canInstallApks;
-    setState(() => _canInstallApks = canInstall);
-    if (showFeedback && previous == false && canInstall) {
-      AppNotice.show(
-        context,
-        AppLocalizations.of(context).updatesInstallPermissionGranted,
-        tone: AppNoticeTone.success,
-      );
-    }
-    return canInstall;
-  }
-
-  Future<bool> _ensureInstallPermission() async {
-    final canInstall = await _refreshInstallPermissionStatus();
-    if (canInstall || !mounted) return canInstall;
-    final l10n = AppLocalizations.of(context);
-    final openSettings = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        icon: const Icon(Icons.install_mobile_rounded),
-        title: Text(l10n.updatesInstallPermissionTitle),
-        content: Text(l10n.updatesInstallPermissionMessage),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: Text(l10n.cancel),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: Text(l10n.updatesInstallPermissionOpen),
-          ),
-        ],
-      ),
-    );
-    if (openSettings == true) {
-      await SingboxRuntime.instance.openApkInstallSettings();
-    }
-    return false;
   }
 
   String? get _cachedInstallerPath {
@@ -750,7 +685,6 @@ class _SettingsUpdatePageState extends State<SettingsUpdatePage>
           _downloadedFilePath = null;
           _downloadProgress = null;
           _verification = null;
-          _pendingAutoInstallInfo = null;
           final previous = _result;
           _result =
               nextResult ??

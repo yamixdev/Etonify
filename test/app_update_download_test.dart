@@ -514,23 +514,38 @@ void main() {
     expect(retry, isNull);
   });
 
-  test('installer launch and cache deletion cannot overlap', () async {
-    final service = AppUpdateService.instance;
-    final held = Completer<void>();
-    final launch = service.launchInstaller(() => held.future);
-    try {
-      await expectLater(
-        service.deleteCachedInstallers(currentVersion: '0.3.0'),
-        throwsStateError,
-      );
-    } finally {
-      held.complete();
-      await launch;
-    }
+  test(
+    'permission flow protects the APK from replacement and deletion',
+    () async {
+      final service = AppUpdateService.instance;
+      final held = Completer<void>();
+      final launch = service.launchInstaller(() => held.future);
+      try {
+        expect(() => service.startDownload(server.info), throwsStateError);
+        await expectLater(
+          service.deleteCachedInstallers(currentVersion: '0.3.0'),
+          throwsStateError,
+        );
+      } finally {
+        held.complete();
+        await launch;
+      }
 
-    final deletion = service.deleteCachedInstallers(currentVersion: '0.3.0');
-    await expectLater(service.launchInstaller(() async {}), throwsStateError);
-    await deletion;
+      final deletion = service.deleteCachedInstallers(currentVersion: '0.3.0');
+      await expectLater(service.launchInstaller(() async {}), throwsStateError);
+      await deletion;
+    },
+  );
+
+  test('installer cannot open while a new APK is being written', () async {
+    final service = AppUpdateService.instance;
+    final operation = service.startDownload(server.info);
+    try {
+      await expectLater(service.launchInstaller(() async {}), throwsStateError);
+    } finally {
+      server.finish();
+      await operation.completed;
+    }
   });
 
   test(

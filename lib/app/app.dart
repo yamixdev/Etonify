@@ -99,6 +99,7 @@ import 'package:meow_client/features/settings/settings_routing_page.dart';
 import 'package:meow_client/features/settings/settings_security_page.dart';
 import 'package:meow_client/features/settings/settings_subscriptions_page.dart';
 import 'package:meow_client/features/settings/settings_update_page.dart';
+import 'package:meow_client/features/settings/update_installation.dart';
 import 'package:meow_client/features/settings/app_update_prompt.dart';
 import 'package:meow_client/features/subscriptions/subscription_error_message.dart';
 import 'package:meow_client/features/subscriptions/subscription_refresh_report_page.dart';
@@ -3100,14 +3101,14 @@ class _MeowClientState extends ConsumerState<MeowClient>
   }
 
   Future<void> _installOfferedUpdate() async {
-    final canInstall = await _singboxRuntime.canInstallApks();
-    if (!mounted) return;
-    if (!canInstall) {
-      await _showUpdateSettingsPage();
-      return;
-    }
-    await _appUpdateService.launchInstaller(
-      _singboxRuntime.installDownloadedApk,
+    final context = _navigatorKey.currentState?.overlay?.context;
+    final offer = _appUpdateOffer.value;
+    if (context == null || offer == null) return;
+    await launchUpdateInstaller(
+      context: context,
+      service: _appUpdateService,
+      runtime: _singboxRuntime,
+      isCurrent: () => mounted && identical(_appUpdateOffer.value, offer),
     );
   }
 

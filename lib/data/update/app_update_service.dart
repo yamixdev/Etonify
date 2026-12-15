@@ -460,10 +460,13 @@ class AppUpdateService {
     }
   }
 
-  /// Shares only the platform launch, not the unobservable OS installer session.
+  /// Shares the permission flow and launch until the OS installer opens.
   Future<void> launchInstaller(Future<void> Function() launch) {
     final active = _installerLaunch;
     if (active != null) return active;
+    if (_activeDownload != null) {
+      return Future.error(StateError('An update download is running.'));
+    }
     if (_installerCacheDeletion != null) {
       return Future.error(StateError('The update cache is being cleared.'));
     }
@@ -1013,6 +1016,9 @@ class AppUpdateService {
   }
 
   AppUpdateDownloadOperation startDownload(AppUpdateInfo info) {
+    if (_installerLaunch != null) {
+      throw StateError('An update installer is opening.');
+    }
     final active = _activeDownload;
     if (active != null) {
       if (active.info.tagName != info.tagName ||
