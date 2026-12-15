@@ -10,6 +10,7 @@ import 'package:meow_client/core/network/vpn_aware_remote_download.dart';
 import 'package:meow_client/data/local/app_settings_store.dart';
 import 'package:meow_client/data/local/hive_storage_diagnostics.dart';
 import 'package:meow_client/data/update/app_changelog_service.dart';
+import 'package:meow_client/data/update/android_update_download.dart';
 import 'package:meow_client/data/update/app_update_channel.dart';
 import 'package:meow_client/logging/app_log_store.dart';
 import 'package:meow_client/singbox/singbox_runtime.dart';
@@ -1057,7 +1058,7 @@ class AppUpdateService {
     AppUpdateDownloadOperation operation,
     List<Future<void>> precedingWork,
   ) async {
-    try {
+    Future<void> transfer() async {
       for (final work in precedingWork) {
         try {
           await Future.any([work, operation._cancellation.whenCancelled]);
@@ -1072,9 +1073,21 @@ class AppUpdateService {
         onProgress: operation._report,
         cancellation: operation._cancellation,
       );
+    }
+
+    try {
+      if (Platform.isAndroid) {
+        await withAndroidUpdateDownload(transfer);
+      } else {
+        await transfer();
+      }
       _activeDownload = null;
       operation._completion.complete();
     } catch (error, stack) {
+      AppLogStore.warning(
+        'updates',
+        'APK download ended: ${error.runtimeType}, stage=${operation.progress.stage.name}, bytes=${operation.progress.downloadedBytes}',
+      );
       _activeDownload = null;
       operation._completion.completeError(error, stack);
     }

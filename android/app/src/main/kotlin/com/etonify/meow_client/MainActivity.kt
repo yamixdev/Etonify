@@ -2423,6 +2423,18 @@ class MainActivity : FlutterFragmentActivity() {
         speedTestChannel = SpeedTestChannel(messenger)
         subscriptionRefreshChannel = SubscriptionRefreshJobs.register(applicationContext, messenger)
         NetworkServerHostApi.setUp(messenger, NetworkServerChannel)
+        MethodChannel(messenger, UpdateDownloadService.CHANNEL).setMethodCallHandler { call, result ->
+            try {
+                when (call.method) {
+                    "start" -> UpdateDownloadService.begin(applicationContext)
+                    "stop" -> UpdateDownloadService.end()
+                    else -> return@setMethodCallHandler result.notImplemented()
+                }
+                result.success(null)
+            } catch (error: RuntimeException) {
+                result.error("download_service", error.javaClass.simpleName, null)
+            }
+        }
 
         MethodChannel(
             messenger,
@@ -2553,7 +2565,9 @@ class MainActivity : FlutterFragmentActivity() {
         speedTestChannel?.close()
         speedTestChannel = null
         subscriptionRefreshChannel = null
+        UpdateDownloadService.end()
         listOf(
+            UpdateDownloadService.CHANNEL,
             batteryOptimizationMethodChannelName,
             quickSettingsMethodChannelName,
             secureStorageMethodChannelName,

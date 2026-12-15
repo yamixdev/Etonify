@@ -1,0 +1,4 @@
+<resources>
+    <string name="update_channel">Обновления приложения</string>
+    <string name="update_downloading">Скачивание обновления Etonify</string>
+</resources>
