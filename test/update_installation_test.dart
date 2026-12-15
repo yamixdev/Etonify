@@ -13,10 +13,12 @@ class _Runtime extends Fake implements SingboxRuntime {
   int checks = 0;
   int settings = 0;
   int launches = 0;
+  VoidCallback? onPermissionCheck;
 
   @override
   Future<bool> canInstallApks() async {
     checks++;
+    onPermissionCheck?.call();
     return allowed;
   }
 
@@ -67,6 +69,23 @@ void main() {
     expect(runtime.settings, 1);
     expect(runtime.launches, 0);
   }
+
+  testWidgets('locking the screen during a permission check defers launch', (
+    tester,
+  ) async {
+    await setup(tester);
+    runtime.allowed = true;
+    runtime.onPermissionCheck = () => tester.binding
+        .handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    final pending = install();
+    await tester.pumpAndSettle();
+    expect(runtime.checks, 1);
+    expect(runtime.launches, 0);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    await pending;
+    expect(runtime.launches, 1);
+  });
 
   for (final resumeFirst in [true, false]) {
     testWidgets('grant continues once when resumeFirst=$resumeFirst', (

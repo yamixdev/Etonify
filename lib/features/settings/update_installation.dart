@@ -44,7 +44,8 @@ Future<void> launchUpdateInstaller({
   return service.launchInstaller(() async {
     if (!await _waitForForeground() || !valid()) return;
     final allowed = await runtime.canInstallApks();
-    if (!context.mounted || !valid()) return;
+    // The activity can lose focus while a platform call is in flight.
+    if (!await _waitForForeground() || !context.mounted || !valid()) return;
     if (!allowed) {
       final l10n = AppLocalizations.of(context);
       final open = await showDialog<bool>(
@@ -65,11 +66,11 @@ Future<void> launchUpdateInstaller({
           ],
         ),
       );
-      if (open != true || !valid()) return;
+      if (open != true || !await _waitForForeground() || !valid()) return;
       await runtime.openApkInstallSettings();
       if (!await _waitForForeground() || !valid()) return;
       final granted = await runtime.canInstallApks();
-      if (!context.mounted || !valid()) return;
+      if (!await _waitForForeground() || !context.mounted || !valid()) return;
       if (!granted) {
         AppNotice.show(
           context,
