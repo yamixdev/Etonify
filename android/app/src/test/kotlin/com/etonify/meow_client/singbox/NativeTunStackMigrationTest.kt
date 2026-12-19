@@ -10,6 +10,22 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [28])
 class NativeTunStackMigrationTest {
+    @Test fun cachedLegacyStacksUseNativeTunAndKeepNatSettings() {
+        for (stack in listOf("gvisor", "mixed")) {
+            val inbound = JSONObject()
+                .put("type", "tun")
+                .put("stack", stack)
+                .put("udp_mapping", "address_dependent")
+                .put("udp_timeout", "300s")
+
+            assertTrue(migrateNativeTunStack(inbound))
+            assertFalse(inbound.has("stack"))
+            assertEquals("address_dependent", inbound.getString("udp_mapping"))
+            assertEquals("300s", inbound.getString("udp_timeout"))
+            assertFalse(migrateNativeTunStack(inbound))
+        }
+    }
+
     @Test fun cachedSystemConfigUsesDefaultStackWithoutChangingRoutes() {
         val inbound = JSONObject("""{"type":"tun","stack":"system","mtu":1400,"include_package":["example.app"],"auto_route":true}""")
         assertTrue(migrateNativeTunStack(inbound))

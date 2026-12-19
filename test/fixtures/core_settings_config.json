@@ -46,8 +46,7 @@
             "172.19.0.1/30"
           ],
           "mtu": 1500,
-          "auto_route": true,
-          "stack": "gvisor"
+          "auto_route": true
         }
       ],
       "outbounds": [
@@ -103,7 +102,6 @@
           ],
           "mtu": 1500,
           "auto_route": true,
-          "stack": "gvisor",
           "udp_mapping": "endpoint_independent",
           "udp_filtering": "endpoint_independent",
           "udp_nat_max": 8192,
@@ -203,8 +201,7 @@
             "172.19.0.1/30"
           ],
           "mtu": 1500,
-          "auto_route": true,
-          "stack": "gvisor"
+          "auto_route": true
         }
       ],
       "outbounds": [
@@ -260,7 +257,6 @@
           ],
           "mtu": 1500,
           "auto_route": true,
-          "stack": "gvisor",
           "udp_mapping": "address_dependent",
           "udp_filtering": "address_dependent",
           "udp_nat_max": 8192,
@@ -366,8 +362,7 @@
             "172.19.0.1/30"
           ],
           "mtu": 1500,
-          "auto_route": true,
-          "stack": "gvisor"
+          "auto_route": true
         }
       ],
       "outbounds": [
@@ -423,7 +418,6 @@
           ],
           "mtu": 1500,
           "auto_route": true,
-          "stack": "gvisor",
           "udp_mapping": "address_and_port_dependent",
           "udp_filtering": "address_and_port_dependent",
           "udp_nat_max": 8192,

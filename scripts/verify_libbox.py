@@ -78,8 +78,8 @@ def expected_sing_tun_pin(core_path: Path, commit: str) -> dict | None:
     pin = json.loads(git("show", f"{commit}:release/SING_TUN_PIN.json", cwd=core_path))
     if (not isinstance(pin, dict) or pin.get("commit") != link.group(1)
             or pin.get("repository") != "https://github.com/yamixdev/sing-tun.git"
-            or pin.get("upstream_commit") != "5c2edb183cc92eb190d41c04dedfa5519ca3e78c"
-            or pin.get("module_version") != "v0.9.7-0.20261009022811-5c2edb183cc9"):
+            or pin.get("upstream_commit") != "1f4fbb5fdec8f79ba7ecc4775d4c882414aaf306"
+            or pin.get("module_version") != "v0.9.7-0.20261217104837-1f4fbb5fdec8"):
         fail("committed core sing-tun manifest does not match its gitlink or fork baseline")
     return pin
 

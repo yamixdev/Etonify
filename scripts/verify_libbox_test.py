@@ -9,8 +9,8 @@ from unittest.mock import patch
 import verify_libbox
 
 PIN = {"repository":"https://github.com/yamixdev/sing-tun.git", "commit":"1"*40,
-       "upstream_commit":"5c2edb183cc92eb190d41c04dedfa5519ca3e78c",
-       "module_version":"v0.9.7-0.20261009022811-5c2edb183cc9"}
+       "upstream_commit":"1f4fbb5fdec8f79ba7ecc4775d4c882414aaf306",
+       "module_version":"v0.9.7-0.20261217104837-1f4fbb5fdec8"}
 
 
 class SingTunProvenanceTests(unittest.TestCase):
