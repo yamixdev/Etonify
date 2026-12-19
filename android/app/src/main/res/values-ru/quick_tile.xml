@@ -1,0 +1,5 @@
+<resources>
+    <string name="quick_tile_starting">Запуск…</string>
+    <string name="quick_tile_stopping">Остановка…</string>
+    <string name="quick_tile_failed">Не удалось запустить Etonify</string>
+</resources>

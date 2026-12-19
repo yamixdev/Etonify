@@ -423,6 +423,7 @@ class MeowBoxService(
                 Intent.ACTION_SCREEN_OFF -> {
                     screenOffAt = SystemClock.elapsedRealtime()
                     foregroundNotification.setScreenInteractive(false)
+                    syncProfileScreenState()
                     syncStatusSampling()
                 }
                 Intent.ACTION_SCREEN_ON -> onScreenOn()
@@ -557,6 +558,7 @@ class MeowBoxService(
         MeowDiagnostics.log(TAG, "onDestroy")
         // Keep native ownership visible until closeService really finishes.
         startRequest.set(StartRequest(Long.MIN_VALUE, startsRuntime = false))
+        MeowQuickSettingsTileService.requestRefresh(service)
         cancelPendingStartRetry("service_onDestroy")
         cancelPendingNetworkHandoverProbe("service_onDestroy")
         cancelPendingTerminalForceStop("service_onDestroy")
@@ -611,8 +613,24 @@ class MeowBoxService(
             vpnRequested = vpnRequested,
         )
 
+    private fun syncProfileScreenState() {
+        submitServiceTask("profile_screen_state") {
+            if (!destroyed && nativeCloseTask == null) {
+                commandServer?.let { publishProfileScreenState(it) }
+            }
+        }
+    }
+
+    private fun publishProfileScreenState(server: CommandServer) {
+        runCatching {
+            val power = service.getSystemService(Context.POWER_SERVICE) as PowerManager
+            server.recordScreenState(power.isInteractive)
+        }.onFailure { MeowDiagnostics.log(TAG, "profile screen state update failed", it) }
+    }
+
     private fun onScreenOn() {
         foregroundNotification.setScreenInteractive(true)
+        syncProfileScreenState()
         val now = SystemClock.elapsedRealtime()
         val offAt = screenOffAt
         screenOffAt = null
@@ -976,6 +994,7 @@ class MeowBoxService(
             }
             val token = SingboxController.nextStartToken("${service.javaClass.simpleName}:$reason")
             startRequest.set(StartRequest(token, startsRuntime = true))
+            MeowQuickSettingsTileService.requestRefresh(service)
             // onStartCommand must promote the service even if another
             // service invalidates this token before the startup task runs.
             if (initialForegroundStatus != null) showForeground(initialForegroundStatus)
@@ -1425,6 +1444,7 @@ class MeowBoxService(
                 runtimeConfig,
                 preparedRuntimeConfig.overrideOptions,
             )
+            publishProfileScreenState(server)
             val elapsedMs = System.currentTimeMillis() - startedAt
             SingboxController.log(
                 "info",

@@ -2,6 +2,8 @@ package com.etonify.meow_client
 
 import android.content.Intent
 import android.os.Looper
+import android.service.quicksettings.Tile
+import com.etonify.meow_client.singbox.MeowBoxService
 import com.etonify.meow_client.singbox.MeowVpnService
 import com.etonify.meow_client.singbox.SingboxController
 import java.time.Duration
@@ -18,6 +20,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
 import org.robolectric.shadows.ShadowProcess
+import org.robolectric.shadows.ShadowVpnService
 import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
@@ -34,6 +37,69 @@ class QuickTileStopCleanupTest {
         MeowApplication.clearServiceState()
         ReflectionHelpers.setField(SingboxController, "running", false)
         ReflectionHelpers.setField(SingboxController, "serviceMode", "")
+    }
+
+    @Test
+    fun visibleTileTracksConfirmedChangesAndRebinds() {
+        tile.onStartListening()
+        val state = requireNotNull(tile.qsTile)
+        assertEquals(Tile.STATE_INACTIVE, state.state)
+        for (mode in listOf("vpn", "proxy", "probe", "vpn")) {
+            ReflectionHelpers.setField(SingboxController, "serviceMode", mode)
+            ReflectionHelpers.setField(SingboxController, "running", true)
+            MeowQuickSettingsTileService.requestRefresh(tile)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(if (mode == "probe") Tile.STATE_INACTIVE else Tile.STATE_ACTIVE, state.state)
+        }
+        tile.onStopListening()
+        ReflectionHelpers.setField(SingboxController, "running", false)
+        MeowQuickSettingsTileService.requestRefresh(tile)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(Tile.STATE_ACTIVE, state.state)
+        tile.onStartListening()
+        assertEquals(Tile.STATE_INACTIVE, state.state)
+        tile.onStopListening()
+    }
+
+    @Test
+    fun secondTapCancelsQueuedStartBeforeAndroidDispatch() {
+        MeowApplication.configFile.writeText("""{"inbounds":[{"type":"tun"}]}""")
+        ShadowVpnService.setPrepareResult(null)
+        tile.onStartListening()
+        tile.onClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        val queued = requireNotNull(shadowOf(MeowApplication.application).nextStartedService)
+        assertEquals(MeowBoxService.ACTION_START, queued.action)
+        val revision = queued.getLongExtra(MeowBoxService.EXTRA_EXPECTED_EXTERNAL_STOP_REVISION, -1)
+        assertEquals(SingboxController.externalStopRevision, revision)
+        val state = requireNotNull(tile.qsTile)
+        assertEquals(Tile.STATE_INACTIVE, state.state)
+        assertEquals(tile.getString(R.string.quick_tile_starting), state.label)
+        tile.onClick()
+        assertFalse(SingboxController.externalStopRevision == revision)
+        assertEquals(Tile.STATE_INACTIVE, state.state)
+        assertEquals("Etonify", state.label)
+        assertNull(shadowOf(MeowApplication.application).nextStartedService)
+        tile.onStopListening()
+    }
+
+    @Test
+    fun consentOnlyStartsTheCurrentVpnRequest() {
+        MeowApplication.configFile.writeText("""{"inbounds":[{"type":"tun"}]}""")
+        ShadowVpnService.setPrepareResult(null)
+        fun complete(token: Long) {
+            val intent = Intent(MeowApplication.application, QuickTileVpnPermissionActivity::class.java)
+                .putExtra(QuickTileVpnPermissionActivity.START_TOKEN, token)
+            Robolectric.buildActivity(QuickTileVpnPermissionActivity::class.java, intent).create().destroy()
+        }
+        val stale = SingboxController.nextStartToken("permission_request")
+        SingboxController.recordExternalStop("permission_cancelled")
+        complete(stale)
+        assertNull(shadowOf(MeowApplication.application).nextStartedService)
+        complete(SingboxController.nextStartToken("permission_request"))
+        val started = requireNotNull(shadowOf(MeowApplication.application).nextStartedService)
+        assertEquals(MeowVpnService::class.java.name, started.component?.className)
+        assertEquals(MeowBoxService.ACTION_START, started.action)
     }
 
     @Test

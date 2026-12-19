@@ -78,6 +78,12 @@
                 <data android:scheme="sing-box" android:host="import-remote-profile"/>
             </intent-filter>
         </activity>
+        <activity
+            android:name=".QuickTileVpnPermissionActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <activity-alias
             android:name=".QuickSettingsPreferencesActivity"
             android:exported="true"
@@ -166,7 +172,7 @@
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
             </intent-filter>
             <meta-data
-                android:name="android.service.quicksettings.ACTIVE_TILE"
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
                 android:value="true" />
         </service>
 

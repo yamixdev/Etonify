@@ -2,17 +2,20 @@ package com.etonify.meow_client
 
 import android.annotation.SuppressLint
 import android.app.PendingIntent
-import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.Icon
 import android.net.VpnService
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import android.util.Log
 import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
 import com.etonify.meow_client.singbox.MeowBoxService
 import com.etonify.meow_client.singbox.MeowProxyService
 import com.etonify.meow_client.singbox.MeowProbeService
@@ -20,6 +23,7 @@ import com.etonify.meow_client.singbox.MeowVpnService
 import com.etonify.meow_client.singbox.NetworkServerProfile
 import com.etonify.meow_client.singbox.RuntimeServiceModeResolver
 import com.etonify.meow_client.singbox.SingboxController
+import java.lang.ref.WeakReference
 import org.json.JSONObject
 
 class MeowQuickSettingsTileService : TileService() {
@@ -28,25 +32,71 @@ class MeowQuickSettingsTileService : TileService() {
         private const val TILE_LABEL = "Etonify"
         private const val MAX_LABEL_LENGTH = 18
 
-        fun requestRefresh(context: android.content.Context) {
-            runCatching {
-                requestListeningState(
-                    context,
-                    ComponentName(context, MeowQuickSettingsTileService::class.java),
+        // A visible, non-active tile can receive more than one update per binding.
+        private var listening: WeakReference<MeowQuickSettingsTileService>? = null
+        private var queuedStart: Long? = null
+
+        fun requestRefresh(context: Context) {
+            Handler(context.mainLooper).post { listening?.get()?.updateTile() }
+        }
+
+        internal fun enqueueStart(context: Context, mode: String) {
+            val stopRevision = SingboxController.externalStopRevision
+            queuedStart = SingboxController.nextStartToken("quick_tile_start_request")
+            val intent = Intent(context, serviceClass(mode)).setAction(MeowBoxService.ACTION_START)
+                .putExtra(MeowBoxService.EXTRA_TILE_START, true)
+                .putExtra(MeowBoxService.EXTRA_EXPECTED_EXTERNAL_STOP_REVISION, stopRevision)
+            try {
+                checkNotNull(context.startForegroundService(intent))
+            } catch (error: RuntimeException) {
+                queuedStart = null
+                Log.w("MeowQuickTile", "Could not start runtime", error)
+                Toast.makeText(context, R.string.quick_tile_failed, Toast.LENGTH_SHORT).show()
+            }
+            requestRefresh(context)
+        }
+
+        private fun serviceClass(mode: String): Class<out android.app.Service> =
+            when (mode) {
+                RuntimeServiceModeResolver.PROXY -> MeowProxyService::class.java
+                RuntimeServiceModeResolver.PROBE -> MeowProbeService::class.java
+                else -> MeowVpnService::class.java
+            }
+
+        internal fun configuredMode(): String? {
+            val rawConfig = runCatching { MeowApplication.configFile.readText() }.getOrNull()
+                ?: return null
+            return runCatching {
+                val inbounds = JSONObject(rawConfig).optJSONArray("inbounds") ?: return@runCatching null
+                val types = buildList {
+                    for (index in 0 until inbounds.length()) {
+                        val type = inbounds.optJSONObject(index)?.optString("type").orEmpty()
+                        if (type.isNotBlank()) add(type)
+                    }
+                }
+                RuntimeServiceModeResolver.requestedMode(
+                    null,
+                    types,
                 )
-            }.onFailure { Log.w("MeowQuickTile", "Tile refresh unavailable", it) }
+            }.getOrNull()
         }
     }
 
+    private var stoppingGeneration: Long? = null
+
     override fun onStartListening() {
         super.onStartListening()
+        listening = WeakReference(this)
         updateTile()
     }
 
-    override fun onTileAdded() {
-        super.onTileAdded()
-        requestRefresh(this)
+    override fun onStopListening() {
+        if (listening?.get() === this) listening = null
+        super.onStopListening()
     }
+
+    private fun startQueued(): Boolean =
+        queuedStart?.let(SingboxController::isStartTokenCurrent) == true
 
     override fun onClick() {
         super.onClick()
@@ -55,8 +105,10 @@ class MeowQuickSettingsTileService : TileService() {
             openApp()
             return
         }
-        if (activeMode != null) {
+        if (activeMode != null || startQueued()) {
+            if (SingboxController.running) stoppingGeneration = SingboxController.activeRuntimeGeneration
             stopRuntime()
+            updateTile()
             return
         }
 
@@ -78,7 +130,11 @@ class MeowQuickSettingsTileService : TileService() {
         if (targetMode == RuntimeServiceModeResolver.VPN) {
             val vpnPrepareIntent = VpnService.prepare(this)
             if (vpnPrepareIntent != null) {
-                openIntent(vpnPrepareIntent)
+                val token = SingboxController.nextStartToken("quick_tile_permission")
+                openIntent(
+                    Intent(this, QuickTileVpnPermissionActivity::class.java)
+                        .putExtra(QuickTileVpnPermissionActivity.START_TOKEN, token),
+                )
                 return
             }
         }
@@ -126,35 +182,7 @@ class MeowQuickSettingsTileService : TileService() {
     }
 
     private fun startRuntimeService(mode: String) {
-        SingboxController.nextStartToken("quick_tile_start_request")
-        val intent = Intent(this, serviceClass(mode)).setAction(MeowBoxService.ACTION_START)
-            .putExtra(MeowBoxService.EXTRA_TILE_START, true)
-        startForegroundService(intent)
-    }
-
-    private fun serviceClass(mode: String): Class<out android.app.Service> =
-        when (mode) {
-            RuntimeServiceModeResolver.PROXY -> MeowProxyService::class.java
-            RuntimeServiceModeResolver.PROBE -> MeowProbeService::class.java
-            else -> MeowVpnService::class.java
-        }
-
-    private fun configuredMode(): String? {
-        val rawConfig = runCatching { MeowApplication.configFile.readText() }.getOrNull()
-            ?: return null
-        return runCatching {
-            val inbounds = JSONObject(rawConfig).optJSONArray("inbounds") ?: return@runCatching null
-            val types = buildList {
-                for (index in 0 until inbounds.length()) {
-                    val type = inbounds.optJSONObject(index)?.optString("type").orEmpty()
-                    if (type.isNotBlank()) add(type)
-                }
-            }
-            RuntimeServiceModeResolver.requestedMode(
-                null,
-                types,
-            )
-        }.getOrNull()
+        enqueueStart(this, mode)
     }
 
     @SuppressLint("StartActivityAndCollapseDeprecated")
@@ -187,21 +215,21 @@ class MeowQuickSettingsTileService : TileService() {
     private fun updateTile() {
         val mode = SingboxController.confirmedRuntimeMode()
         val active = mode == RuntimeServiceModeResolver.VPN || mode == RuntimeServiceModeResolver.PROXY
-        renderTile(
-            isActive = active,
-            activeLabel = if (active) readActiveTileLabel() else null,
-        )
-    }
-
-    private fun renderTile(
-        isActive: Boolean,
-        activeLabel: String? = null,
-    ) {
+        if (!active || stoppingGeneration != SingboxController.activeRuntimeGeneration) {
+            stoppingGeneration = null
+        }
+        val pending = MeowBoxService.pendingRuntimeMode()
+        val starting = !active && (startQueued() || pending == RuntimeServiceModeResolver.VPN ||
+            pending == RuntimeServiceModeResolver.PROXY)
         val tile = qsTile ?: return
-        val resolvedActiveLabel = formatActiveLabel(activeLabel)
-        tile.state = if (isActive) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+        tile.state = if (active) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         tile.icon = Icon.createWithResource(this, R.drawable.ic_meow_status)
-        tile.label = if (isActive) resolvedActiveLabel ?: TILE_LABEL else TILE_LABEL
+        tile.label = when {
+            stoppingGeneration != null -> getString(R.string.quick_tile_stopping)
+            starting -> getString(R.string.quick_tile_starting)
+            active -> formatActiveLabel(readActiveTileLabel()) ?: TILE_LABEL
+            else -> TILE_LABEL
+        }
         tile.updateTile()
     }
 
@@ -248,5 +276,39 @@ class MeowQuickSettingsTileService : TileService() {
             }
             null
         }.getOrNull()
+    }
+}
+
+// The tile may be unbound while Android shows its VPN consent dialog.
+class QuickTileVpnPermissionActivity : ComponentActivity() {
+    companion object {
+        const val START_TOKEN = "quick_tile_permission_token"
+    }
+
+    private val consent = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == RESULT_OK && VpnService.prepare(this) == null) startIfCurrent()
+        finish()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (savedInstanceState != null) return
+        val request = VpnService.prepare(this)
+        if (request == null) {
+            startIfCurrent()
+            finish()
+        } else {
+            consent.launch(request)
+        }
+    }
+
+    private fun startIfCurrent() {
+        val token = intent.getLongExtra(START_TOKEN, Long.MIN_VALUE)
+        if (SingboxController.isStartTokenCurrent(token) &&
+            !SingboxController.running && MeowBoxService.pendingRuntimeMode() == null &&
+            MeowQuickSettingsTileService.configuredMode() == RuntimeServiceModeResolver.VPN
+        ) {
+            MeowQuickSettingsTileService.enqueueStart(this, RuntimeServiceModeResolver.VPN)
+        }
     }
 }
