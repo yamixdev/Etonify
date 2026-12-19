@@ -1275,6 +1275,8 @@ class _DownloadProgressCard extends StatelessWidget {
         ? l10n.updatesCancellingDownload
         : switch (stage) {
             AppUpdateDownloadStage.cleaning => l10n.updatesStageCleaning,
+            AppUpdateDownloadStage.waitingForNetwork =>
+              l10n.updatesStageWaitingForNetwork,
             AppUpdateDownloadStage.retryingWithoutVpn =>
               l10n.remoteDownloadRetryWithoutVpn,
             AppUpdateDownloadStage.downloading => l10n.updatesDownloadingTitle,

@@ -1,5 +1,9 @@
-import 'package:flutter/services.dart';
+import 'dart:io';
+
+import 'package:flutter/services.dart' show MethodChannel, PlatformException;
+import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:meow_client/core/network/vpn_aware_remote_download.dart';
 import 'package:meow_client/data/update/android_update_download.dart';
 
 void main() {
@@ -8,6 +12,86 @@ void main() {
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+  test('retry is limited to temporary connection and server failures', () {
+    final url = Uri.parse('https://example.com/update.apk');
+    expect(
+      isInterruptedUpdateDownload(
+        PlatformException(
+          code: 'underlying_download_failed',
+          message: 'network_unavailable',
+        ),
+      ),
+      isTrue,
+    );
+    expect(
+      isInterruptedUpdateDownload(
+        const HttpException('Connection closed while receiving data'),
+      ),
+      isTrue,
+    );
+    expect(
+      isInterruptedUpdateDownload(RemoteDownloadHttpException(503, uri: url)),
+      isTrue,
+    );
+    for (final error in [
+      const RemoteDownloadCancelled(),
+      const FormatException('checksum mismatch'),
+      const FileSystemException('no space left'),
+      RemoteDownloadHttpException(429, uri: url),
+      RemoteDownloadHttpException(404, uri: url),
+      RemoteDownloadHttpException(
+        503,
+        uri: url,
+        headers: const {'retry-after': '90'},
+      ),
+      PlatformException(
+        code: 'underlying_download_failed',
+        message: 'invalid destination',
+      ),
+    ]) {
+      expect(
+        isInterruptedUpdateDownload(error),
+        isFalse,
+        reason: error.toString(),
+      );
+    }
+  });
+
+  testWidgets(
+    'unlock wakes a pending APK retry without waiting for the timer',
+    (tester) async {
+      final binding = tester.binding;
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      var waiting = false;
+      final result = waitForUpdateRetry(
+        retry: 6,
+        error: const SocketException('network unavailable'),
+        cancellation: RemoteDownloadCancellation(),
+        onWaiting: () {
+          waiting = true;
+        },
+      );
+      expect(waiting, isTrue);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      expect(await result, isTrue);
+      expect(
+        await waitForUpdateRetry(
+          retry: 7,
+          error: const SocketException('network unavailable'),
+          cancellation: RemoteDownloadCancellation(),
+          onWaiting: () {
+            fail('foreground retries exhausted');
+          },
+        ),
+        isFalse,
+      );
+    },
+  );
 
   for (final fail in [true, false]) {
     test(

@@ -1553,6 +1553,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get updatesDownloadingTitle => 'Downloading update';
 
   @override
+  String get updatesStageWaitingForNetwork => 'Waiting for network…';
+
+  @override
   String get updatesStageCleaning => 'Removing old files…';
 
   @override

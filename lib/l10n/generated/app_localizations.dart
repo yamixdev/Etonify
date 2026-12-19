@@ -2831,6 +2831,12 @@ abstract class AppLocalizations {
   /// **'Downloading update'**
   String get updatesDownloadingTitle;
 
+  /// No description provided for @updatesStageWaitingForNetwork.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for network…'**
+  String get updatesStageWaitingForNetwork;
+
   /// No description provided for @updatesStageCleaning.
   ///
   /// In en, this message translates to:

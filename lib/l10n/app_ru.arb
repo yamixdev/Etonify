@@ -551,6 +551,7 @@
   "updatesAvailableSnackVersion": "Доступно обновление клиента {version}",
   "updatesOpenAction": "Открыть",
   "updatesDownloadingTitle": "Скачиваем обновление",
+  "updatesStageWaitingForNetwork": "Ожидаем сеть…",
   "updatesStageCleaning": "Очищаем старые файлы…",
   "updatesStageVerifying": "Проверяем APK и подпись…",
   "updatesDownloadedTitle": "Обновление скачано",

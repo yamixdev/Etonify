@@ -192,6 +192,54 @@ Future<File> createPrivateDownloadTemporaryFile({
   );
 }
 
+// Only the app route may resume this private file. The physical network
+// fallback writes to a different file and cannot corrupt the saved prefix.
+final class _PartialTransfer {
+  _PartialTransfer(this.file);
+
+  final File file;
+  Uri? origin;
+  String? etag;
+  int length = 0;
+  int offset = 0;
+
+  void remember(HttpClientResponse response, Uri uri) {
+    final tag = response.headers.value(HttpHeaders.etagHeader);
+    origin = uri;
+    etag =
+        tag != null &&
+            tag.length >= 2 &&
+            tag.startsWith('"') &&
+            tag.endsWith('"') &&
+            response.headers.value(HttpHeaders.contentEncodingHeader) == null
+        ? tag
+        : null;
+    length = response.contentLength;
+    offset = 0;
+  }
+
+  Future<void> prepareRetry() async {
+    offset = etag != null && length > 0 && await file.exists()
+        ? await file.length()
+        : 0;
+    if (offset >= length) offset = 0;
+    if (offset == 0 && await file.exists()) await file.delete();
+  }
+
+  bool matches(HttpClientResponse response, Uri uri) {
+    final tag = response.headers.value(HttpHeaders.etagHeader);
+    return offset > 0 &&
+        origin != null &&
+        VpnAwareRemoteDownloader._sameOrigin(origin!, uri) &&
+        tag == etag &&
+        response.headers.value(HttpHeaders.contentEncodingHeader) == null &&
+        response.headers.value(HttpHeaders.contentRangeHeader) ==
+            'bytes $offset-${length - 1}/$length' &&
+        (response.contentLength == -1 ||
+            response.contentLength == length - offset);
+  }
+}
+
 /// Downloads Etonify-owned remote data without pinning it to one Android path.
 ///
 /// When the Etonify VPN is active, small bounded responses are fetched directly
@@ -305,12 +353,58 @@ class VpnAwareRemoteDownloader {
     void Function(int completed, int total)? onProgress,
     RemoteDownloadRouteAttemptCallback? onRouteAttempt,
     RemoteDownloadCancellation? cancellation,
+    Future<bool> Function(int retry, Object error, int savedBytes)?
+    retryTransfer,
   }) async {
     if (maximumBytes <= 0) {
       throw ArgumentError.value(maximumBytes, 'maximumBytes');
     }
     final destination = File(destinationPath);
     await destination.parent.create(recursive: true);
+    final partial = retryTransfer == null
+        ? null
+        : _PartialTransfer(File(_nextAttemptPath(destination.path)));
+    try {
+      for (var retry = 1; ; retry++) {
+        cancellation?.throwIfCancelled();
+        try {
+          return await _downloadFileRound(
+            uri: uri,
+            destination: destination,
+            maximumBytes: maximumBytes,
+            headers: headers,
+            acceptedStatusCodes: acceptedStatusCodes,
+            onProgress: onProgress,
+            onRouteAttempt: onRouteAttempt,
+            cancellation: cancellation,
+            partial: partial,
+          );
+        } catch (error) {
+          cancellation?.throwIfCancelled();
+          if (retryTransfer == null ||
+              !await retryTransfer(retry, error, partial?.offset ?? 0)) {
+            rethrow;
+          }
+        }
+      }
+    } finally {
+      if (partial != null && await partial.file.exists()) {
+        await partial.file.delete();
+      }
+    }
+  }
+
+  Future<RemoteDownloadResult> _downloadFileRound({
+    required Uri uri,
+    required File destination,
+    required int maximumBytes,
+    required Map<String, String> headers,
+    required Set<int> acceptedStatusCodes,
+    void Function(int completed, int total)? onProgress,
+    RemoteDownloadRouteAttemptCallback? onRouteAttempt,
+    RemoteDownloadCancellation? cancellation,
+    _PartialTransfer? partial,
+  }) async {
     final routeState = await _resolveRouteState();
     cancellation?.throwIfCancelled();
     final routes = remoteDownloadRouteOrderForTest(
@@ -343,7 +437,9 @@ class VpnAwareRemoteDownloader {
           }
         }
 
-        final attemptFile = File(_nextAttemptPath(destination.path));
+        final appPartial = route == RemoteDownloadRoute.app ? partial : null;
+        final attemptFile =
+            appPartial?.file ?? File(_nextAttemptPath(destination.path));
         try {
           final result = switch (route) {
             RemoteDownloadRoute.outbound => await _downloadFileViaOutbound(
@@ -354,6 +450,7 @@ class VpnAwareRemoteDownloader {
               onProgress: reportProgress,
             ),
             RemoteDownloadRoute.app => await _downloadFileViaApp(
+              partial: appPartial,
               uri: uri,
               headers: headers,
               destination: attemptFile,
@@ -382,7 +479,9 @@ class VpnAwareRemoteDownloader {
           await _replaceDestination(attemptFile, destination);
           return result;
         } catch (_) {
-          if (await attemptFile.exists()) {
+          if (appPartial != null) {
+            await appPartial.prepareRetry();
+          } else if (await attemptFile.exists()) {
             await attemptFile.delete();
           }
           cancellation?.throwIfCancelled();
@@ -390,6 +489,11 @@ class VpnAwareRemoteDownloader {
         }
       },
       onFailure: (route, error) {
+        // A different network cannot fix local storage or an APK size limit.
+        if (error is FileSystemException ||
+            error is RemoteDownloadTooLargeException) {
+          throw error;
+        }
         AppLogStore.warning(
           'remote download',
           'path=${route.name} failed host=${uri.host}: $error',
@@ -566,6 +670,7 @@ class VpnAwareRemoteDownloader {
   }
 
   Future<RemoteDownloadResult> _downloadFileViaApp({
+    _PartialTransfer? partial,
     required Uri uri,
     required Map<String, String> headers,
     required File destination,
@@ -579,17 +684,58 @@ class VpnAwareRemoteDownloader {
     cancellation?._setAbort(() => client.close(force: true));
     try {
       cancellation?.throwIfCancelled();
-      final opened = await _openAppResponse(client, uri, headers);
-      final response = opened.response;
-      final declaredLength = response.contentLength;
+      var opened = await _openAppResponse(
+        client,
+        uri,
+        headers,
+        partial: partial,
+      );
+      var response = opened.response;
+      var append = false;
+      if (partial != null) {
+        append =
+            response.statusCode == HttpStatus.partialContent &&
+            partial.matches(response, opened.finalUri);
+        if (!append &&
+            partial.offset > 0 &&
+            (response.statusCode == HttpStatus.partialContent ||
+                response.statusCode == 416)) {
+          // A stale or inconsistent range must never be spliced into an APK.
+          await response.listen((_) {}).cancel();
+          partial.offset = 0;
+          partial.etag = null;
+          cancellation?.throwIfCancelled();
+          opened = await _openAppResponse(
+            client,
+            uri,
+            headers,
+            partial: partial,
+          );
+          response = opened.response;
+        }
+        if (!append) {
+          if (response.statusCode != HttpStatus.ok) {
+            throw RemoteDownloadHttpException(
+              response.statusCode,
+              uri: opened.finalUri,
+              headers: _dartResponseHeaders(response),
+            );
+          }
+          partial.remember(response, opened.finalUri);
+        }
+      }
+      final declaredLength = append ? partial!.length : response.contentLength;
       if (declaredLength > maximumBytes) {
         throw RemoteDownloadTooLargeException(
           uri: uri,
           maximumBytes: maximumBytes,
         );
       }
-      var completed = 0;
-      final sink = destination.openWrite();
+      var completed = append ? partial!.offset : 0;
+      if (partial != null) onProgress?.call(completed, declaredLength);
+      final sink = destination.openWrite(
+        mode: append ? FileMode.append : FileMode.write,
+      );
       final chunks = StreamIterator(
         limitRemoteDownloadIdle(response, uri: uri),
       );
@@ -620,8 +766,14 @@ class VpnAwareRemoteDownloader {
           await sink.close();
         }
       }
+      if (partial != null &&
+          declaredLength >= 0 &&
+          completed != declaredLength) {
+        throw HttpException('Connection closed while receiving data', uri: uri);
+      }
       return RemoteDownloadResult(
-        statusCode: response.statusCode,
+        // A validated suffix plus its original prefix is a full response.
+        statusCode: append ? HttpStatus.ok : response.statusCode,
         headers: _dartResponseHeaders(response),
         finalUri: opened.finalUri,
         route: RemoteDownloadRoute.app,
@@ -738,8 +890,9 @@ class VpnAwareRemoteDownloader {
   Future<({HttpClientResponse response, Uri finalUri})> _openAppResponse(
     HttpClient client,
     Uri initialUri,
-    Map<String, String> initialHeaders,
-  ) async {
+    Map<String, String> initialHeaders, {
+    _PartialTransfer? partial,
+  }) async {
     var uri = initialUri;
     var headers = Map<String, String>.from(initialHeaders);
     for (var redirectCount = 0; ; redirectCount++) {
@@ -753,6 +906,18 @@ class VpnAwareRemoteDownloader {
       request.followRedirects = false;
       for (final entry in headers.entries) {
         request.headers.set(entry.key, entry.value);
+      }
+      if (partial != null) {
+        request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
+        // Follow fresh GitHub redirects but only send the validator to the
+        // origin that supplied it.
+        if (partial.offset > 0 && _sameOrigin(partial.origin!, uri)) {
+          request.headers.set(
+            HttpHeaders.rangeHeader,
+            'bytes=${partial.offset}-',
+          );
+          request.headers.set(HttpHeaders.ifRangeHeader, partial.etag!);
+        }
       }
       final response = await awaitRemoteDownload(
         request.close(),

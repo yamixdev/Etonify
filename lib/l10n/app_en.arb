@@ -551,6 +551,7 @@
   "updatesAvailableSnackVersion": "Client update {version} is available",
   "updatesOpenAction": "Open",
   "updatesDownloadingTitle": "Downloading update",
+  "updatesStageWaitingForNetwork": "Waiting for network…",
   "updatesStageCleaning": "Removing old files…",
   "updatesStageVerifying": "Verifying APK and signature…",
   "updatesDownloadedTitle": "Update downloaded",

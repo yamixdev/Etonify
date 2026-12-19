@@ -1549,6 +1549,9 @@ class AppLocalizationsRu extends AppLocalizations {
   String get updatesDownloadingTitle => 'Скачиваем обновление';
 
   @override
+  String get updatesStageWaitingForNetwork => 'Ожидаем сеть…';
+
+  @override
   String get updatesStageCleaning => 'Очищаем старые файлы…';
 
   @override

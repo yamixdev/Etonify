@@ -155,6 +155,127 @@ void main() {
     await server.server.close(force: true);
   });
 
+  for (final scenario in [
+    'resume',
+    'replace',
+    'invalid range',
+    'changed etag',
+    'weak validator',
+    'cancel',
+  ]) {
+    test('interrupted APK transfer: $scenario', () async {
+      final origin = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final assets = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() async {
+        await origin.close(force: true);
+        await assets.close(force: true);
+      });
+      final invalidPartial =
+          scenario == 'invalid range' || scenario == 'changed etag';
+      var redirects = 0;
+      final ranges = <String?>[];
+      final validators = <String?>[];
+      origin.listen((request) async {
+        expect(request.headers.value('if-range'), isNull);
+        expect(request.headers.value('range'), isNull);
+        await request.response.redirect(
+          Uri.parse(
+            'http://127.0.0.1:${assets.port}/asset?attempt=${++redirects}',
+          ),
+        );
+      });
+      assets.listen((request) async {
+        final response = request.response;
+        ranges.add(request.headers.value('range'));
+        validators.add(request.headers.value('if-range'));
+        if (ranges.length == 1) {
+          final tag = scenario == 'weak validator' ? 'W/"apk"' : '"apk"';
+          final socket = await response.detachSocket(writeHeaders: false);
+          socket.write(
+            'HTTP/1.1 200 OK\r\nContent-Length: 4\r\nETag: $tag\r\nConnection: close\r\n\r\n',
+          );
+          socket.add([1, 2]);
+          await socket.flush();
+          await socket.close();
+          return;
+        }
+        if (scenario == 'resume' || (invalidPartial && ranges.length == 2)) {
+          response.statusCode = HttpStatus.partialContent;
+          response.headers.set(
+            'etag',
+            scenario == 'changed etag' ? '"new"' : '"apk"',
+          );
+          response.headers.set(
+            'content-range',
+            scenario == 'invalid range' ? 'bytes 1-2/4' : 'bytes 2-3/4',
+          );
+          response.contentLength = 2;
+          response.add([3, 4]);
+        } else {
+          response.headers.set('etag', '"new"');
+          response.contentLength = 4;
+          response.add([5, 6, 7, 8]);
+        }
+        await response.close();
+      });
+      final info = AppUpdateInfo(
+        version: '0.4.0',
+        tagName: 'v0.4.0',
+        title: 'Test',
+        body: '',
+        htmlUrl: 'https://example.com',
+        publishedAt: null,
+        asset: AppUpdateAsset(
+          name: 'test.apk',
+          downloadUrl: 'http://127.0.0.1:${origin.port}/test.apk',
+          sizeBytes: 4,
+        ),
+      );
+      final operation = AppUpdateService.instance.startDownload(info);
+      final saved = <int>[];
+      operation.addListener(() {
+        if (operation.progress.stage !=
+                AppUpdateDownloadStage.waitingForNetwork ||
+            operation.isCancelling) {
+          return;
+        }
+        saved.add(operation.progress.downloadedBytes);
+        if (scenario == 'cancel') operation.cancel();
+      });
+      final outcome = await _outcome(
+        operation.completed,
+      ).timeout(const Duration(seconds: 6));
+      expect(saved, [scenario == 'weak validator' ? 0 : 2]);
+      expect(AppUpdateService.instance.activeDownload, isNull);
+      if (scenario == 'cancel') {
+        expect(outcome, isA<RemoteDownloadCancelled>());
+        expect(ranges, [null]);
+        expect(
+          await Directory('${root.path}/updates').list().toList(),
+          isEmpty,
+        );
+        return;
+      }
+      expect(outcome, isNull);
+      expect(ranges, [
+        null,
+        scenario == 'weak validator' ? null : 'bytes=2-',
+        if (invalidPartial) null,
+      ]);
+      expect(validators, [
+        null,
+        scenario == 'weak validator' ? null : '"apk"',
+        if (invalidPartial) null,
+      ]);
+      expect(redirects, ranges.length);
+      expect(operation.progress.downloadedBytes, 4);
+      expect(
+        await File(operation.progress.filePath!).readAsBytes(),
+        scenario == 'resume' ? [1, 2, 3, 4] : [5, 6, 7, 8],
+      );
+    });
+  }
+
   test(
     'cancel aborts the body stream, deletes partial files and allows retry',
     () async {

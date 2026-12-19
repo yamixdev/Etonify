@@ -599,6 +599,8 @@ class AppUpdateDownloadBar extends StatelessWidget {
         ? l10n.updatesCancellingDownload
         : switch (progress.stage) {
             AppUpdateDownloadStage.cleaning => l10n.updatesStageCleaning,
+            AppUpdateDownloadStage.waitingForNetwork =>
+              l10n.updatesStageWaitingForNetwork,
             AppUpdateDownloadStage.verifying => l10n.updatesStageVerifying,
             _ => l10n.updatesDownloadingTitle,
           };

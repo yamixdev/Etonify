@@ -331,6 +331,7 @@ class AppUpdateDownloadProgress {
 enum AppUpdateDownloadStage {
   cleaning,
   retryingWithoutVpn,
+  waitingForNetwork,
   downloading,
   verifying,
   ready,
@@ -1157,6 +1158,7 @@ class AppUpdateService {
     }
     final transferTime = Stopwatch();
     var downloaded = 0;
+    var previousBytes = 0;
     var totalBytes = info.asset.sizeBytes;
     int? lastEmitMillis;
     var transferStage = AppUpdateDownloadStage.downloading;
@@ -1168,11 +1170,33 @@ class AppUpdateService {
         destinationPath: temp.path,
         maximumBytes: _maxUpdateApkBytes,
         cancellation: cancellation,
+        retryTransfer: (retry, error, savedBytes) => waitForUpdateRetry(
+          retry: retry,
+          error: error,
+          cancellation: cancellation,
+          onWaiting: () {
+            downloaded = savedBytes;
+            AppLogStore.info(
+              'updates',
+              'APK interrupted: ${error.runtimeType}, retry=$retry, saved=$savedBytes',
+            );
+            onProgress(
+              AppUpdateDownloadProgress(
+                stage: AppUpdateDownloadStage.waitingForNetwork,
+                downloadedBytes: savedBytes,
+                totalBytes: info.asset.sizeBytes,
+                bytesPerSecond: 0,
+                done: false,
+              ),
+            );
+          },
+        ),
         headers: const <String, String>{
           'User-Agent': 'Etonify-Android-Updater',
         },
         onRouteAttempt: (route, isFallback) {
-          downloaded = 0;
+          if (route != RemoteDownloadRoute.app) downloaded = 0;
+          previousBytes = downloaded;
           totalBytes = info.asset.sizeBytes;
           transferTime
             ..reset()
@@ -1183,7 +1207,7 @@ class AppUpdateService {
               : AppUpdateDownloadStage.downloading;
           onProgress(
             AppUpdateDownloadProgress(
-              downloadedBytes: 0,
+              downloadedBytes: downloaded,
               totalBytes: info.asset.sizeBytes,
               bytesPerSecond: 0,
               done: false,
@@ -1192,6 +1216,7 @@ class AppUpdateService {
           );
         },
         onProgress: (completed, total) {
+          if (completed < previousBytes) previousBytes = 0;
           if (completed <= 0) return;
           downloaded = completed;
           if (total > 0) {
@@ -1205,7 +1230,7 @@ class AppUpdateService {
               AppUpdateDownloadProgress(
                 downloadedBytes: downloaded,
                 totalBytes: totalBytes,
-                bytesPerSecond: _speed(downloaded, now),
+                bytesPerSecond: _speed(downloaded - previousBytes, now),
                 done: false,
                 stage: transferStage,
               ),
@@ -1215,6 +1240,9 @@ class AppUpdateService {
       );
       cancellation.throwIfCancelled();
       downloaded = result.downloadedBytes;
+      if (info.asset.sizeBytes > 0 && downloaded != info.asset.sizeBytes) {
+        throw const FormatException('Downloaded APK size mismatch.');
+      }
       if (totalBytes <= 0) {
         totalBytes = downloaded;
       }
@@ -1222,7 +1250,10 @@ class AppUpdateService {
         AppUpdateDownloadProgress(
           downloadedBytes: downloaded,
           totalBytes: totalBytes,
-          bytesPerSecond: _speed(downloaded, transferTime.elapsedMilliseconds),
+          bytesPerSecond: _speed(
+            downloaded - previousBytes,
+            transferTime.elapsedMilliseconds,
+          ),
           done: false,
           stage: AppUpdateDownloadStage.verifying,
         ),
@@ -1261,7 +1292,10 @@ class AppUpdateService {
         AppUpdateDownloadProgress(
           downloadedBytes: downloaded,
           totalBytes: totalBytes,
-          bytesPerSecond: _speed(downloaded, transferTime.elapsedMilliseconds),
+          bytesPerSecond: _speed(
+            downloaded - previousBytes,
+            transferTime.elapsedMilliseconds,
+          ),
           done: true,
           filePath: target.path,
           stage: AppUpdateDownloadStage.ready,
