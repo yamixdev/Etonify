@@ -40,6 +40,7 @@ bool isInterruptedUpdateDownload(Object error) {
     final message = error.message?.toLowerCase() ?? '';
     return const [
       'network_unavailable',
+      'missing physical network',
       'network is unreachable',
       'connection reset',
       'timed out',

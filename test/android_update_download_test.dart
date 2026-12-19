@@ -15,15 +15,17 @@ void main() {
 
   test('retry is limited to temporary connection and server failures', () {
     final url = Uri.parse('https://example.com/update.apk');
-    expect(
-      isInterruptedUpdateDownload(
-        PlatformException(
-          code: 'underlying_download_failed',
-          message: 'network_unavailable',
+    for (final message in ['network_unavailable', 'missing physical network']) {
+      expect(
+        isInterruptedUpdateDownload(
+          PlatformException(
+            code: 'underlying_download_failed',
+            message: message,
+          ),
         ),
-      ),
-      isTrue,
-    );
+        isTrue,
+      );
+    }
     expect(
       isInterruptedUpdateDownload(
         const HttpException('Connection closed while receiving data'),
