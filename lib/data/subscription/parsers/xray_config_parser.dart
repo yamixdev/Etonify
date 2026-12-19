@@ -81,6 +81,14 @@ class XrayConfigParser {
 
   static const _skipProtocols = {'freedom', 'blackhole', 'dns', 'loopback'};
 
+  // Xray registers both names for the same outbound config.
+  static String _outboundProtocol(Map<String, dynamic> outbound) =>
+      switch (_s(outbound['protocol']).toLowerCase()) {
+        'direct' => 'freedom',
+        'block' => 'blackhole',
+        final protocol => protocol,
+      };
+
   static bool isConfigMap(Map<String, dynamic> json) {
     final outbounds = _field(json, 'outbounds');
     return outbounds is List &&
@@ -102,6 +110,7 @@ class XrayConfigParser {
         in '''
       remarks outbounds inbounds tag protocol settings streamSettings
       network method security sockopt dialerProxy proxySettings transportLayer
+      happyEyeballs targetStrategy sendThrough sniffing
       address port id flow encryption packetEncoding vnext users servers
       password user level version auth obfs email seed udpIdleTimeout
       realitySettings tlsSettings rawSettings tcpSettings wsSettings grpcSettings
@@ -171,8 +180,8 @@ class XrayConfigParser {
     final remarks = _s(json['remarks']).trim();
     final proxyEntries = outbounds
         .where((entry) {
-          if (entry is! Map) return false;
-          final protocol = _s(entry['protocol']).toLowerCase();
+          if (entry is! Map<String, dynamic>) return false;
+          final protocol = _outboundProtocol(entry);
           return protocol.isNotEmpty && !_skipProtocols.contains(protocol);
         })
         .toList(growable: false);
@@ -192,7 +201,7 @@ class XrayConfigParser {
       if (entry is! Map) continue;
       final ob = Map<String, dynamic>.from(entry);
 
-      final protocol = _s(ob['protocol']).toLowerCase();
+      final protocol = _outboundProtocol(ob);
       if (protocol.isEmpty || _skipProtocols.contains(protocol)) continue;
 
       final sourceTag = _sourceTag(ob, proxyIndex, sourceScope);
@@ -356,16 +365,18 @@ class XrayConfigParser {
     };
     final loopbacks = <String, Map<String, dynamic>>{
       for (final outbound in ownOutbounds)
-        if (_s(outbound['protocol']) == 'loopback' &&
+        if (_outboundProtocol(outbound) == 'loopback' &&
             _s(outbound['tag']).isNotEmpty)
           _s(outbound['tag']): _map(outbound['settings']),
     };
-    final virtualInbounds =
-        loopbacks.values
-            .map((settings) => _s(settings['inboundTag']))
-            .where((tag) => tag.isNotEmpty)
-            .toSet()
-          ..removeAll(knownInbounds.keys);
+    // Xray loopback redispatches with a new inbound tag. A local forwarding
+    // listener can declare that same tag without making it an app entry point.
+    const loopbackScopes = {null, 'dokodemo-door', 'tunnel'};
+    final virtualInbounds = {
+      for (final settings in loopbacks.values)
+        if (_s(settings['inboundTag']) case final tag when tag.isNotEmpty)
+          if (loopbackScopes.contains(knownInbounds[tag])) tag,
+    };
     final fallbackByBalancer = <String, String>{
       for (final raw in balancers)
         _s(_map(raw)['tag']): _s(_map(raw)['fallbackTag']),
@@ -562,21 +573,10 @@ class XrayConfigParser {
     final directSourceTags = <String>{};
     for (final outbound in ownOutbounds) {
       final tag = _s(outbound['tag']);
-      final protocol = _s(outbound['protocol']);
+      final protocol = _outboundProtocol(outbound);
       final settings = _map(outbound['settings']);
       if (tag.isEmpty || outbound['proxySettings'] != null) continue;
-      if (protocol == 'freedom' &&
-          _s(settings['redirect']).isEmpty &&
-          _map(outbound['streamSettings']).isEmpty &&
-          _s(outbound['sendThrough']).isEmpty &&
-          settings.keys.every((key) => key == 'domainStrategy') &&
-          const {
-            '',
-            'AsIs',
-            'UseIP',
-            'UseIPv4',
-            'UseIPv6',
-          }.contains(_s(settings['domainStrategy']))) {
+      if (protocol == 'freedom' && _isPlainFreedom(outbound)) {
         directSourceTags.add(tag);
         serviceOutbounds[tag] = {'type': 'block'};
       } else if (protocol == 'blackhole' &&
@@ -733,6 +733,52 @@ class XrayConfigParser {
       },
     });
   }
+
+  // Address selection changes how freedom dials, not where the rule routes.
+  // Keep redirects, chained dialers, masks and custom policies out of this
+  // classification. Etonify owns direct routing and blocks direct fallbacks.
+  static bool _isPlainFreedom(Map<String, dynamic> outbound) {
+    if (_s(outbound['sendThrough']).isNotEmpty) return false;
+    final settings = outbound['settings'] ?? const <String, dynamic>{};
+    final stream = outbound['streamSettings'] ?? const <String, dynamic>{};
+    if (settings is! Map<String, dynamic> || stream is! Map<String, dynamic>) {
+      return false;
+    }
+    if (stream.keys.any((key) => key != 'sockopt')) return false;
+    final socket = stream['sockopt'] ?? const <String, dynamic>{};
+    if (socket is! Map<String, dynamic>) return false;
+    return settings.entries.every(
+          (entry) =>
+              (entry.key == 'domainStrategy' ||
+                  entry.key == 'targetStrategy') &&
+              _isAddressStrategy(entry.value),
+        ) &&
+        socket.entries.every(
+          (entry) => switch (entry.key) {
+            'domainStrategy' => _isAddressStrategy(entry.value),
+            'happyEyeballs' => entry.value is Map<String, dynamic>,
+            'dialerProxy' => entry.value == '',
+            _ => false,
+          },
+        );
+  }
+
+  static bool _isAddressStrategy(Object? strategy) =>
+      strategy is String &&
+      const {
+        '',
+        'asis',
+        'useip',
+        'useipv4',
+        'useipv6',
+        'useipv4v6',
+        'useipv6v4',
+        'forceip',
+        'forceipv4',
+        'forceipv6',
+        'forceipv4v6',
+        'forceipv6v4',
+      }.contains(strategy.toLowerCase());
 
   static (String, bool)? _loopbackFallbackTarget(
     List<dynamic> rules,

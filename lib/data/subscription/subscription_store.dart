@@ -76,7 +76,7 @@ class SubscriptionStore {
   static const _storageSchemaVersion = 2;
   // Increment when stored Xray profiles need to be parsed with new rules.
   static const _legacyXrayProfileParserVersion = 3;
-  static const _providerProfileParserVersion = 7;
+  static const _providerProfileParserVersion = 8;
   static const _localFileImportScheme = 'meow-file';
   static Box<dynamic>? _metaBox;
   static LazyBox<dynamic>? _payloadBox;
@@ -2859,6 +2859,14 @@ class SubscriptionStore {
     if (version >= _providerProfileParserVersion || raw.trim().isEmpty) {
       return false;
     }
+    // Version 7 persisted the compatibility failure on the profile or its
+    // balancer. This also covers freedom-only fixes without a loopback tag.
+    if (subscription.groups.any(
+      (group) => group.config[xrayProfileUnsupportedKey] != null,
+    )) {
+      return true;
+    }
+    if (version == 7) return false;
     if (version < _legacyXrayProfileParserVersion &&
         (_couldContainLegacyXray(raw) ||
             subscription.groups.any(

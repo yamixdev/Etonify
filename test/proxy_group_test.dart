@@ -2095,6 +2095,178 @@ void main() {
     },
   );
 
+  test(
+    'Xray keeps automatic pools across local forwarders and direct DNS options',
+    () {
+      final parsed = SubscriptionParser.parse(
+        jsonEncode({
+          'inbounds': [
+            {'tag': 'socks', 'protocol': 'socks'},
+            {'tag': 'retry-in', 'protocol': 'tunnel'},
+            {'tag': 'reserve-in', 'protocol': 'dokodemo-door'},
+          ],
+          'outbounds': [
+            for (final tag in ['main-a', 'main-b', 'backup', 'last'])
+              _xrayVlessOutbound(tag, '$tag.example'),
+            {
+              'tag': 'local',
+              'protocol': 'freedom',
+              'streamSettings': {
+                'sockopt': {
+                  'domainStrategy': 'ForceIPv4',
+                  'happyEyeballs': {'tryDelayMs': 250},
+                },
+              },
+            },
+            {'tag': 'deny', 'protocol': 'block'},
+            for (final tag in ['retry', 'reserve'])
+              {
+                'tag': tag,
+                'protocol': 'loopback',
+                'settings': {'inboundTag': '$tag-in'},
+              },
+          ],
+          'burstObservatory': {
+            'subjectSelector': ['main-', 'backup', 'last'],
+            'pingConfig': {'interval': '45s', 'sampling': 2, 'timeout': '5s'},
+          },
+          'routing': {
+            'domainStrategy': 'IPIfNonMatch',
+            'rules': [
+              {
+                'inboundTag': ['retry-in'],
+                'balancerTag': 'secondary',
+              },
+              {
+                'inboundTag': ['reserve-in'],
+                'balancerTag': 'tertiary',
+              },
+              {'network': 'udp', 'port': '443', 'outboundTag': 'deny'},
+              {
+                'domain': ['geosite:private', 'domain:example.org'],
+                'outboundTag': 'local',
+              },
+              {
+                'protocol': ['bittorrent'],
+                'outboundTag': 'local',
+              },
+              {'network': 'tcp,udp', 'balancerTag': 'primary'},
+            ],
+            'balancers': [
+              {
+                'tag': 'primary',
+                'selector': ['main-'],
+                'strategy': {'type': 'roundRobin'},
+                'fallbackTag': 'retry',
+              },
+              {
+                'tag': 'secondary',
+                'selector': ['backup'],
+                'strategy': {'type': 'leastPing'},
+                'fallbackTag': 'reserve',
+              },
+              {
+                'tag': 'tertiary',
+                'selector': ['last'],
+                'strategy': {'type': 'leastLoad'},
+                'fallbackTag': 'deny',
+              },
+            ],
+          },
+        }),
+      );
+      expect(parsed.warnings, isEmpty);
+      final payload = SubscriptionStore.buildSubscriptionPayloadForTest(parsed);
+      expect(payload.warnings, isEmpty);
+      final sub = Subscription(
+        id: 'auto',
+        name: 'Auto',
+        url: '',
+        outbounds: payload.outbounds.map(Outbound.fromMap).toList(),
+        groups: payload.groups.map(SubscriptionGroup.fromMap).toList(),
+      );
+      final tag = ProxySelectionCatalog(
+        sub.outbounds,
+        sub.groups,
+      ).candidateTags.single;
+      final caps = LibboxCapabilities.parseOrLegacy(
+        '{"api_version":1,"supports_provider_profiles":true}',
+      );
+      expect(
+        SingboxConfigBuilder.xrayProfileCompatibilityError(sub, tag, caps),
+        isNull,
+      );
+      final config = _defaultBuilder(
+        sub,
+        selectedProxyTag: tag,
+        capabilities: caps,
+      ).build();
+      final nodes = {
+        for (final o
+            in (config['outbounds'] as List).cast<Map<String, dynamic>>())
+          o['tag']: o,
+      };
+      expect(nodes['select']!['default'], tag);
+      final profile = nodes[tag]!;
+      expect(profile['type'], xrayProfileType);
+      final rule = (profile['rules'] as List).single as Map;
+      expect(rule['network'], ['udp']);
+      expect(rule['port'], [443]);
+      expect(nodes[rule['outbound']]!['type'], 'block');
+      final primary = nodes[profile['default']]!;
+      final backup = nodes[primary['fallback']]!;
+      final last = nodes[backup['fallback']]!;
+      expect(primary['outbounds'], hasLength(2));
+      expect(primary['interval'], '45s');
+      expect(primary['sampling'], 2);
+      expect(primary['strategy'], 'roundrobin');
+      expect(backup['strategy'], 'leastping');
+      expect(last['strategy'], 'leastload');
+      expect(nodes[last['fallback']]!['type'], 'block');
+    },
+  );
+
+  test(
+    'Xray does not discard conditional routes through a chained freedom outbound',
+    () {
+      for (final extra in [
+        {
+          'streamSettings': {
+            'sockopt': {'dialerProxy': 'node'},
+          },
+        },
+        {
+          'settings': {'redirect': 'proxy.example:443'},
+        },
+        {
+          'proxySettings': {'tag': 'node'},
+        },
+      ]) {
+        final parsed = SubscriptionParser.parse(
+          jsonEncode({
+            'outbounds': [
+              _xrayVlessOutbound('node', 'server.example'),
+              {'tag': 'local', 'protocol': 'direct', ...extra},
+            ],
+            'routing': {
+              'rules': [
+                {
+                  'domain': ['geosite:private'],
+                  'outboundTag': 'local',
+                },
+                {'network': 'tcp,udp', 'outboundTag': 'node'},
+              ],
+            },
+          }),
+        );
+        expect(
+          parsed.warnings.single,
+          contains('unsupported domain route data'),
+        );
+      }
+    },
+  );
+
   test('Xray maps a virtual inbound to its fallback balancer', () {
     final parsed = SubscriptionParser.parse(
       jsonEncode({
