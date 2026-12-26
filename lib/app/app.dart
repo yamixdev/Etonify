@@ -3940,8 +3940,8 @@ class _MeowClientState extends ConsumerState<MeowClient>
     await _stateSaveQueue.add(_currentSettingsState());
   }
 
-  Future<void> _applyImportedSettingsState(AppSettingsState state) async {
-    await _applySettingsState(state, configReason: 'settings backup imported');
+  Future<bool> _applyImportedSettingsState(AppSettingsState state) {
+    return _applySettingsState(state, configReason: 'settings backup imported');
   }
 
   Future<bool> _applySettingsState(

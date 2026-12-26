@@ -23,7 +23,7 @@ class SettingsBackupImportActions {
   final AppSettingsStore store;
   final AppSettingsState settingsState;
   final String clientVersion;
-  final Future<void> Function(AppSettingsState state) onImportSettings;
+  final Future<bool> Function(AppSettingsState state) onImportSettings;
   final Future<void> Function(List<Subscription> subscriptions)
   onImportSubscriptions;
 
@@ -57,8 +57,16 @@ class SettingsBackupImportActions {
       return;
     }
     final state = store.mergeSafeImportMap(settingsState, parsed.settings);
-    await onImportSettings(state);
+    final applied = await onImportSettings(state);
     if (!context.mounted) return;
+    if (!applied) {
+      AppNotice.show(
+        context,
+        AppLocalizations.of(context).coreSettingsFailed,
+        tone: AppNoticeTone.error,
+      );
+      return;
+    }
     _showImported(context);
   }
 

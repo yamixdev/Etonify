@@ -28,7 +28,7 @@ class SettingsBackupActions {
   final AppSettingsState settingsState;
   final String clientVersion;
   final Future<List<Subscription>> Function() loadSubscriptions;
-  final Future<void> Function(AppSettingsState state) onImportSettings;
+  final Future<bool> Function(AppSettingsState state) onImportSettings;
   final Future<void> Function(List<Subscription> subscriptions)
   onImportSubscriptions;
 
