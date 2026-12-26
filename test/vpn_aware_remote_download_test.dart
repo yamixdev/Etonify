@@ -5,6 +5,64 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:meow_client/core/network/vpn_aware_remote_download.dart';
 
 void main() {
+  for (final toFile in [false, true]) {
+    test('follows redirect without waiting for body (file=$toFile)', () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final release = Completer<void>();
+      final directory = await Directory.systemTemp.createTemp(
+        'remote-redirect-',
+      );
+      final cancellation = RemoteDownloadCancellation();
+      addTearDown(() async {
+        if (!release.isCompleted) release.complete();
+        cancellation.cancel();
+        await server.close(force: true);
+        await directory.delete(recursive: true);
+      });
+      server.listen((request) async {
+        if (request.uri.path == '/redirect') {
+          request.response.statusCode = HttpStatus.found;
+          request.response.headers.set(HttpHeaders.locationHeader, '/asset');
+          request.response.bufferOutput = false;
+          request.response.contentLength = 100;
+          request.response.add([1]);
+          await request.response.flush();
+          await release.future;
+          try {
+            request.response.add(List<int>.filled(99, 0));
+            await request.response.close();
+          } catch (_) {
+            // Expected when the client discards the redirect body.
+          }
+        } else {
+          request.response.write('ok');
+          await request.response.close();
+        }
+      });
+      final uri = Uri.parse('http://127.0.0.1:${server.port}/redirect');
+      final destination = '${directory.path}${Platform.pathSeparator}asset';
+      final downloader = VpnAwareRemoteDownloader.instance;
+      final result = toFile
+          ? downloader.downloadToFile(
+              uri: uri,
+              destinationPath: destination,
+              maximumBytes: 1024,
+              cancellation: cancellation,
+            )
+          : downloader.fetchBytes(uri: uri, maximumBytes: 1024);
+      final response = await result.timeout(const Duration(seconds: 3));
+      expect(response.statusCode, HttpStatus.ok);
+      expect(response.finalUri.path, '/asset');
+      expect(release.isCompleted, isFalse);
+      expect(
+        toFile
+            ? await File(destination).readAsString()
+            : String.fromCharCodes(response.bytes!),
+        'ok',
+      );
+    });
+  }
+
   test('preserves HTTP 502 when fallback ends with a socket error', () async {
     final error = RemoteDownloadHttpException(
       502,

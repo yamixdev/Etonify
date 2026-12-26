@@ -949,7 +949,9 @@ class VpnAwareRemoteDownloader {
             if (_safeCrossOriginHeader(entry.key)) entry.key: entry.value,
         };
       }
-      await response.drain<void>();
+      // A redirect's body is irrelevant and may never finish. Discard it
+      // rather than waiting beyond the response/idle deadlines for the next hop.
+      await response.listen((_) {}).cancel();
       uri = redirectedUri;
     }
   }
