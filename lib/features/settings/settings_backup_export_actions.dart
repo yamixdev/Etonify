@@ -34,8 +34,9 @@ class SettingsBackupExportActions {
     final path = await FilePicker.saveFile(
       dialogTitle: l10n.backupExportSettings,
       fileName: 'etonify.etonify-settings.json',
-      type: FileType.custom,
-      allowedExtensions: const ['json'],
+      darwinOptions: const DarwinOptions(saveExtensions: ['json']),
+      windowsOptions: const WindowsOptions(saveExtensions: ['json']),
+      linuxOptions: const LinuxOptions(saveExtensions: ['json']),
       bytes: Uint8List.fromList(utf8.encode(content)),
     );
     if (path == null || !context.mounted) return;
@@ -55,8 +56,9 @@ class SettingsBackupExportActions {
     final path = await FilePicker.saveFile(
       dialogTitle: l10n.backupExportProfileEncrypted,
       fileName: 'etonify-profile.etonify-profile',
-      type: FileType.custom,
-      allowedExtensions: const ['etonify-profile'],
+      darwinOptions: const DarwinOptions(saveExtensions: ['etonify-profile']),
+      windowsOptions: const WindowsOptions(saveExtensions: ['etonify-profile']),
+      linuxOptions: const LinuxOptions(saveExtensions: ['etonify-profile']),
       bytes: bytes,
     );
     if (path == null || !context.mounted) return;
@@ -95,8 +97,9 @@ class SettingsBackupExportActions {
     final path = await FilePicker.saveFile(
       dialogTitle: l10n.backupExportProfilePlain,
       fileName: 'etonify-profile-plain.etonify-profile',
-      type: FileType.custom,
-      allowedExtensions: const ['etonify-profile'],
+      darwinOptions: const DarwinOptions(saveExtensions: ['etonify-profile']),
+      windowsOptions: const WindowsOptions(saveExtensions: ['etonify-profile']),
+      linuxOptions: const LinuxOptions(saveExtensions: ['etonify-profile']),
       bytes: bytes,
     );
     if (path == null || !context.mounted) return;
