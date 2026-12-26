@@ -122,7 +122,7 @@ class XrayConfigParser {
       finalmask tcp udp quicParams congestion lengths delays length delay packets
       maxSplit udpHop interval ports bbrProfile packetSize
       routing rules balancers selector strategy fallbackTag inboundTag outboundTag
-      balancerTag domainStrategy domain domains ip sourcePort
+      balancerTag ruleTag domainStrategy domain domains ip sourcePort sourceIP
       observatory burstObservatory subjectSelector probeUrl probeInterval
       pingConfig destination sampling sampleCount costs expected baselines maxRTT
       tolerance match regexp value mux enabled concurrency xudpProxyUDP443
@@ -357,6 +357,22 @@ class XrayConfigParser {
     final ownOutbounds = _list(
       json['outbounds'],
     ).whereType<Map<String, dynamic>>();
+    final serviceOutbounds = <String, Map<String, dynamic>>{};
+    final directSourceTags = <String>{};
+    for (final outbound in ownOutbounds) {
+      final tag = _s(outbound['tag']);
+      final protocol = _outboundProtocol(outbound);
+      final settings = _map(outbound['settings']);
+      if (tag.isEmpty || outbound['proxySettings'] != null) continue;
+      if (protocol == 'freedom' && _isPlainFreedom(outbound)) {
+        directSourceTags.add(tag);
+        serviceOutbounds[tag] = {'type': 'block'};
+      } else if (protocol == 'blackhole' &&
+          const {'', 'none'}.contains(_s(_map(settings['response'])['type']))) {
+        serviceOutbounds[tag] = {'type': 'block'};
+      }
+    }
+
     final declaredInbounds = _list(json['inbounds']);
     final knownInbounds = <String, String>{
       for (final inbound in declaredInbounds.whereType<Map<String, dynamic>>())
@@ -382,7 +398,7 @@ class XrayConfigParser {
         _s(_map(raw)['tag']): _s(_map(raw)['fallbackTag']),
     };
     final firstOutboundTag = _s(ownOutbounds.firstOrNull?['tag']);
-    final defaultLoopbackTarget = convertedSourceTags.contains(firstOutboundTag)
+    final defaultProxy = convertedSourceTags.contains(firstOutboundTag)
         ? firstOutboundTag
         : null;
     final resolvedLoopbacks = <String, (String, bool)?>{};
@@ -395,9 +411,10 @@ class XrayConfigParser {
             if (_map(settings['sniffing'])['enabled'] == true) return null;
             final target = _loopbackFallbackTarget(
               rules,
+              directSourceTags,
               _s(settings['inboundTag']),
               virtualInbounds,
-              defaultLoopbackTarget,
+              defaultProxy,
             );
             if (target == null ||
                 target.$2 ||
@@ -569,24 +586,12 @@ class XrayConfigParser {
             : {'interval': intervalSeconds},
       });
     }
-    final serviceOutbounds = <String, Map<String, dynamic>>{};
-    final directSourceTags = <String>{};
-    for (final outbound in ownOutbounds) {
-      final tag = _s(outbound['tag']);
-      final protocol = _outboundProtocol(outbound);
-      final settings = _map(outbound['settings']);
-      if (tag.isEmpty || outbound['proxySettings'] != null) continue;
-      if (protocol == 'freedom' && _isPlainFreedom(outbound)) {
-        directSourceTags.add(tag);
-        serviceOutbounds[tag] = {'type': 'block'};
-      } else if (protocol == 'blackhole' &&
-          const {'', 'none'}.contains(_s(_map(settings['response'])['type']))) {
-        serviceOutbounds[tag] = {'type': 'block'};
-      }
-    }
-
     final parsedRules = <Map<String, dynamic>>[];
-    final providerRules = _effectiveProviderRules(rules);
+    // Provider freedom rules cannot opt applications out of the active VPN.
+    final providerRules = rules
+        .map(_map)
+        .where((rule) => !directSourceTags.contains(_s(rule['outboundTag'])))
+        .toList(growable: false);
     final appInbounds = knownInbounds.entries
         .where(
           (inbound) =>
@@ -611,9 +616,6 @@ class XrayConfigParser {
         };
         appInbounds.addAll(
           providerRules
-              .where(
-                (rule) => !directSourceTags.contains(_s(rule['outboundTag'])),
-              )
               .expand((rule) => _ruleStrings(rule['inboundTag']))
               .where(
                 (tag) =>
@@ -622,15 +624,8 @@ class XrayConfigParser {
               ),
         );
       }
+      final appRules = <Map<String, dynamic>>[];
       for (final rule in providerRules) {
-        final outboundTag = _s(rule['outboundTag']);
-        final balancerTag = _s(rule['balancerTag']);
-        // The app's own routing rules govern direct forwarding. Provider
-        // direct rules cannot opt applications out of the active VPN.
-        if (directSourceTags.contains(outboundTag)) continue;
-        if (outboundTag.isEmpty && balancerTag.isEmpty) {
-          throw const FormatException('missing routing target');
-        }
         final inbounds = _ruleStrings(rule['inboundTag']);
         if (inbounds.isNotEmpty) {
           if (inbounds.every(virtualInbounds.contains)) continue;
@@ -650,8 +645,23 @@ class XrayConfigParser {
             );
           }
         }
+        _normalizeScopedRule(rule);
+        appRules.add(rule);
+        if (_isUnconditionalRule(rule)) break;
+      }
+      for (final rule in _effectiveProviderRules(appRules, defaultProxy)) {
+        var outboundTag = _s(rule['outboundTag']);
+        var balancerTag = _s(rule['balancerTag']);
+        if (outboundTag.isEmpty && balancerTag.isEmpty) {
+          throw const FormatException('missing routing target');
+        }
         if (loopbacks.containsKey(outboundTag)) {
-          throw const FormatException('unsupported Xray loopback route');
+          final target = resolveLoopback(outboundTag);
+          if (target == null) {
+            throw const FormatException('unsupported Xray loopback route');
+          }
+          outboundTag = target.$2 ? '' : target.$1;
+          balancerTag = target.$2 ? target.$1 : '';
         }
         if (outboundTag.isEmpty) {
           if (invalidLoopbackBalancers.contains(balancerTag)) {
@@ -682,8 +692,11 @@ class XrayConfigParser {
           }
         }
         final condition = _providerRuleConditions(rule);
-        if ((rule.containsKey('ip') || rule.containsKey('sourceIP')) &&
-            !const {'', 'AsIs'}.contains(_s(routing['domainStrategy']))) {
+        if (rule['ip'] != null &&
+            !const {
+              '',
+              'asis',
+            }.contains(_s(routing['domainStrategy']).toLowerCase())) {
           throw const FormatException('unsupported domain resolution strategy');
         }
         parsedRules.add({
@@ -782,6 +795,7 @@ class XrayConfigParser {
 
   static (String, bool)? _loopbackFallbackTarget(
     List<dynamic> rules,
+    Set<String> directSourceTags,
     String inbound,
     Set<String> virtualInbounds,
     String? defaultOutbound,
@@ -792,6 +806,14 @@ class XrayConfigParser {
         final rule = _map(raw);
         final scopes = _ruleStrings(rule['inboundTag']);
         if (scopes.isNotEmpty && !scopes.contains(inbound)) continue;
+        // Global plain freedom rules belong to the app routing policy, just
+        // as on the first pass. An explicit loopback reserve stays blocked.
+        _normalizeScopedRule(rule);
+        if (scopes.isEmpty &&
+            directSourceTags.contains(_s(rule['outboundTag'])) &&
+            !_isUnconditionalRule(rule)) {
+          continue;
+        }
         // A conditional decision cannot be flattened into a single fallback.
         if (_providerRuleConditions(rule).isNotEmpty) return null;
         final outbound = _s(rule['outboundTag']);
@@ -807,45 +829,68 @@ class XrayConfigParser {
     return defaultOutbound == null ? null : (defaultOutbound, false);
   }
 
+  // The caller has already checked the inbound. Xray accepts the whole
+  // uint16 range, including zero, as an unrestricted port matcher.
+  static void _normalizeScopedRule(Map<String, dynamic> rule) {
+    rule.remove('inboundTag');
+    for (final key in ['port', 'sourcePort']) {
+      if (rule[key] == '0-65535') rule.remove(key);
+    }
+  }
+
+  static Set<String> _ruleNetworks(Map<String, dynamic> rule) {
+    final values = _ruleStrings(
+      rule['network'],
+    ).map((value) => value.toLowerCase()).toSet();
+    if (!values.every(const {'tcp', 'udp'}.contains)) {
+      throw const FormatException('unsupported routing network');
+    }
+    return values.isEmpty ? const {'tcp', 'udp'} : values;
+  }
+
+  static bool _networkOnly(Map<String, dynamic> rule) => rule.entries.every(
+    (e) =>
+        e.value == null ||
+        const {
+          'type',
+          'ruleTag',
+          'outboundTag',
+          'balancerTag',
+          'network',
+        }.contains(e.key),
+  );
+
+  static bool _isUnconditionalRule(Map<String, dynamic> rule) =>
+      _networkOnly(rule) && _ruleNetworks(rule).length == 2;
+
   static Iterable<Map<String, dynamic>> _effectiveProviderRules(
-    List<dynamic> rules,
+    List<Map<String, dynamic>> rules,
+    String? defaultOutbound,
   ) {
+    // Xray uses the first matching rule, or its first outbound. Walk back
+    // from that default. A condition is immaterial only if every possible
+    // miss reaches exactly the same target on each affected network.
+    final next = <String, (String, bool)?>{
+      for (final network in ['tcp', 'udp'])
+        network: defaultOutbound == null ? null : (defaultOutbound, false),
+    };
     final effective = <Map<String, dynamic>>[];
-    (String, bool)? coveringTarget;
-    for (final rawRule in rules.reversed) {
-      final rule = Map<String, dynamic>.of(_map(rawRule));
+    for (final rule in rules.reversed) {
       final outbound = _s(rule['outboundTag']);
       final target = outbound.isNotEmpty
           ? (outbound, false)
           : (_s(rule['balancerTag']), true);
-      // Consecutive rules leading to the same target are redundant when the
-      // last rule already covers every TCP and UDP connection.
-      if (target == coveringTarget) continue;
-      final catchAll =
-          target.$1.isNotEmpty &&
-          rule.entries.every(
-            (entry) =>
-                entry.value == null ||
-                const {
-                  'type',
-                  'ruleTag',
-                  'outboundTag',
-                  'balancerTag',
-                }.contains(entry.key) ||
-                entry.key == 'network' &&
-                    switch (entry.value) {
-                      final String value => const {
-                        'tcp,udp',
-                        'udp,tcp',
-                      }.contains(value),
-                      final List<dynamic> values =>
-                        values.contains('tcp') &&
-                            values.contains('udp') &&
-                            values.every(const {'tcp', 'udp'}.contains),
-                      _ => false,
-                    },
-          );
-      coveringTarget = catchAll ? target : null;
+      final networks = _ruleNetworks(rule);
+      final networkOnly = _networkOnly(rule);
+      if (!networkOnly &&
+          networks.every((network) => next[network] == target)) {
+        continue;
+      }
+      for (final network in networks) {
+        if (networkOnly || next[network] != target) {
+          next[network] = networkOnly ? target : null;
+        }
+      }
       effective.add(rule);
     }
     return effective.reversed;
@@ -876,15 +921,8 @@ class XrayConfigParser {
       throw const FormatException('unsupported routing condition');
     }
     final match = <String, dynamic>{};
-    final network = _ruleStrings(rule['network']);
-    if (network.isNotEmpty) {
-      if (!network.every(const {'tcp', 'udp'}.contains)) {
-        throw const FormatException('unsupported routing network');
-      }
-      if (!network.contains('tcp') || !network.contains('udp')) {
-        match['network'] = network;
-      }
-    }
+    final networks = _ruleNetworks(rule);
+    if (networks.length == 1) match['network'] = networks.toList();
     final protocol = _ruleStrings(rule['protocol']);
     if (protocol.isNotEmpty) {
       if (!protocol.every(

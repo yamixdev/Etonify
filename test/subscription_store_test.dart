@@ -76,7 +76,7 @@ void main() {
     await SubscriptionStore.save(old);
     await SubscriptionStore.ensureProviderProfileMigration(old.id);
     final migrated = (await SubscriptionStore.get(old.id))!;
-    expect(migrated.providerProfileParserVersion, 8);
+    expect(migrated.providerProfileParserVersion, 9);
     expect(migrated.outbounds.map((node) => node.name), ['First', 'Second']);
     expect(migrated.outbounds.last.config['xray_fragment'], isNotNull);
     expect(
@@ -141,7 +141,7 @@ void main() {
     await SubscriptionStore.save(stored);
     await SubscriptionStore.ensureProviderProfileMigration(stored.id);
     final migrated = (await SubscriptionStore.get(stored.id))!;
-    expect(migrated.providerProfileParserVersion, 8);
+    expect(migrated.providerProfileParserVersion, 9);
     final main = migrated.groups.singleWhere((g) => g.tag == 'group-main-pool');
     expect(main.fallbackOutboundTags, ['group-reserve-pool']);
   });
@@ -233,7 +233,7 @@ void main() {
       expect(migrated.selectedProxyTag, profile.tag);
       expect(migrated.proxyPins, contains(profile.tag));
       expect(migrated.showGroupMembers, isFalse);
-      expect(migrated.providerProfileParserVersion, 8);
+      expect(migrated.providerProfileParserVersion, 9);
       expect(
         (await SubscriptionStore.get(old.id))!.payloadRevision,
         migrated.payloadRevision,
@@ -308,39 +308,43 @@ void main() {
     },
   );
 
-  test(
-    'repairs a version 7 profile offline without resetting manual selection',
-    () async {
-      final fixture = _xraySelectionFixture(['wifi']);
-      final selected = fixture.outbounds.single.tag;
-      final old = fixture.copyWith(
-        selectedProxyTag: selected,
-        providerProfileParserVersion: 7,
-        groups: [
-          for (final group in fixture.groups)
-            if (group.config[xrayProfileKey] == true)
-              group.copyWith(
-                config: {
-                  ...group.config,
-                  xrayProfileUnsupportedKey: 'unsupported domain route data',
-                },
-              )
-            else
-              group,
-        ],
-      );
-      await SubscriptionStore.saveImportedProfile(old);
-      await SubscriptionStore.ensureProviderProfileMigration(old.id);
-      final migrated = (await SubscriptionStore.get(old.id))!;
-      expect(migrated.providerProfileParserVersion, 8);
-      expect(migrated.rawContent, fixture.rawContent);
-      expect(migrated.selectedProxyTag, selected);
-      expect(
-        migrated.groups.any((g) => g.config[xrayProfileUnsupportedKey] != null),
-        isFalse,
-      );
-    },
-  );
+  for (final version in [7, 8]) {
+    test(
+      'repairs a version $version profile offline without resetting manual selection',
+      () async {
+        final fixture = _xraySelectionFixture(['wifi']);
+        final selected = fixture.outbounds.single.tag;
+        final old = fixture.copyWith(
+          selectedProxyTag: selected,
+          providerProfileParserVersion: version,
+          groups: [
+            for (final group in fixture.groups)
+              if (group.config[xrayProfileKey] == true)
+                group.copyWith(
+                  config: {
+                    ...group.config,
+                    xrayProfileUnsupportedKey: 'unsupported domain route data',
+                  },
+                )
+              else
+                group,
+          ],
+        );
+        await SubscriptionStore.saveImportedProfile(old);
+        await SubscriptionStore.ensureProviderProfileMigration(old.id);
+        final migrated = (await SubscriptionStore.get(old.id))!;
+        expect(migrated.providerProfileParserVersion, 9);
+        expect(migrated.rawContent, fixture.rawContent);
+        expect(migrated.selectedProxyTag, selected);
+        expect(
+          migrated.groups.any(
+            (g) => g.config[xrayProfileUnsupportedKey] != null,
+          ),
+          isFalse,
+        );
+      },
+    );
+  }
 
   for (final otherSource in ['none', 'current', 'unusable']) {
     final withSources = otherSource != 'none';
@@ -422,7 +426,7 @@ void main() {
         expect(migratedProfile.config[xrayProfileUnsupportedKey], isNull);
         expect(
           migrated.providerProfileParserVersion,
-          otherSource == 'unusable' ? 1 : 8,
+          otherSource == 'unusable' ? 1 : 9,
         );
         expect(migrated.selectedProxyTag, profile.tag);
         expect(migrated.proxyPins, contains(profile.tag));
@@ -431,7 +435,7 @@ void main() {
         if (withSources) {
           expect(
             migrated.sources.first.snapshot.providerProfileParserVersion,
-            8,
+            9,
           );
           expect(migrated.sources.last.enabled, isFalse);
           expect(migrated.sources.last.snapshot.rawContent, stored!.rawContent);

@@ -2267,6 +2267,101 @@ void main() {
     },
   );
 
+  test('Xray auto keeps a shared pool across app and loopback rules', () {
+    final parsed = SubscriptionParser.parse(
+      jsonEncode({
+        'remarks': 'Auto',
+        'outbounds': [
+          _xrayVlessOutbound('alt-direct', 'first.example'),
+          _xrayVlessOutbound('alt-direct-2', 'second.example'),
+          {'tag': 'local', 'protocol': 'freedom'},
+          {'tag': 'deny', 'protocol': 'blackhole'},
+          {
+            'tag': 'retry',
+            'protocol': 'loopback',
+            'settings': {'inboundTag': 'retry-in'},
+          },
+        ],
+        'routing': {
+          'domainStrategy': 'IPIfNonMatch',
+          'rules': [
+            {
+              'domain': ['geosite:private'],
+              'outboundTag': 'local',
+            },
+            {
+              'inboundTag': ['retry-in'],
+              'outboundTag': 'alt-direct-2',
+            },
+            {'network': 'UDP', 'port': 443, 'outboundTag': 'deny'},
+            {
+              'domain': ['geosite:proxy'],
+              'balancerTag': 'pool',
+            },
+            {
+              'ip': ['geoip:private'],
+              'outboundTag': 'local',
+            },
+            {
+              'inboundTag': ['socks', 'http'],
+              'network': 'TCP,UDP',
+              'balancerTag': 'pool',
+            },
+          ],
+          'balancers': [
+            {
+              'tag': 'pool',
+              'selector': ['alt-direct'],
+              'strategy': {'type': 'leastPing'},
+              'fallbackTag': 'retry',
+            },
+          ],
+        },
+      }),
+    );
+    expect(parsed.warnings, isEmpty);
+    final payload = SubscriptionStore.buildSubscriptionPayloadForTest(parsed);
+    expect(payload.warnings, isEmpty);
+    final sub = Subscription(
+      id: 'auto',
+      name: 'Auto',
+      url: '',
+      outbounds: payload.outbounds.map(Outbound.fromMap).toList(),
+      groups: payload.groups.map(SubscriptionGroup.fromMap).toList(),
+    );
+    final tag = ProxySelectionCatalog(
+      sub.outbounds,
+      sub.groups,
+    ).automaticCandidates.single;
+    final caps = LibboxCapabilities.parseOrLegacy(
+      '{"api_version":1,"supports_provider_profiles":true}',
+    );
+    expect(
+      SingboxConfigBuilder.xrayProfileCompatibilityError(sub, tag, caps),
+      isNull,
+    );
+    final config = _defaultBuilder(
+      sub,
+      selectedProxyTag: tag,
+      capabilities: caps,
+    ).build();
+    final nodes = {
+      for (final o
+          in (config['outbounds'] as List).cast<Map<String, dynamic>>())
+        o['tag']: o,
+    };
+    expect(nodes['select']!['default'], tag);
+    final profile = nodes[tag]!;
+    final rule = (profile['rules'] as List).single as Map;
+    expect(rule['network'], ['udp']);
+    expect(rule['port'], [443]);
+    expect(nodes[rule['outbound']]!['type'], 'block');
+    final pool = nodes[profile['default']]!;
+    expect(pool['strategy'], 'leastping');
+    expect(pool['outbounds'], sub.outbounds.map((node) => node.tag).toList());
+    expect(pool['fallback'], sub.outbounds.last.tag);
+  });
+
   test('Xray maps a virtual inbound to its fallback balancer', () {
     final parsed = SubscriptionParser.parse(
       jsonEncode({

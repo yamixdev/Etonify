@@ -5387,9 +5387,13 @@ class _MeowClientState extends ConsumerState<MeowClient>
     }
     final profile = providerProfileForSelection(subscription.groups, tag);
     AppLogStore.warning(
-      'proxy',
+      AppLogStore.profileCompatibility,
       'Provider profile selection unavailable: '
-          '${_providerCompatibilityError(subscription, tag) ?? 'no usable proxy route'}',
+      '${_providerCompatibilityError(subscription, tag) ?? 'no usable proxy route'} '
+      'parser=${subscription.providerProfileParserVersion} '
+      'members=${profile?.outboundTags.length ?? 0} '
+      'profiles=${_latencyCoordinator.capabilities.supportsProviderProfiles} '
+      'costs=${_latencyCoordinator.capabilities.supportsProviderBalancerCosts}',
     );
     if (profile == null) {
       _showAppSnackBar(l10n.subscriptionProviderProfileUnsupported);

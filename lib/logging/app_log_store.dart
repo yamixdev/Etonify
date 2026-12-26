@@ -60,6 +60,8 @@ class AppLogStore {
   static final ValueNotifier<List<AppLogEntry>> entries =
       ValueNotifier<List<AppLogEntry>>(const []);
   static final _previousImportantEntries = Queue<AppLogEntry>();
+  static const profileCompatibility = 'Xray profile compatibility';
+  static AppLogEntry? _lastProfileRejection;
   static AppLogEntry? _lastEntry;
 
   static void info(String title, String message) {
@@ -182,6 +184,7 @@ class AppLogStore {
 
   static void clear() {
     _previousImportantEntries.clear();
+    _lastProfileRejection = null;
     entries.value = const [];
     _lastEntry = null;
   }
@@ -191,7 +194,15 @@ class AppLogStore {
   }
 
   static String dumpForExport() {
-    final earlier = _formatEntries(_previousImportantEntries);
+    // A failing network can fill both queues before the user exports logs.
+    final rejection = _lastProfileRejection;
+    final earlier = _formatEntries([
+      if (rejection != null &&
+          !_previousImportantEntries.contains(rejection) &&
+          !entries.value.contains(rejection))
+        rejection,
+      ..._previousImportantEntries,
+    ]);
     return [
       if (earlier.isNotEmpty) '# Earlier warnings and errors\n$earlier',
       '# Recent app logs\n${dump()}',
@@ -214,6 +225,9 @@ class AppLogStore {
       return;
     }
     _lastEntry = bounded;
+    if (bounded.title == profileCompatibility && bounded.level == 'warning') {
+      _lastProfileRejection = bounded;
+    }
     _publish(List<AppLogEntry>.of(entries.value)..add(bounded));
   }
 

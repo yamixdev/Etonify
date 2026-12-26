@@ -91,6 +91,23 @@ void main() {
       expect(AppLogStore.dumpForExport(), isNot(contains('old-warning')));
     });
 
+    test('retains the last profile rejection through a burst of timeouts', () {
+      AppLogStore.warning(AppLogStore.profileCompatibility, 'first reason');
+      AppLogStore.warning(AppLogStore.profileCompatibility, 'last reason');
+      expect(
+        'last reason'.allMatches(AppLogStore.dumpForExport()),
+        hasLength(1),
+      );
+      for (var index = 0; index < 200; index++) {
+        AppLogStore.error('sing-box', 'timeout $index');
+      }
+      final export = AppLogStore.dumpForExport();
+      expect(export, contains('last reason'));
+      expect(export, isNot(contains('first reason')));
+      AppLogStore.clear();
+      expect(AppLogStore.dumpForExport(), isNot(contains('last reason')));
+    });
+
     test('counts encoded JSON bytes without materializing the full JSON', () {
       final config = <String, dynamic>{
         'name': 'Россия "VPN"',

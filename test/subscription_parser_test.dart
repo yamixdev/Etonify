@@ -1254,6 +1254,117 @@ void main() {
       ]);
     });
 
+    test('Xray retains distinct destinations when simplifying auto rules', () {
+      for (final (network, expectedError) in [('tcp', false), ('udp', true)]) {
+        final result = SubscriptionParser.parse(
+          jsonEncode({
+            'outbounds': [outbound('a', {}), outbound('b', {})],
+            'routing': {
+              'rules': [
+                {
+                  'domain': ['geosite:custom'],
+                  'network': network,
+                  'outboundTag': 'a',
+                },
+                {'network': 'udp', 'outboundTag': 'b'},
+              ],
+            },
+          }),
+        );
+        final config = result.groups.single.config;
+        if (expectedError) {
+          expect(
+            config['_xray_profile_unsupported'],
+            'unsupported domain route data',
+          );
+        } else {
+          expect(result.warnings, isEmpty);
+          expect(config['_xray_profile_rules'], [
+            {
+              'network': ['udp'],
+              'outbound': 'b',
+            },
+          ]);
+        }
+      }
+    });
+
+    test('Xray only flattens loopback routes with a fixed destination', () {
+      for (final scenario in ['pool', 'conditional', 'cycle']) {
+        final result = SubscriptionParser.parse(
+          jsonEncode({
+            'outbounds': [
+              outbound('node', {}),
+              {
+                'protocol': 'loopback',
+                'tag': 'dispatch',
+                'settings': {'inboundTag': 'internal'},
+              },
+            ],
+            'routing': {
+              'rules': [
+                {
+                  'inboundTag': ['internal'],
+                  'port': scenario == 'conditional' ? '443' : '0-65535',
+                  if (scenario == 'cycle')
+                    'outboundTag': 'dispatch'
+                  else
+                    'balancerTag': 'pool',
+                },
+                {
+                  'network': ['Tcp', 'Udp'],
+                  'outboundTag': 'dispatch',
+                },
+              ],
+              'balancers': [
+                {
+                  'tag': 'pool',
+                  'selector': ['node'],
+                },
+              ],
+            },
+          }),
+        );
+        final profile = result.groups.singleWhere((g) => g.type == 'profile');
+        if (scenario == 'pool') {
+          expect(result.warnings, isEmpty);
+          expect(profile.config['_xray_profile_rules'], [
+            {'outbound': 'pool', '_balancer': true},
+          ]);
+        } else {
+          expect(
+            profile.config['_xray_profile_unsupported'],
+            'unsupported Xray loopback route',
+          );
+        }
+      }
+    });
+
+    test('Xray source IP does not require destination DNS resolution', () {
+      final result = SubscriptionParser.parse(
+        jsonEncode({
+          'outbounds': [outbound('a', {}), outbound('b', {})],
+          'routing': {
+            'domainStrategy': 'IPOnDemand',
+            'rules': [
+              {
+                'ruleTag': 'lan',
+                'sourceIP': ['192.0.2.0/24'],
+                'outboundTag': 'b',
+              },
+            ],
+          },
+        }),
+      );
+      expect(result.warnings, isEmpty);
+      expect(result.groups.single.config['_xray_profile_rules'], [
+        {
+          'source_ip_cidr': ['192.0.2.0/24'],
+          'outbound': 'b',
+        },
+      ]);
+    });
+
     test('imports dotless domain rules and Xray leastLoad defaults', () {
       final result = SubscriptionParser.parse(
         jsonEncode({
