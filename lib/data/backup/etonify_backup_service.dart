@@ -91,7 +91,7 @@ class EtonifyBackupService {
       'createdAt': DateTime.now().toUtc().toIso8601String(),
       'settings': store.stateToSafeExportMap(state),
     };
-    return const JsonEncoder.withIndent('  ').convert(envelope);
+    return _encodeExport(envelope);
   }
 
   EtonifySettingsImportResult parseSettingsExport({
@@ -135,10 +135,13 @@ class EtonifyBackupService {
           'Password must contain at least 8 characters.',
         );
       }
+      final plaintext = utf8.encode(jsonEncode(profile));
+      // Base64 expands the GCM ciphertext (including its authentication tag).
+      // Reject obviously oversized exports before deriving the key or encrypting.
+      _checkExportSize(((plaintext.length + _tagBits ~/ 8 + 2) ~/ 3) * 4);
       final salt = _randomBytes(_saltBytes);
       final nonce = _randomBytes(_nonceBytes);
       final key = _deriveKey(normalizedPassword, salt);
-      final plaintext = utf8.encode(jsonEncode(profile));
       final ciphertext = _aesGcmEncrypt(
         key: key,
         nonce: nonce,
@@ -159,7 +162,7 @@ class EtonifyBackupService {
     } else {
       envelope['profile'] = profile;
     }
-    return const JsonEncoder.withIndent('  ').convert(envelope);
+    return _encodeExport(envelope);
   }
 
   /// Serializes and encrypts large profile exports away from the UI isolate.
@@ -277,6 +280,35 @@ class EtonifyBackupService {
       ),
       debugName: 'etonify-profile-import',
     );
+  }
+
+  String _encodeExport(Map<String, dynamic> envelope) {
+    final content = const JsonEncoder.withIndent('  ').convert(envelope);
+    _checkExportSize(content.length);
+    // Each UTF-16 code unit needs at most three UTF-8 bytes. For large
+    // envelopes count exact UTF-8 bytes without allocating a second copy.
+    if (content.length > maxImportBytes ~/ 3) {
+      var byteLength = 0;
+      for (final rune in content.runes) {
+        byteLength += rune <= 0x7f
+            ? 1
+            : rune <= 0x7ff
+            ? 2
+            : rune <= 0xffff
+            ? 3
+            : 4;
+        _checkExportSize(byteLength);
+      }
+    }
+    return content;
+  }
+
+  void _checkExportSize(int byteLength) {
+    if (byteLength > maxImportBytes) {
+      throw const EtonifyBackupException(
+        'Backup exceeds the 32 MiB import limit.',
+      );
+    }
   }
 
   Map<String, dynamic> _decodeEnvelope(

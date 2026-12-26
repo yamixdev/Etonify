@@ -169,6 +169,57 @@ void main() {
     ]);
   });
 
+  const limit = EtonifyBackupService.maxImportBytes;
+
+  test(
+    'refuses oversized UTF-8 plain profile before producing a file',
+    () async {
+      final oversized = sampleSubscription().copyWith(
+        // UTF-16 length is below the limit, but UTF-8 length is above it.
+        rawContent: ''.padRight(limit ~/ 2, 'é'),
+      );
+      await expectLater(
+        service.buildProfileExportBytesInBackground(
+          subscriptions: [oversized],
+          clientVersion: '0.5.3',
+          encryption: EtonifyProfileEncryption.plain,
+        ),
+        throwsA(isA<EtonifyBackupException>()),
+      );
+    },
+  );
+
+  test(
+    'refuses encrypted profile whose base64 envelope exceeds import limit',
+    () {
+      final oversized = sampleSubscription().copyWith(
+        rawContent: ''.padRight(limit * 3 ~/ 4, 'a'),
+      );
+      expect(() {
+        service.buildProfileExport(
+          subscriptions: [oversized],
+          clientVersion: '0.5.3',
+          encryption: EtonifyProfileEncryption.encrypted,
+          password: 'correct-password',
+        );
+      }, throwsA(isA<EtonifyBackupException>()));
+    },
+  );
+
+  test('refuses oversized settings export before producing a file', () {
+    final store = MemoryAppSettingsStore();
+    final state = store.mapState({
+      'android': {'future': ''.padRight(limit, 'a')},
+    });
+    expect(() {
+      service.buildSettingsExport(
+        store: store,
+        state: state,
+        clientVersion: '0.5.3',
+      );
+    }, throwsA(isA<EtonifyBackupException>()));
+  });
+
   test('detects encrypted profile before the expensive full decode', () async {
     final bytes = await service.buildProfileExportBytesInBackground(
       subscriptions: [sampleSubscription()],
