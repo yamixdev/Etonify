@@ -7,6 +7,7 @@ import 'package:meow_client/data/subscription/subscription_fetcher.dart';
 import 'package:meow_client/data/subscription/subscription_parser.dart';
 import 'package:meow_client/data/subscription/subscription_store.dart';
 import 'package:meow_client/models/subscription.dart';
+import 'package:meow_client/logging/app_log_store.dart';
 
 void main() {
   tearDown(() => SubscriptionFetcher.configureHwidSharing(false));
@@ -87,6 +88,26 @@ void main() {
         SubscriptionFetcher.fallbackAppVersion,
       ),
     );
+
+    test('redacts subscription path credentials from diagnostics', () async {
+      AppLogStore.clear();
+      addTearDown(AppLogStore.clear);
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((request) async {
+        request.response.write('vless://uuid@example.com:443#Fixture');
+        await request.response.close();
+      });
+      const pathCredential = 'syntheticPathCredential78234';
+      const queryCredential = 'syntheticQueryCredential78234';
+      await SubscriptionFetcher.fetch(
+        'http://127.0.0.1:${server.port}/sub/$pathCredential?key=$queryCredential',
+      );
+      final report = AppLogStore.dumpForExport();
+      expect(report, contains('fetch start host=127.0.0.1'));
+      expect(report, isNot(contains(pathCredential)));
+      expect(report, isNot(contains(queryCredential)));
+    });
 
     test('derives user agent from the installed app version', () {
       SubscriptionFetcher.configureAppVersion('v0.3.7');

@@ -572,7 +572,8 @@ class SubscriptionFetcher {
     AppLogStore.info(
       'subscription',
       'fetch start host=${uri.host} port=$port scheme=${uri.scheme} '
-          'path=${uri.path.isEmpty ? "/" : uri.path} '
+          // Subscription credentials can be embedded in the URL path.
+          // Keep the host for diagnostics, never the path or query.
           'hwidSent=$hwidSent '
           'customHeaders=${_parseCustomHeaders(requestInfo?.customRequestHeader).length}',
     );
