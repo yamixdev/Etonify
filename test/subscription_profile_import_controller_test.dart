@@ -75,6 +75,84 @@ void main() {
     expect(result.subscriptions.single.name, 'Imported');
   });
 
+  test(
+    'remote URL wins over a conflicting local ID and remaps chain targets',
+    () {
+      final a = profile(id: 'a', name: 'Local A', url: 'https://example.com/a');
+      final b = profile(
+        id: 'b',
+        name: 'Local B',
+        url: 'https://example.com/b',
+        sortOrder: 3,
+      );
+      final result = SubscriptionProfileImportController.merge(
+        existing: [a, b],
+        imported: [
+          b.copyWith(
+            id: 'a',
+            name: 'Restored B',
+            proxyChains: const [
+              SubscriptionProxyChain(
+                tag: 'chain',
+                name: 'Chain',
+                targetTag: 'exit',
+                detourTag: 'entry',
+                targetSubscriptionId: 'a',
+              ),
+            ],
+          ),
+        ],
+      );
+      expect(result.addedCount, 0);
+      expect(result.updatedCount, 1);
+      expect(result.subscriptions.single.id, 'b');
+      expect(result.subscriptions.single.sortOrder, 3);
+      expect(
+        result.subscriptions.single.proxyChains.single.targetSubscriptionId,
+        'b',
+      );
+    },
+  );
+
+  test('unmatched remote URL cannot overwrite an unrelated profile ID', () {
+    final a = profile(id: 'a', name: 'Local A', url: 'https://example.com/a');
+    final result = SubscriptionProfileImportController.merge(
+      existing: [a],
+      imported: [a.copyWith(url: 'https://example.com/new')],
+      generateId: () => 'new-id',
+    );
+    expect(result.addedCount, 1);
+    expect(result.updatedCount, 0);
+    expect(result.subscriptions.single.id, 'new-id');
+  });
+
+  test(
+    'backup with one ID for unrelated profiles is rejected before writes',
+    () async {
+      final a = profile(id: 'a', name: 'A', url: 'https://example.com/a');
+      final b = profile(id: 'a', name: 'B', url: 'https://example.com/b');
+      var writes = 0;
+      final controller = SubscriptionProfileImportController(
+        loadExisting: () async => [a],
+        save: (_) async => writes++,
+        onApplied: () async {},
+        generateId: () => 'new-id',
+      );
+      await expectLater(controller.apply([a, b]), throwsStateError);
+      expect(writes, 0);
+    },
+  );
+
+  test('an exact ID and URL match retains identity if URLs are duplicated', () {
+    final a = profile(id: 'a', name: 'A', url: 'https://example.com/same');
+    final b = profile(id: 'b', name: 'B', url: a.url);
+    final result = SubscriptionProfileImportController.merge(
+      existing: [a, b],
+      imported: [a.copyWith(name: 'A restored')],
+    );
+    expect(result.subscriptions.single.id, 'a');
+  });
+
   for (final name in ['config.txt', 'clipboard', 'QR']) {
     test('local imports named $name only match by profile ID', () {
       final url = 'meow-file://$name';

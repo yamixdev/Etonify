@@ -97,9 +97,19 @@ class SubscriptionProfileImportController {
     for (final importedSubscription in imported) {
       final importedId = importedSubscription.id.trim();
       final importedUrl = importedSubscription.url.trim();
-      final matched =
-          (importedId.isEmpty ? null : byIdentity['id:$importedId']) ??
-          (importedUrl.isEmpty ? null : byIdentity['url:$importedUrl']);
+      final matchedById = importedId.isEmpty
+          ? null
+          : byIdentity['id:$importedId'];
+      // A remote URL identifies the provider; backup IDs are only local keys.
+      // Never replace an unrelated profile when that key is already in use.
+      // Local import origins (filenames, QR, clipboard) are not identities.
+      final matched = importedSubscription.hasRemoteUrl
+          ? matchedById?.url.trim() == importedUrl
+                ? matchedById
+                : byIdentity['url:$importedUrl']
+          : matchedById?.hasRemoteUrl == false
+          ? matchedById
+          : null;
 
       late final Subscription normalized;
       if (matched == null) {
@@ -123,14 +133,19 @@ class SubscriptionProfileImportController {
       }
 
       final id = normalized.id;
-      if (importedId.isNotEmpty && importedId != id) {
-        remappedIds[importedId] = id;
+      if (importedId.isNotEmpty &&
+          remappedIds.putIfAbsent(importedId, () => id) != id) {
+        // An ambiguous backup ID cannot identify a chain target safely.
+        throw StateError(
+          'Backup contains conflicting subscription profile IDs.',
+        );
       }
       plannedById[id] = normalized;
       usedIds.add(id);
       _indexSubscription(byIdentity, normalized);
     }
 
+    remappedIds.removeWhere((importedId, localId) => importedId == localId);
     // Targets may refer to a profile later in the backup. Resolve them only
     // after all local IDs are known, including a chain's own profile.
     return SubscriptionProfileImportResult(
