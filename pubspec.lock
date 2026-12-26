@@ -640,10 +640,10 @@ packages:
     dependency: "direct dev"
     description:
       name: pigeon
-      sha256: f1589719be0c559cbf563e777129a49e273d6579b1846d2eac5358db5ee9f8f7
+      sha256: "975486dc1ea5e4ccbf331c9394dbcad28c8ddad435ea8f001fae10f277606804"
       url: "https://pub.dev"
     source: hosted
-    version: "29.0.4"
+    version: "31.1.0"
   platform:
     dependency: transitive
     description:

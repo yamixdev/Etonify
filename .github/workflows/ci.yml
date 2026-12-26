@@ -80,6 +80,7 @@ jobs:
         run: |
           if [ -f pigeons/singbox_api.dart ]; then
             dart run pigeon --input pigeons/singbox_api.dart
+            dart format lib/singbox/singbox_api.g.dart
           else
             echo "No Pigeon schema found; skipping."
           fi
@@ -88,8 +89,8 @@ jobs:
       # to read the language version from, `dart format` falls back to the
       # pre-tall style and reports almost every file as changed.
       #
-      # Pigeon emits unformatted Dart, so its output is exempt: hand-formatting
-      # a generated file would be undone by the next `dart run pigeon`.
+      # The Pigeon step normalizes its generated Dart file. Keep generated
+      # output separate from the handwritten-code format check.
       - name: Check formatting
         shell: bash
         run: |

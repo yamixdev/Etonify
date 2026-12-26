@@ -238,7 +238,9 @@ jobs:
         run: flutter gen-l10n
 
       - name: Generate Pigeon bindings
-        run: dart run pigeon --input pigeons/singbox_api.dart
+        run: |
+          dart run pigeon --input pigeons/singbox_api.dart
+          dart format lib/singbox/singbox_api.g.dart
 
       - name: Analyze
         run: flutter analyze

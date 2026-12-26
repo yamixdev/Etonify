@@ -84,6 +84,23 @@ void main() {
     expect(workflow, contains('GO_VERSION: "1.27.1"'));
   });
 
+  test('Pigeon generation normalizes the generated Dart file', () {
+    for (final path in const [
+      '.github/workflows/ci.yml',
+      '.github/workflows/android-release.yml',
+    ]) {
+      final workflow = File(path).readAsStringSync();
+      final generate = workflow.indexOf(
+        'dart run pigeon --input pigeons/singbox_api.dart',
+      );
+      final format = workflow.indexOf(
+        'dart format lib/singbox/singbox_api.g.dart',
+      );
+      expect(generate, greaterThanOrEqualTo(0), reason: path);
+      expect(format, greaterThan(generate), reason: path);
+    }
+  });
+
   test('Debug-signed beta release workflow is removed', () {
     expect(
       File('.github/workflows/android-beta-apk.yml').existsSync(),
