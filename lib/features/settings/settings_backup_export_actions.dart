@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meow_client/core/widgets/app_notice.dart';
 import 'package:meow_client/data/backup/etonify_backup_service.dart';
 import 'package:meow_client/data/local/app_settings_store.dart';
+import 'package:meow_client/features/settings/backup_password_dialog.dart';
 import 'package:meow_client/l10n/generated/app_localizations.dart';
 import 'package:meow_client/models/subscription.dart';
 
@@ -45,7 +46,10 @@ class SettingsBackupExportActions {
 
   Future<void> exportEncryptedProfile(BuildContext context) async {
     final l10n = AppLocalizations.of(context);
-    final password = await _askPassword(context);
+    final password = await showBackupPasswordDialog(
+      context,
+      title: l10n.backupPasswordCreateTitle,
+    );
     if (password == null || !context.mounted) return;
     final bytes = await _service.buildProfileExportBytesInBackground(
       subscriptions: await loadSubscriptions(),
@@ -104,41 +108,6 @@ class SettingsBackupExportActions {
     );
     if (path == null || !context.mounted) return;
     _showSaved(context);
-  }
-
-  Future<String?> _askPassword(BuildContext context) async {
-    final controller = TextEditingController();
-    final result = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(
-          AppLocalizations.of(dialogContext).backupPasswordCreateTitle,
-        ),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          obscureText: true,
-          decoration: InputDecoration(
-            hintText: AppLocalizations.of(dialogContext).backupPasswordHint,
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: Text(
-              MaterialLocalizations.of(dialogContext).cancelButtonLabel,
-            ),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(controller.text),
-            child: Text(AppLocalizations.of(dialogContext).continueAction),
-          ),
-        ],
-      ),
-    );
-    controller.dispose();
-    final trimmed = result?.trim();
-    return trimmed == null || trimmed.isEmpty ? null : trimmed;
   }
 
   void _showSaved(BuildContext context) {

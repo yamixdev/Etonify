@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meow_client/core/widgets/app_notice.dart';
 import 'package:meow_client/data/backup/etonify_backup_service.dart';
 import 'package:meow_client/data/local/app_settings_store.dart';
+import 'package:meow_client/features/settings/backup_password_dialog.dart';
 import 'package:meow_client/features/settings/backup_picked_file_reader.dart';
 import 'package:meow_client/l10n/generated/app_localizations.dart';
 import 'package:meow_client/models/subscription.dart';
@@ -89,7 +90,10 @@ class SettingsBackupImportActions {
     String? password;
     if (_service.detectProfileEncryption(bytes) ==
         EtonifyProfileEncryption.encrypted) {
-      password = await _askPassword(context);
+      password = await showBackupPasswordDialog(
+        context,
+        title: AppLocalizations.of(context).backupPasswordEnterTitle,
+      );
       if (password == null || !context.mounted) return false;
     }
     EtonifyProfileImportResult parsed;
@@ -105,7 +109,10 @@ class SettingsBackupImportActions {
         rethrow;
       }
       if (!context.mounted) return false;
-      final retryPassword = await _askPassword(context);
+      final retryPassword = await showBackupPasswordDialog(
+        context,
+        title: AppLocalizations.of(context).backupPasswordEnterTitle,
+      );
       if (retryPassword == null) return false;
       parsed = await _service.parseProfileExportInBackground(
         bytes: bytes,
@@ -188,41 +195,6 @@ class SettingsBackupImportActions {
       ),
     );
     return confirmed == true;
-  }
-
-  static Future<String?> _askPassword(BuildContext context) async {
-    final controller = TextEditingController();
-    final result = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(
-          AppLocalizations.of(dialogContext).backupPasswordEnterTitle,
-        ),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          obscureText: true,
-          decoration: InputDecoration(
-            hintText: AppLocalizations.of(dialogContext).backupPasswordHint,
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: Text(
-              MaterialLocalizations.of(dialogContext).cancelButtonLabel,
-            ),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(controller.text),
-            child: Text(AppLocalizations.of(dialogContext).continueAction),
-          ),
-        ],
-      ),
-    );
-    controller.dispose();
-    final trimmed = result?.trim();
-    return trimmed == null || trimmed.isEmpty ? null : trimmed;
   }
 
   static void _showImported(BuildContext context) {
