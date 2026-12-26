@@ -104,7 +104,7 @@ class MainActivity : FlutterFragmentActivity() {
     private var pendingExportContent: ByteArray? = null
     private var exportDocumentOpen = false
     private var pendingInstallSettingsResult: MethodChannel.Result? = null
-    private var pendingApkInstallResult: MethodChannel.Result? = null
+    private val apkInstallRequest = ApkInstallRequestGate<MethodChannel.Result>()
     private var pendingNotificationPermissionResult: MethodChannel.Result? = null
     private var deepLinkEventSink: EventChannel.EventSink? = null
     private var pendingDeepLinkPayload: Map<String, Any?>? = null
@@ -394,25 +394,35 @@ class MainActivity : FlutterFragmentActivity() {
             }
     }
 
+    private fun requireApkInstallForeground() {
+        check(!isFinishing && !isDestroyed) { "The update screen has closed." }
+        check(apkInstallRequest.isResumed && hasWindowFocus()) {
+            "Keep Etonify open and try installing the update again."
+        }
+    }
+
     private fun installDownloadedApk(result: MethodChannel.Result) {
-        check(pendingApkInstallResult == null) { "The APK installer is already opening." }
-        pendingApkInstallResult = result
+        requireApkInstallForeground()
+        apkInstallRequest.begin(result)
         ioTasks.execute(task = {
             val file = UpdateApkLocator.resolveSingleExisting(filesDir)
             requireTrustedUpdateIdentity(file)
             FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
         }) { verified ->
-            if (pendingApkInstallResult !== result) return@execute
+            if (!apkInstallRequest.isCurrent(result)) return@execute
             runCatching { openVerifiedApkInstaller(verified.getOrThrow(), result) }
                 .onFailure { error ->
-                    pendingApkInstallResult = null
-                    result.error("install_apk_failed", error.message ?: error.toString(), null)
+                    if (apkInstallRequest.finish(result)) {
+                        result.error("install_apk_failed", error.message ?: error.toString(), null)
+                    }
                 }
         }
     }
 
     private fun openVerifiedApkInstaller(uri: Uri, result: MethodChannel.Result) {
-        check(!isFinishing && !isDestroyed) { "The update screen has closed." }
+        // Verification ran off the main thread. Do not stop a VPN for a request
+        // whose UI is no longer in the foreground.
+        requireApkInstallForeground()
         check(canRequestApkInstalls()) { "APK install permission is not granted." }
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, "application/vnd.android.package-archive")
@@ -420,17 +430,18 @@ class MainActivity : FlutterFragmentActivity() {
             putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
         }
         val launchInstaller: (Boolean) -> Unit = launch@{ stopped ->
-            if (pendingApkInstallResult !== result) return@launch
-            pendingApkInstallResult = null
+            if (!apkInstallRequest.finish(result)) return@launch
             if (!stopped) {
                 result.error("stop_timeout", "VPN did not stop before installing the update.", null)
                 return@launch
             }
-            if (isFinishing || isDestroyed) {
-                result.error("install_apk_failed", "The update screen has closed.", null)
-                return@launch
+            // Stopping the VPN can take seconds. Never launch from the
+            // background, and never retry automatically after resuming.
+            runCatching {
+                requireApkInstallForeground()
+                check(canRequestApkInstalls()) { "APK install permission is not granted." }
+                startActivity(intent)
             }
-            runCatching { startActivity(intent) }
                 .onSuccess { result.success(null) }
                 .onFailure { error ->
                     result.error("install_apk_failed", error.message, null)
@@ -2406,6 +2417,20 @@ class MainActivity : FlutterFragmentActivity() {
         SubscriptionRefreshJobs.setForeground(applicationContext, true)
     }
 
+    override fun onResume() {
+        super.onResume()
+        apkInstallRequest.resume()
+    }
+
+    override fun onPause() {
+        apkInstallRequest.pause()?.error(
+            "install_apk_failed",
+            "Keep Etonify open and try installing the update again.",
+            null,
+        )
+        super.onPause()
+    }
+
     override fun onStop() {
         SubscriptionRefreshJobs.setForeground(applicationContext, false)
         speedTestChannel?.interrupt()
@@ -2615,9 +2640,8 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     private fun cancelActivityFileOperations() {
-        val install = pendingApkInstallResult
+        val install = apkInstallRequest.cancel()
         val export = pendingExportResult
-        pendingApkInstallResult = null
         pendingExportResult = null
         pendingExportContent = null
         install?.error("install_apk_failed", "The update screen has closed.", null)
