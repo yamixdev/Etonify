@@ -47,8 +47,8 @@ dependencies:
   dynamic_color: ^2.1.0
   gap: ^3.0.1
   intl: ^0.20.3
-  hive_ce: ^2.20.0
-  hive_ce_flutter: ^2.3.4
+  hive_ce: ^2.26.5
+  hive_ce_flutter: ^2.6.3
   http: ^1.7.0
   asn1lib: ^1.6.9
   file_picker: ^13.6.3
