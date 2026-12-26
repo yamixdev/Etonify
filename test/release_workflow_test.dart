@@ -26,7 +26,7 @@ void main() {
     expect(
       workflow,
       contains(
-        'uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c # v6.0.0',
+        'uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0',
       ),
     );
     expect(workflow, contains('python3 scripts/verify_libbox.py'));
@@ -41,7 +41,39 @@ void main() {
       '.github/workflows/windows-ci.yml',
     ]) {
       final workflow = File(path).readAsStringSync();
-      expect(workflow, contains('FLUTTER_VERSION: "3.50.0"'), reason: path);
+      expect(workflow, contains('FLUTTER_VERSION: "3.50.4"'), reason: path);
+    }
+  });
+
+  test('workflows use current SHA-pinned setup and artifact actions', () {
+    const actions = {
+      'actions/setup-java': 'd1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0',
+      'actions/setup-go': 'd8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0',
+      'subosito/flutter-action':
+          '65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0',
+      'actions/upload-artifact':
+          'cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2',
+    };
+
+    for (final file in Directory(
+      '.github/workflows',
+    ).listSync().whereType<File>()) {
+      final workflow = file.readAsStringSync();
+      for (final action in actions.entries) {
+        if (!workflow.contains('uses: ${action.key}@')) continue;
+        expect(
+          workflow,
+          contains('uses: ${action.key}@${action.value}'),
+          reason: file.path,
+        );
+        if (action.key == 'actions/setup-java') {
+          expect(
+            workflow,
+            contains('problem-matcher: true'),
+            reason: file.path,
+          );
+        }
+      }
     }
   });
 

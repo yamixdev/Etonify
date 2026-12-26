@@ -48,7 +48,7 @@ jobs:
           fi
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ env.GO_VERSION }}
           cache-dependency-path: etonify-core/go.sum
@@ -95,9 +95,10 @@ jobs:
           echo "Building $core_version from $source_commit"
 
       - name: Set up OpenJDK
-        uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c # v6.0.0
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
+          problem-matcher: true
           java-version: ${{ env.JAVA_VERSION }}
 
       - name: Set up Android NDK
@@ -211,7 +212,7 @@ jobs:
         run: python3 scripts/verify_libbox.py
 
       - name: Upload built libbox for inspection
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: etonify-libbox-${{ steps.core_metadata.outputs.version }}-${{ github.run_number }}
           path: |

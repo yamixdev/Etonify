@@ -8,7 +8,7 @@ Open-source VPN client for Android, built on a fork of sing-box.
 
 <p dir="ltr">
   <a href="https://developer.android.com"><img src="https://img.shields.io/badge/Android-8.0%2B-14684D?style=flat&amp;logo=android&amp;logoColor=white" alt="Android 8.0+"></a>
-  <a href="https://flutter.dev"><img src="https://img.shields.io/badge/Flutter-3.50.0-145D86?style=flat&amp;logo=flutter&amp;logoColor=white" alt="Flutter 3.50.0"></a>
+  <a href="https://flutter.dev"><img src="https://img.shields.io/badge/Flutter-3.50.4-145D86?style=flat&amp;logo=flutter&amp;logoColor=white" alt="Flutter 3.50.4"></a>
 </p>
 
 **[Download APK](https://github.com/yamixdev/Etonify/releases/latest)** · [Changelog](CHANGELOG.md) · [Telegram](https://t.me/etonify)
