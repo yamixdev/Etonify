@@ -108,29 +108,47 @@ class SubscriptionFetcher {
   }) async {
     final uri = parseRequestUri(url);
     final fetchStopwatch = Stopwatch()..start();
+    final totalTimeout = operationTimeout ?? _defaultOperationTimeout;
+    Duration remaining() {
+      final budget = totalTimeout - fetchStopwatch.elapsed;
+      if (budget <= Duration.zero) {
+        throw TimeoutException('Subscription request timed out', totalTimeout);
+      }
+      return budget;
+    }
+
+    Future<T> withinBudget<T>(Future<T> Function() work) {
+      final budget = remaining();
+      return work().timeout(
+        budget,
+        onTimeout: () => throw TimeoutException(
+          'Subscription request timed out',
+          totalTimeout,
+        ),
+      );
+    }
 
     try {
-      final headers = await _requestHeaders(requestInfo);
+      final headers = await withinBudget(() => _requestHeaders(requestInfo));
       _logFetchStart(uri, requestInfo, hwidSent: _hasHeader(headers, 'x-hwid'));
       _validateRequestSecurity(uri);
-      final totalTimeout =
-          operationTimeout != null && operationTimeout > Duration.zero
-          ? operationTimeout
-          : _defaultOperationTimeout;
       final networkStopwatch = Stopwatch()..start();
       if (allowInsecureTls) {
         // The trust exception must remain scoped to Dart's short-lived client.
         // The native and outbound routes intentionally keep certificate checks.
+        final budget = remaining();
         onRouteAttempt?.call(SubscriptionFetchRoute.app, false);
         final response = await _fetchViaAppRoute(
           uri: uri,
           headers: headers,
-          timeout: totalTimeout,
+          timeout: budget,
           allowInsecureTls: true,
-        );
+        ).timeout(budget);
         networkStopwatch.stop();
         final networkMs = networkStopwatch.elapsedMilliseconds;
-        final result = await _buildResult(url: url, response: response);
+        final result = await withinBudget(
+          () => _buildResult(url: url, response: response),
+        );
         AppLogStore.debug(
           'subscription fetch timing',
           'networkMs=$networkMs totalMs=${fetchStopwatch.elapsedMilliseconds} '
@@ -143,6 +161,7 @@ class SubscriptionFetcher {
         uri: uri,
         maximumBytes: _maxSubscriptionResponseBytes,
         headers: headers,
+        overallTimeout: remaining(),
         onRouteAttempt: (route, isFallback) {
           onRouteAttempt?.call(switch (route) {
             RemoteDownloadRoute.outbound => SubscriptionFetchRoute.outbound,
@@ -158,10 +177,12 @@ class SubscriptionFetcher {
             'bytes=${downloaded.downloadedBytes}',
       );
       final networkMs = networkStopwatch.elapsedMilliseconds;
-      final result = await parseDownloadedResponse(
-        url: url,
-        bytes: downloaded.bytes ?? Uint8List(0),
-        headers: downloaded.headers,
+      final result = await withinBudget(
+        () => parseDownloadedResponse(
+          url: url,
+          bytes: downloaded.bytes ?? Uint8List(0),
+          headers: downloaded.headers,
+        ),
       );
       AppLogStore.debug(
         'subscription fetch timing',

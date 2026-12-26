@@ -272,11 +272,63 @@ class VpnAwareRemoteDownloader {
     Set<int> retryableClientStatusCodes = const {},
     void Function(int completed, int total)? onProgress,
     RemoteDownloadRouteAttemptCallback? onRouteAttempt,
+    Duration? overallTimeout,
   }) async {
     if (maximumBytes <= 0) {
       throw ArgumentError.value(maximumBytes, 'maximumBytes');
     }
+    if (overallTimeout != null && overallTimeout <= Duration.zero) {
+      throw TimeoutException('Remote download timed out', overallTimeout);
+    }
+    final cancellation = overallTimeout == null
+        ? null
+        : RemoteDownloadCancellation();
+    final stopwatch = Stopwatch()..start();
+    Duration remaining() {
+      final budget = overallTimeout! - stopwatch.elapsed;
+      if (budget <= Duration.zero) {
+        throw TimeoutException('Remote download timed out', overallTimeout);
+      }
+      return budget;
+    }
+
+    final download = _fetchBytes(
+      uri: uri,
+      maximumBytes: maximumBytes,
+      headers: headers,
+      acceptedStatusCodes: acceptedStatusCodes,
+      allowAppFallback: allowAppFallback,
+      retryableClientStatusCodes: retryableClientStatusCodes,
+      onProgress: onProgress,
+      onRouteAttempt: onRouteAttempt,
+      cancellation: cancellation,
+      remaining: overallTimeout == null ? null : remaining,
+    );
+    if (overallTimeout == null) return download;
+    return download.timeout(
+      overallTimeout,
+      onTimeout: () {
+        cancellation!.cancel();
+        throw TimeoutException('Remote download timed out', overallTimeout);
+      },
+    );
+  }
+
+  Future<RemoteDownloadResult> _fetchBytes({
+    required Uri uri,
+    required int maximumBytes,
+    required Map<String, String> headers,
+    required Set<int> acceptedStatusCodes,
+    required bool allowAppFallback,
+    required Set<int> retryableClientStatusCodes,
+    void Function(int completed, int total)? onProgress,
+    RemoteDownloadRouteAttemptCallback? onRouteAttempt,
+    RemoteDownloadCancellation? cancellation,
+    Duration Function()? remaining,
+  }) async {
     final routeState = await _resolveRouteState();
+    cancellation?.throwIfCancelled();
+    remaining?.call();
     final routes = remoteDownloadRouteOrderForTest(
       android: Platform.isAndroid,
       vpnActive: routeState.vpnActive,
@@ -294,6 +346,8 @@ class VpnAwareRemoteDownloader {
       routes: routes,
       retryableClientStatusCodes: retryableClientStatusCodes,
       onAttempt: (route, isFallback) {
+        cancellation?.throwIfCancelled();
+        remaining?.call();
         attemptGeneration++;
         onProgress?.call(0, 0);
         onRouteAttempt?.call(route, isFallback);
@@ -301,31 +355,41 @@ class VpnAwareRemoteDownloader {
       attempt: (route) async {
         final generation = attemptGeneration;
         void reportProgress(int completed, int total) {
-          if (generation == attemptGeneration) {
+          if (generation == attemptGeneration &&
+              cancellation?.isCancelled != true) {
             onProgress?.call(completed, total);
           }
         }
 
+        final budget = remaining?.call();
+        final outboundTimeout = budget != null && budget < responseStartTimeout
+            ? budget
+            : responseStartTimeout;
         final result = switch (route) {
           RemoteDownloadRoute.outbound => await _fetchBytesViaOutbound(
             uri: uri,
             headers: headers,
             maximumBytes: maximumBytes,
             onProgress: reportProgress,
+            timeout: outboundTimeout,
           ),
           RemoteDownloadRoute.app => await _fetchBytesViaApp(
             uri: uri,
             headers: headers,
             maximumBytes: maximumBytes,
             onProgress: reportProgress,
+            cancellation: cancellation,
           ),
           RemoteDownloadRoute.underlying => await _fetchBytesViaUnderlying(
             uri: uri,
             headers: headers,
             maximumBytes: maximumBytes,
             onProgress: reportProgress,
+            cancellation: cancellation,
           ),
         };
+        cancellation?.throwIfCancelled();
+        remaining?.call();
         if (!acceptedStatusCodes.contains(result.statusCode)) {
           throw RemoteDownloadHttpException(
             result.statusCode,
@@ -336,6 +400,8 @@ class VpnAwareRemoteDownloader {
         return result;
       },
       onFailure: (route, error) {
+        cancellation?.throwIfCancelled();
+        remaining?.call();
         AppLogStore.warning(
           'remote download',
           'path=${route.name} failed host=${uri.host}: $error',
@@ -547,13 +613,14 @@ class VpnAwareRemoteDownloader {
     required Map<String, String> headers,
     required int maximumBytes,
     void Function(int completed, int total)? onProgress,
+    Duration timeout = responseStartTimeout,
   }) async {
     final native = await SingboxRuntime.instance.fetchUrlViaOutbound(
       outboundTag: 'select',
       uri: uri,
       headers: headers,
       maxBytes: maximumBytes.clamp(1, _outboundFetchMaximumBytes).toInt(),
-      timeout: responseStartTimeout,
+      timeout: timeout,
     );
     final bodyValue = native['body'];
     final bytes = switch (bodyValue) {
@@ -628,11 +695,14 @@ class VpnAwareRemoteDownloader {
     required Map<String, String> headers,
     required int maximumBytes,
     void Function(int completed, int total)? onProgress,
+    RemoteDownloadCancellation? cancellation,
   }) async {
     final client = HttpClient()
       ..connectionTimeout = responseStartTimeout
       ..idleTimeout = remoteDownloadIdleTimeout;
+    cancellation?._setAbort(() => client.close(force: true));
     try {
+      cancellation?.throwIfCancelled();
       final opened = await _openAppResponse(client, uri, headers);
       final response = opened.response;
       final declaredLength = response.contentLength;
@@ -645,6 +715,7 @@ class VpnAwareRemoteDownloader {
       final builder = BytesBuilder(copy: false);
       var completed = 0;
       await for (final chunk in limitRemoteDownloadIdle(response, uri: uri)) {
+        cancellation?.throwIfCancelled();
         completed += chunk.length;
         if (completed > maximumBytes) {
           throw RemoteDownloadTooLargeException(
@@ -655,6 +726,7 @@ class VpnAwareRemoteDownloader {
         builder.add(chunk);
         onProgress?.call(completed, declaredLength > 0 ? declaredLength : 0);
       }
+      cancellation?.throwIfCancelled();
       final bytes = builder.takeBytes();
       return RemoteDownloadResult(
         statusCode: response.statusCode,
@@ -665,6 +737,7 @@ class VpnAwareRemoteDownloader {
         bytes: bytes,
       );
     } finally {
+      cancellation?._setAbort(null);
       client.close(force: true);
     }
   }
@@ -790,18 +863,22 @@ class VpnAwareRemoteDownloader {
     required Map<String, String> headers,
     required int maximumBytes,
     void Function(int completed, int total)? onProgress,
+    RemoteDownloadCancellation? cancellation,
   }) async {
     final temp = await createPrivateDownloadTemporaryFile(
       generation: _temporaryFileGeneration++,
     );
     try {
+      cancellation?.throwIfCancelled();
       final result = await _downloadFileViaUnderlying(
         uri: uri,
         headers: headers,
         destination: temp,
         maximumBytes: maximumBytes,
         onProgress: onProgress,
+        cancellation: cancellation,
       );
+      cancellation?.throwIfCancelled();
       final bytes = await temp.exists()
           ? await temp.readAsBytes()
           : Uint8List(0);

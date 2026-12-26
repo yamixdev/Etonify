@@ -256,6 +256,70 @@ void main() {
     },
   );
 
+  test(
+    'profile refresh does not start queued sources after its budget expires',
+    () async {
+      final fixture = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final releaseSlow = Completer<void>();
+      var block = false;
+      final counts = <String, int>{};
+      addTearDown(() async {
+        if (!releaseSlow.isCompleted) releaseSlow.complete();
+        await fixture.close(force: true);
+      });
+      fixture.listen((request) async {
+        final path = request.uri.path;
+        counts.update(path, (count) => count + 1, ifAbsent: () => 1);
+        if (block && path != '/third') await releaseSlow.future;
+        try {
+          request.response.write(node('${path.substring(1)}.test'));
+          await request.response.close();
+        } catch (_) {
+          // Requests which exceeded the shared budget may already be closed.
+        }
+      });
+      String endpoint(String path) => 'http://127.0.0.1:${fixture.port}/$path';
+      final profile = (await SubscriptionStore.addFromUrl(
+        endpoint('first'),
+      )).subscription;
+      await SubscriptionStore.addFromUrl(
+        endpoint('second'),
+        targetProfileId: profile.id,
+      );
+      await SubscriptionStore.addFromUrl(
+        endpoint('third'),
+        targetProfileId: profile.id,
+      );
+      final before = (await SubscriptionStore.get(profile.id))!;
+      block = true;
+      final releaseTimer = Timer(
+        const Duration(seconds: 3),
+        () => releaseSlow.complete(),
+      );
+      try {
+        await expectLater(
+          SubscriptionStore.refresh(
+            profile.id,
+            operationTimeout: const Duration(seconds: 1),
+          ),
+          throwsA(isA<TimeoutException>()),
+        );
+        expect(releaseSlow.isCompleted, isFalse);
+        expect(counts['/first'], 2);
+        expect(counts['/second'], 2);
+        expect(counts['/third'], 1);
+        final after = (await SubscriptionStore.get(profile.id))!;
+        expect(after.payloadRevision, before.payloadRevision);
+        expect(
+          after.outbounds.map((node) => node.tag),
+          before.outbounds.map((node) => node.tag),
+        );
+      } finally {
+        releaseTimer.cancel();
+      }
+    },
+  );
+
   test('recording implicit primary failure preserves its payload', () async {
     final first = (await SubscriptionStore.addFromUrl(
       url('implicit-primary-failure'),

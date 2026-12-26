@@ -63,6 +63,55 @@ void main() {
     });
   }
 
+  test(
+    'overall byte-fetch timeout closes the active response stream',
+    () async {
+      final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      final sockets = <Socket>[];
+      final responded = Completer<void>();
+      final disconnected = Completer<void>();
+      addTearDown(() async {
+        for (final socket in sockets) {
+          socket.destroy();
+        }
+        await server.close();
+      });
+      server.listen((socket) {
+        sockets.add(socket);
+        socket.listen(
+          (_) {
+            if (responded.isCompleted) return;
+            socket.write(
+              'HTTP/1.1 200 OK\r\n'
+              'Content-Length: 100\r\nConnection: keep-alive\r\n\r\na',
+            );
+            responded.complete();
+          },
+          onDone: () {
+            if (!disconnected.isCompleted) disconnected.complete();
+          },
+          onError: (Object _) {
+            if (!disconnected.isCompleted) disconnected.complete();
+          },
+        );
+      });
+      final progress = <int>[];
+      await expectLater(
+        VpnAwareRemoteDownloader.instance.fetchBytes(
+          uri: Uri.parse('http://127.0.0.1:${server.port}/asset'),
+          maximumBytes: 1024,
+          overallTimeout: const Duration(seconds: 1),
+          onProgress: (completed, _) => progress.add(completed),
+        ),
+        throwsA(isA<TimeoutException>()),
+      );
+      expect(responded.isCompleted, isTrue);
+      expect(progress, contains(1));
+      await disconnected.future.timeout(const Duration(seconds: 3));
+      expect(sockets, hasLength(1));
+    },
+  );
+
   test('preserves HTTP 502 when fallback ends with a socket error', () async {
     final error = RemoteDownloadHttpException(
       502,

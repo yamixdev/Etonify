@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -108,6 +109,67 @@ void main() {
       expect(report, isNot(contains(pathCredential)));
       expect(report, isNot(contains(queryCredential)));
     });
+
+    test(
+      'verified subscription fetch respects total operation timeout',
+      () async {
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        final release = Completer<void>();
+        final requested = Completer<void>();
+        addTearDown(() async {
+          if (!release.isCompleted) release.complete();
+          await server.close(force: true);
+        });
+        server.listen((request) async {
+          requested.complete();
+          await release.future;
+          try {
+            request.response.write('vless://uuid@example.com:443#Fixture');
+            await request.response.close();
+          } catch (_) {
+            // The timed-out client is expected to close the connection.
+          }
+        });
+        final fetch = SubscriptionFetcher.fetch(
+          'http://127.0.0.1:${server.port}/sub',
+          operationTimeout: const Duration(seconds: 1),
+        );
+        final outcome = expectLater(fetch, throwsA(isA<TimeoutException>()));
+        final releaseTimer = Timer(
+          const Duration(seconds: 3),
+          () => release.complete(),
+        );
+        try {
+          await outcome;
+          expect(requested.isCompleted, isTrue);
+          expect(release.isCompleted, isFalse);
+        } finally {
+          releaseTimer.cancel();
+        }
+      },
+    );
+
+    test(
+      'exhausted operation timeout does not start a subscription fetch',
+      () async {
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        addTearDown(() => server.close(force: true));
+        var requests = 0;
+        server.listen((request) async {
+          requests++;
+          request.response.write('vless://uuid@example.com:443#Fixture');
+          await request.response.close();
+        });
+        await expectLater(
+          SubscriptionFetcher.fetch(
+            'http://127.0.0.1:${server.port}/sub',
+            operationTimeout: Duration.zero,
+          ),
+          throwsA(isA<TimeoutException>()),
+        );
+        expect(requests, 0);
+      },
+    );
 
     test('derives user agent from the installed app version', () {
       SubscriptionFetcher.configureAppVersion('v0.3.7');
