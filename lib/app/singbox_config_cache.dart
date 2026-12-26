@@ -2,7 +2,7 @@ part of 'app_background_tasks.dart';
 
 // Bump when config generation/validation semantics change, even if the native
 // contract stays the same. Only one entry is retained, in private app storage.
-const _configCacheSchema = 13;
+const _configCacheSchema = 14;
 
 Map<String, Object?> _subscriptionConfigIdentity(Subscription subscription) => {
   'id': subscription.id,
@@ -314,6 +314,7 @@ Future<SingboxConfigBuildResult> buildOrReuseSingboxConfigInBackground(
       (key, value) => MapEntry(key.toString(), value),
     ),
     'visibleProxyOutboundCount': built.plan.visibleProxyOutboundCount,
+    'soleAutomaticCandidateTag': built.plan.soleAutomaticCandidateTag,
     'urlTestOutboundTags': built.plan.urlTestOutboundTags,
     'trafficRuleOverridesByRouteIndex': _encodeRoutingMetadata(
       built.plan.trafficRuleOverridesByRouteIndex,
@@ -411,6 +412,7 @@ SingboxConfigBuildResult _restoreConfigEntry(
             (key, value) => MapEntry(int.parse(key), value as String),
           ),
       visibleProxyOutboundCount: entry['visibleProxyOutboundCount'] as int,
+      soleAutomaticCandidateTag: entry['soleAutomaticCandidateTag'] as String?,
       urlTestOutboundTags: (entry['urlTestOutboundTags'] as List)
           .cast<String>(),
       trafficRuleOverridesByRouteIndex: _decodeRoutingMetadata(

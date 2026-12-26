@@ -726,6 +726,7 @@ class SingboxConfigBuilder {
       },
       proxyOutboundTagsByIndex: proxyOutboundIndexes,
       visibleProxyOutboundCount: outbounds.length,
+      soleAutomaticCandidateTag: automaticCandidates.singleOrNull,
       trafficRuleOverridesByRouteIndex: Map.unmodifiable(overridesByRouteIndex),
       trafficRuleOverridesByDnsIndex: Map.unmodifiable(overridesByDnsIndex),
       // Only concrete outbounds included in this exact config can produce a
@@ -1727,6 +1728,7 @@ class SingboxBuildPlan {
     required this.config,
     required this.proxyOutboundTagsByIndex,
     required this.visibleProxyOutboundCount,
+    this.soleAutomaticCandidateTag,
     this.urlTestOutboundTags = const <String>[],
     this.trafficRuleOverridesByRouteIndex = const {},
     this.trafficRuleOverridesByDnsIndex = const {},
@@ -1735,6 +1737,9 @@ class SingboxBuildPlan {
   final Map<String, dynamic> config;
   final Map<int, String> proxyOutboundTagsByIndex;
   final int visibleProxyOutboundCount;
+
+  /// The single eligible automatic candidate when there is no URLTest group.
+  final String? soleAutomaticCandidateTag;
   final List<String> urlTestOutboundTags;
   final Map<int, TrafficRuleOverride> trafficRuleOverridesByRouteIndex;
   final Map<int, TrafficRuleOverride> trafficRuleOverridesByDnsIndex;

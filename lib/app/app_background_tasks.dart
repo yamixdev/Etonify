@@ -1150,9 +1150,13 @@ _buildSingboxConfig(SingboxConfigBuildInput input) {
   final selectorTags =
       (selector?['outbounds'] as List?)?.whereType<String>() ??
       const <String>[];
-  final legacyAutomaticReplacement = selectorTags
-      .where((tag) => tag != 'direct' && !isSyntheticProxyTag(tag))
-      .firstOrNull;
+  // Preserve the builder's actual automatic candidate, which can differ
+  // from the first manual selector entry (for example a DIRECT fallback).
+  final legacyAutomaticReplacement =
+      plan.soleAutomaticCandidateTag ??
+      selectorTags
+          .where((tag) => tag != 'direct' && !isSyntheticProxyTag(tag))
+          .firstOrNull;
   final runtimeConfig = <String, dynamic>{
     if (input.includeAndroidProfileId && profile != null) ...{
       androidVpnProfileConfigKey: profile.id,
@@ -1186,6 +1190,7 @@ _buildSingboxConfig(SingboxConfigBuildInput input) {
           config: const <String, dynamic>{},
           proxyOutboundTagsByIndex: plan.proxyOutboundTagsByIndex,
           visibleProxyOutboundCount: plan.visibleProxyOutboundCount,
+          soleAutomaticCandidateTag: plan.soleAutomaticCandidateTag,
           urlTestOutboundTags: plan.urlTestOutboundTags,
           trafficRuleOverridesByRouteIndex:
               plan.trafficRuleOverridesByRouteIndex,

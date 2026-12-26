@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meow_client/app/app_background_tasks.dart';
+import 'package:meow_client/core/lowest_proxy_groups.dart';
 import 'package:meow_client/data/local/app_settings_store.dart';
 import 'package:meow_client/data/routing/traffic_route_inspector.dart';
 import 'package:meow_client/data/routing/traffic_rule_override.dart';
@@ -21,6 +22,83 @@ void main() {
   });
   tearDown(() => directory.deleteSync(recursive: true));
 
+  test(
+    'Android auto alias preserves sole eligible server on cache hits',
+    () async {
+      final subscription = _subscription(2).copyWith(
+        groups: const [
+          SubscriptionGroup(
+            tag: 'provider',
+            name: 'Provider with direct fallback',
+            outboundTags: ['first'],
+            config: {
+              'type': 'selector',
+              'outbounds': ['first', 'bypass'],
+              '_direct_outbounds': {
+                'bypass': {'tag': 'bypass', 'type': 'direct'},
+              },
+            },
+          ),
+        ],
+      );
+      for (final selected in ['provider', lowestProxyTag]) {
+        final input = _input(
+          output: output,
+          subscription: subscription,
+          selected: selected,
+          includeAndroidProfileId: true,
+        );
+        for (final reused in [false, true]) {
+          final built = await buildOrReuseSingboxConfigInBackground(
+            input,
+            cachePath: cache,
+          );
+          expect(built.reusedConfig, reused);
+          expect(built.plan.soleAutomaticCandidateTag, 'second');
+          final config = jsonDecode(built.configJson) as Map<String, dynamic>;
+          final selector = (config['outbounds'] as List).first as Map;
+          expect(selector['outbounds'], contains('provider'));
+          expect(selector['outbounds'], isNot(contains(lowestProxyTag)));
+          expect(
+            selector['default'],
+            selected == lowestProxyTag ? 'second' : 'provider',
+          );
+          final aliases = config[androidVpnSelectionAliasesConfigKey] as Map;
+          for (final tag in reservedProxyTags.where(isSyntheticProxyTag)) {
+            expect(aliases[tag], 'second', reason: tag);
+          }
+        }
+      }
+    },
+  );
+  test('Android auto alias ignores servers excluded by the builder', () async {
+    final subscription = _subscription(2);
+    final built = await buildOrReuseSingboxConfigInBackground(
+      _input(
+        output: output,
+        subscription: subscription.copyWith(
+          outbounds: [
+            subscription.outbounds.first.copyWith(
+              config: {
+                ...subscription.outbounds.first.config,
+                '_excluded_by_user': true,
+              },
+            ),
+            subscription.outbounds.last,
+          ],
+        ),
+        selected: lowestProxyTag,
+        includeAndroidProfileId: true,
+      ),
+      cachePath: cache,
+    );
+    final config = jsonDecode(built.configJson) as Map<String, dynamic>;
+    final selector = (config['outbounds'] as List).first as Map;
+    expect(selector['outbounds'], contains('first'));
+    expect(selector['default'], 'second');
+    final aliases = config[androidVpnSelectionAliasesConfigKey] as Map;
+    expect(aliases[lowestProxyTag], 'second');
+  });
   test('split tunnel preserves custom route and DNS precedence', () async {
     final rules = [
       TrafficRuleOverride.tryParse(
@@ -619,11 +697,13 @@ SingboxConfigBuildInput _input({
   String? rule,
   Subscription? subscription,
   bool returnConfig = true,
+  bool includeAndroidProfileId = false,
   LibboxCapabilities capabilities = LibboxCapabilities.bundledLegacy,
 }) => SingboxConfigBuildInput(
   coreSettings: coreSettings,
   trafficRuleOverrides: trafficRuleOverrides,
   activeSubscription: subscription ?? _subscription(2),
+  includeAndroidProfileId: includeAndroidProfileId,
   selectedProxyTag: selected,
   excludedOutboundTags: <String>{},
   vpnInboundEnabled: true,
