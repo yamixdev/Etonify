@@ -398,7 +398,7 @@ class MeowBoxService(
     private var networkServerProfile: NetworkServerProfile? = null
     @Volatile private var upstreamSocketBinder: VpnUpstreamSocketBinder? = null
     private var startupSelectionCache: java.io.File? = null
-    private var lastServerNetwork: ServerNetwork? = null
+    private var lastServerNetwork: ServerNetworkSnapshot? = null
     private var lastNetworkSelection: Pair<String, String>? = null
     private var networkSelectionWasManual = false
     private var networkSelectionNeedsReconcile = false
@@ -732,12 +732,12 @@ class MeowBoxService(
         check(canSelectVpnOutbound(runtime)) { "stale runtime after selecting outbound" }
         if (manualProfileId == null) return
         val appliedNetwork = MeowDefaultNetworkMonitor.serverNetworkSnapshot()
-        val movedToAnotherTransport = requestedNetwork != null && requestedNetwork.network != appliedNetwork?.network
+        val movedToAnotherNetwork = requestedNetwork != null && !requestedNetwork.sameConnection(appliedNetwork)
         check(SingboxController.commitVpnSelection(runtime) {
             clearNetworkSelectionRetry()
             automaticSelectionRuntime = 0L
-            networkSelectionNeedsReconcile = movedToAnotherTransport
-            lastServerNetwork = if (movedToAnotherTransport) requestedNetwork?.network else appliedNetwork?.network
+            networkSelectionNeedsReconcile = movedToAnotherNetwork
+            lastServerNetwork = if (movedToAnotherNetwork) requestedNetwork else appliedNetwork
             SingboxController.publishNetworkServerSelection(runtime, null)
             if (profile != null && profile.id == manualProfileId && tag in profile.selectableTags) {
                 lastNetworkSelection = profile.id to tag
@@ -749,7 +749,7 @@ class MeowBoxService(
                 }
             }
         }) { "VPN stopped before committing selection" }
-        if (movedToAnotherTransport) applyNetworkServerSelection()
+        if (movedToAnotherNetwork) applyNetworkServerSelection()
     }
 
     private fun applyNetworkServerSelection(
@@ -783,10 +783,13 @@ class MeowBoxService(
             scheduleNetworkSelectionRetry(runtime, profile.id, retry)
             return
         }
-        val previousType = lastServerNetwork
+        val previous = lastServerNetwork
         val reconciling = networkSelectionNeedsReconcile
+        // A different Wi-Fi may reach a server that failed on the previous one.
+        // Repeated callbacks for the same committed interface need no new RPC.
+        val reuseSelection = network?.canReuseSelection(previous, networkSelectionWasManual) == true
         if (!force && !starting && !reconciling && !networkSelectionRetryNeeded &&
-            network?.network == previousType
+            reuseSelection
         ) {
             if (network != null && automaticSelectionRuntime == runtime) {
                 lastNetworkSelection?.takeIf { it.first == profile.id }?.let {
@@ -802,14 +805,14 @@ class MeowBoxService(
         val target = when {
             reconciling -> {
                 val fallback = lastTag ?: profile.defaultTag.takeIf { it in selectable }
-                if (previousType == network?.network) fallback else configured ?: fallback
+                if (reuseSelection) fallback else configured ?: fallback
             }
-            starting -> policy.startTarget(network?.network, selectable, previousType,
+            starting -> policy.startTarget(network, selectable, previous,
                 lastTag.takeIf { networkSelectionWasManual })
             else -> configured
         }
         if (target == null) {
-            lastServerNetwork = network?.network
+            lastServerNetwork = network
             networkSelectionWasManual = false
             networkSelectionNeedsReconcile = false
             automaticSelectionRuntime = 0L
@@ -830,7 +833,7 @@ class MeowBoxService(
                     return@onSuccess
                 }
                 networkSelectionNeedsReconcile = false
-                lastServerNetwork = network?.network
+                lastServerNetwork = network
                 lastNetworkSelection = profile.id to target
                 networkSelectionWasManual = false
                 automaticSelectionRuntime = if (policy.enabled && network != null) runtime else 0L
@@ -885,7 +888,7 @@ class MeowBoxService(
         if (!enabled) MeowDefaultNetworkMonitor.clearWifiFailover()
     }
 
-    private fun startupServerTag(profile: NetworkServerProfile, policy: NetworkServerPolicy, network: ServerNetwork?): String? {
+    private fun startupServerTag(profile: NetworkServerProfile, policy: NetworkServerPolicy, network: ServerNetworkSnapshot?): String? {
         val sameProfile = networkServerProfile?.id == profile.id
         val manualTag = lastNetworkSelection?.second.takeIf { sameProfile && networkSelectionWasManual }
         return policy.startTarget(network, profile.selectableTags, lastServerNetwork.takeIf { sameProfile }, manualTag)
@@ -907,7 +910,7 @@ class MeowBoxService(
         policy: NetworkServerPolicy,
         network: ServerNetworkSnapshot,
     ): Pair<ServerNetworkSnapshot, String>? {
-        val target = startupServerTag(profile, policy, network.network) ?: return null
+        val target = startupServerTag(profile, policy, network) ?: return null
         SingboxController.selectOutboundOnServiceLane("select", target)
         check(startTokenCurrent(token) && MeowDefaultNetworkMonitor.serverNetworkSnapshot() == network) {
             "Network changed while selecting the startup server"
@@ -1401,7 +1404,7 @@ class MeowBoxService(
                 return
             }
             val startupTag = if (startupProfile != null && startupPolicy != null && policyActive) {
-                startupServerTag(startupProfile, startupPolicy, MeowDefaultNetworkMonitor.upstreamServerNetwork())
+                startupServerTag(startupProfile, startupPolicy, MeowDefaultNetworkMonitor.upstreamServerNetworkSnapshot())
             } else null
             val effectiveTag = startupTag ?: preparedRuntimeConfig.networkServerProfile?.defaultTag
             if (effectiveTag == NetworkServerProfile.REJECTED_PROFILE_TAG) {
@@ -1490,9 +1493,9 @@ class MeowBoxService(
             if (mode == RuntimeServiceModeResolver.VPN) {
                 if (startupSelection != null && startupProfile != null) {
                     networkSelectionWasManual = networkSelectionWasManual &&
-                        lastServerNetwork == startupSelection.first.network &&
+                        startupSelection.first.sameConnection(lastServerNetwork) &&
                         lastNetworkSelection == (startupProfile.id to startupSelection.second)
-                    lastServerNetwork = startupSelection.first.network
+                    lastServerNetwork = startupSelection.first
                     lastNetworkSelection = startupProfile.id to startupSelection.second
                     networkSelectionNeedsReconcile = false
                     automaticSelectionRuntime = serviceGeneration

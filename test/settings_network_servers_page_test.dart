@@ -1,13 +1,95 @@
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:meow_client/app/providers/vpn_runtime_state_provider.dart';
 import 'package:meow_client/features/settings/settings_network_servers_page.dart';
 import 'package:meow_client/l10n/app_localizations.dart';
 import 'package:meow_client/models/subscription.dart';
 import 'package:meow_client/singbox/singbox_api.g.dart';
 import 'package:meow_client/widgets/country_flag_badge.dart';
 
+Widget _settingsApp(ProviderContainer container, {required Widget home}) {
+  return UncontrolledProviderScope(
+    container: container,
+    child: MaterialApp(
+      localizationsDelegates: appLocalizationsDelegates,
+      home: home,
+    ),
+  );
+}
+
 void main() {
+  testWidgets(
+    'a new network restores an available Wi-Fi choice without a tap',
+    (tester) async {
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final read = BasicMessageChannel<Object?>(
+        'dev.flutter.pigeon.meow_client.NetworkServerHostApi.read',
+        NetworkServerHostApi.pigeonChannelCodec,
+      );
+      messenger.setMockDecodedMessageHandler(
+        read,
+        (_) async => <Object?>[
+          NetworkServerSettingsMessage(
+            enabled: true,
+            remember: false,
+            wifiExceptionsEnabled: true,
+            configuredWifi: 'wifi',
+            configuredMobile: 'cell',
+          ),
+        ],
+      );
+      addTearDown(() => messenger.setMockDecodedMessageHandler(read, null));
+      var wifiAvailable = false;
+      var loads = 0;
+      final container = ProviderContainer.test();
+      final network = container.read(vpnRuntimeStateProvider.notifier);
+      network.updateNetwork(generation: 1, usable: true);
+      await tester.pumpWidget(
+        _settingsApp(
+          container,
+          home: SettingsNetworkServersPage(
+            loadProfile: () async {
+              loads++;
+              return Subscription(
+                id: 'profile',
+                name: 'Test',
+                url: '',
+                outbounds: [
+                  if (wifiAvailable)
+                    const Outbound(
+                      tag: 'wifi',
+                      name: 'Home',
+                      config: {'type': 'vless', 'server': 'wifi.test'},
+                    ),
+                  const Outbound(
+                    tag: 'cell',
+                    name: 'Mobile relay',
+                    config: {'type': 'vless', 'server': 'cell.test'},
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Server unavailable'), findsOneWidget);
+      network.updateNetwork(generation: 2, usable: false);
+      await tester.pumpAndSettle();
+      expect(loads, 1);
+      wifiAvailable = true;
+      network.updateNetwork(generation: 3, usable: true);
+      await tester.pumpAndSettle();
+      expect(find.text('Home'), findsOneWidget);
+      expect(find.text('Mobile relay'), findsOneWidget);
+      expect(find.text('Server unavailable'), findsNothing);
+      expect(loads, 2);
+    },
+  );
+
   testWidgets('saves group and member choices independently for each network', (
     tester,
   ) async {
@@ -46,7 +128,8 @@ void main() {
       addTearDown(() => messenger.setMockDecodedMessageHandler(channel, null));
     }
 
-    mock('read', (_) {});
+    var reads = 0;
+    mock('read', (_) => reads++);
     mock('setEnabled', (arguments) {
       enabled = arguments[1]! as bool;
       writes.add(('enabled', enabled));
@@ -71,9 +154,11 @@ void main() {
       }
     });
 
+    final container = ProviderContainer.test();
+    final network = container.read(vpnRuntimeStateProvider.notifier);
     await tester.pumpWidget(
-      MaterialApp(
-        localizationsDelegates: appLocalizationsDelegates,
+      _settingsApp(
+        container,
         home: SettingsNetworkServersPage(
           loadProfile: () async => const Subscription(
             id: 'profile',
@@ -211,8 +296,14 @@ void main() {
           .countryCode,
       'SE',
     );
+    // A handover while the picker is open must not race the user's choice.
+    network.updateNetwork(generation: 2, usable: true);
+    network.updateNetwork(generation: 3, usable: true);
+    await tester.pumpAndSettle();
+    expect(reads, 1);
     await tester.tap(find.text('LTE - Sweden'));
     await tester.pumpAndSettle();
+    expect(reads, 2);
     await tester.tap(find.text('Remember manual selection'));
     await tester.pumpAndSettle();
 

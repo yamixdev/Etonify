@@ -6,6 +6,25 @@ import org.junit.Test
 
 class DefaultNetworkSelectionTest {
     @Test
+    fun `cellular fallback only blocks the wifi whose probe failed`() {
+        val wifi = candidate("wifi-A", validated = true, hasInterface = true, score = 130, transport = ServerNetwork.WIFI)
+        val cell = candidate("cell", validated = true, hasInterface = true, score = 110, transport = ServerNetwork.MOBILE)
+        val next = wifi.copy(value = "wifi-B")
+        fun choose(replacement: DefaultNetworkCandidate<String>) = selectDefaultNetworkCandidate(
+            candidates = listOf(wifi, cell, replacement),
+            current = "cell",
+            wifiExceptionsEnabled = true,
+            wifiFailover = "wifi-A" to "cell",
+        )?.value
+
+        assertEquals("cell", choose(next.copy(isValidated = false)))
+        assertEquals("cell", choose(next.copy(hasUsableInterface = false)))
+        assertEquals("cell", choose(next.copy(isCaptivePortal = true)))
+        assertEquals("cell", choose(next.copy(isHeadUnit = true)))
+        assertEquals("wifi-B", choose(next))
+    }
+
+    @Test
     fun `validated network wins`() {
         val selected = selectDefaultNetworkCandidate(
             candidates = listOf(

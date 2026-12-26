@@ -3,7 +3,19 @@ package com.etonify.meow_client.singbox
 import com.etonify.meow_client.MeowApplication
 import org.json.JSONObject
 
-internal data class ServerNetworkSnapshot(val network: ServerNetwork, val generation: Long)
+internal data class ServerNetworkSnapshot(
+    val network: ServerNetwork,
+    val generation: Long,
+    val networkHandle: Long,
+) {
+    fun sameConnection(other: ServerNetworkSnapshot?): Boolean =
+        other != null && network == other.network &&
+            (network != ServerNetwork.WIFI || networkHandle == other.networkHandle)
+
+    fun canReuseSelection(previous: ServerNetworkSnapshot?, manual: Boolean): Boolean =
+        sameConnection(previous) &&
+            (manual || network != ServerNetwork.WIFI || generation == previous?.generation)
+}
 
 internal data class NetworkServerPolicy(
     val enabled: Boolean = false,
@@ -19,14 +31,14 @@ internal data class NetworkServerPolicy(
     }
 
     fun startTarget(
-        network: ServerNetwork?,
+        network: ServerNetworkSnapshot?,
         selectableTags: Set<String>,
-        previousNetwork: ServerNetwork? = null,
+        previousNetwork: ServerNetworkSnapshot? = null,
         manualTag: String? = null,
     ): String? {
         if (!enabled || network == null) return null
-        return manualTag?.takeIf { previousNetwork == network && it in selectableTags }
-            ?: target(network, selectableTags)
+        return manualTag?.takeIf { network.sameConnection(previousNetwork) && it in selectableTags }
+            ?: target(network.network, selectableTags)
     }
 
     fun remembers(requested: ServerNetworkSnapshot?, current: ServerNetworkSnapshot?): Boolean =

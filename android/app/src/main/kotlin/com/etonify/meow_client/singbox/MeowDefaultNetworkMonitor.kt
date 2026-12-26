@@ -104,6 +104,11 @@ object MeowDefaultNetworkMonitor {
         override fun onLost(network: Network) {
             Log.w(TAG, "onLost network=$network")
             MeowDiagnostics.log(TAG, "onLost ${describeNetwork(network)}")
+            val lostFailedWifi = synchronized(lock) {
+                val failed = wifiFailover?.first == network
+                if (failed || wifiFailover?.second == network) clearWifiFailoverLocked()
+                failed
+            }
             val replacementNetwork = resolveBestNetwork(exclude = network)
             val decision = synchronized(lock) {
                 decideLostNetworkCallback(currentNetwork, replacementNetwork, network).also {
@@ -113,6 +118,9 @@ object MeowDefaultNetworkMonitor {
             }
             if (decision.shouldCheckInterface) {
                 notifyListener(immediate = true)
+            } else if (lostFailedWifi) {
+                // The selected network is cellular, so the usual loss path skips this callback.
+                refreshPhysicalDefault()
             }
         }
     }
@@ -378,9 +386,6 @@ object MeowDefaultNetworkMonitor {
         currentNetwork.takeIf { started }
     }
 
-    internal fun upstreamServerNetwork(): ServerNetwork? =
-        resolveBestNetwork()?.let(::serverNetworkType)
-
     internal fun diagnosticTransport(): String {
         val network = selectedVpnUpstream() ?: resolveBestNetwork() ?: return "unavailable"
         return MeowApplication.connectivity.getNetworkCapabilities(network)
@@ -407,10 +412,10 @@ object MeowDefaultNetworkMonitor {
         }
     }
 
-    internal fun offlineServerNetworkSnapshot(): ServerNetworkSnapshot? {
+    internal fun upstreamServerNetworkSnapshot(): ServerNetworkSnapshot? {
         val network = resolveBestNetwork() ?: return null
         val type = serverNetworkType(network) ?: return null
-        return ServerNetworkSnapshot(type, network.networkHandle)
+        return ServerNetworkSnapshot(type, networkInterfaceGeneration.get(), network.networkHandle)
     }
 
     private fun serverNetworkType(network: Network): ServerNetwork? =
@@ -859,7 +864,7 @@ object MeowDefaultNetworkMonitor {
             committedPhysicalKey = notifyKey
             nextGen = if (physicalChanged) networkInterfaceGeneration.incrementAndGet() else networkInterfaceGeneration.get()
             committedServerNetwork = serverNetwork?.let {
-                effectiveNetwork to ServerNetworkSnapshot(it, nextGen)
+                effectiveNetwork to ServerNetworkSnapshot(it, nextGen, effectiveNetwork.networkHandle)
             }
         }
         SingboxController.noteNetworkGeneration(nextGen)
@@ -927,16 +932,16 @@ object MeowDefaultNetworkMonitor {
                 )
             }
         val current = synchronized(lock) { currentNetwork }
-        if (exclude == null && requiredTransport == null) {
-            val fallback = synchronized(lock) { wifiFailover }
-            if (fallback != null) {
-                val (wifi, mobile) = fallback
-                if (candidates.any { it.network == wifi && it.isValidated } &&
-                    candidates.any { it.network == mobile && it.isValidated } &&
-                    hasUsableNetworkInterface(mobile)
-                ) return mobile
-                synchronized(lock) { if (wifiFailover === fallback) clearWifiFailoverLocked() }
-            }
+        val failover = if (exclude == null && requiredTransport == null) {
+            synchronized(lock) { wifiFailover }
+        } else null
+        val activeFailover = failover?.takeIf { (wifi, mobile) ->
+            candidates.any { it.network == wifi && it.isValidated } &&
+                candidates.any { it.network == mobile && it.isValidated } &&
+                hasUsableNetworkInterface(mobile)
+        }
+        if (failover != null && activeFailover == null) {
+            synchronized(lock) { if (wifiFailover === failover) clearWifiFailoverLocked() }
         }
         val selectedNetwork = selectDefaultNetworkCandidate(
             candidates = candidates.map { candidate ->
@@ -954,6 +959,7 @@ object MeowDefaultNetworkMonitor {
             },
             current = current,
             wifiExceptionsEnabled = NetworkServerPreferences.wifiExceptionsActive(),
+            wifiFailover = activeFailover,
         )?.value
         val selected = candidates.firstOrNull { it.network == selectedNetwork }
         if (selected == null && candidates.isNotEmpty()) {

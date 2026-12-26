@@ -91,7 +91,7 @@ internal object NetworkServerChannel : NetworkServerHostApi {
                 SingboxController.serviceMode != RuntimeServiceModeResolver.VPN &&
                 !MeowBoxService.hasActiveRuntimeOwner(RuntimeServiceModeResolver.VPN)
             ) {
-                val network = MeowDefaultNetworkMonitor.offlineServerNetworkSnapshot()
+                val network = MeowDefaultNetworkMonitor.upstreamServerNetworkSnapshot()
                 NetworkServerPreferences.remember(profileId, tag, network, network)
             }
         })

@@ -1,4 +1,6 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:meow_client/app/providers/vpn_runtime_state_provider.dart';
 import 'package:meow_client/core/lowest_proxy_groups.dart';
 import 'package:meow_client/core/outbound_location.dart';
 import 'package:meow_client/core/proxy_group_country.dart';
@@ -14,7 +16,7 @@ import 'package:meow_client/singbox/singbox_config_builder.dart';
 import 'package:meow_client/widgets/country_flag_badge.dart';
 import 'package:meow_client/widgets/progressive_blur_scaffold.dart';
 
-class SettingsNetworkServersPage extends StatefulWidget {
+class SettingsNetworkServersPage extends ConsumerStatefulWidget {
   const SettingsNetworkServersPage({
     super.key,
     required this.loadProfile,
@@ -25,23 +27,43 @@ class SettingsNetworkServersPage extends StatefulWidget {
   final LibboxCapabilities capabilities;
 
   @override
-  State<SettingsNetworkServersPage> createState() =>
+  ConsumerState<SettingsNetworkServersPage> createState() =>
       _SettingsNetworkServersPageState();
 }
 
 class _SettingsNetworkServersPageState
-    extends State<SettingsNetworkServersPage> {
+    extends ConsumerState<SettingsNetworkServersPage> {
   String _profileId = '';
   String _profileName = '';
   List<_NetworkServerChoice> _servers = const [];
   Map<String, _NetworkServerChoice> _serversByTag = const {};
   NetworkServerSettings? _settings;
   bool _busy = true;
+  bool _reloadPending = false;
 
   @override
   void initState() {
     super.initState();
     _load();
+  }
+
+  void _reload() {
+    if (_busy) {
+      _reloadPending = true;
+      return;
+    }
+    setState(() => _busy = true);
+    _load();
+  }
+
+  void _finishOperation() {
+    if (!mounted) return;
+    if (_reloadPending) {
+      _reloadPending = false;
+      _load();
+    } else {
+      setState(() => _busy = false);
+    }
   }
 
   Future<void> _load() async {
@@ -97,7 +119,7 @@ class _SettingsNetworkServersPageState
     } catch (_) {
       if (mounted) _showError();
     } finally {
-      if (mounted) setState(() => _busy = false);
+      _finishOperation();
     }
   }
 
@@ -109,16 +131,16 @@ class _SettingsNetworkServersPageState
     );
   }
 
-  Future<void> _update(Future<NetworkServerSettings> Function() save) async {
+  Future<void> _update(Future<NetworkServerSettings?> Function() save) async {
     if (_busy) return;
     setState(() => _busy = true);
     try {
       final settings = await save();
-      if (mounted) setState(() => _settings = settings);
+      if (mounted && settings != null) setState(() => _settings = settings);
     } catch (_) {
       if (mounted) _showError();
     } finally {
-      if (mounted) setState(() => _busy = false);
+      _finishOperation();
     }
   }
 
@@ -128,7 +150,7 @@ class _SettingsNetworkServersPageState
         ServerNetwork.mobile => l10n.networkServersMobile,
       };
 
-  Future<void> _pick(ServerNetwork network) async {
+  Future<void> _pick(ServerNetwork network) => _update(() async {
     final configured = _settings?.configured[network] ?? '';
     final result = await Navigator.of(context).push<String>(
       MaterialPageRoute(
@@ -139,19 +161,23 @@ class _SettingsNetworkServersPageState
         ),
       ),
     );
-    if (mounted && result != null) {
-      await _update(
-        () => NetworkServerSettings.setConfigured(
-          _profileId,
-          network,
-          result.isEmpty ? null : result,
-        ),
-      );
-    }
-  }
+    if (!mounted || result == null) return null;
+    return NetworkServerSettings.setConfigured(
+      _profileId,
+      network,
+      result.isEmpty ? null : result,
+    );
+  });
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(vpnRuntimeStateProvider, (previous, next) {
+      if (next.networkUsable == true &&
+          (previous?.networkUsable != true ||
+              previous?.networkGeneration != next.networkGeneration)) {
+        _reload();
+      }
+    });
     final l10n = AppLocalizations.of(context);
     final settings = _settings;
     return ProgressiveBlurScaffold(
@@ -171,10 +197,7 @@ class _SettingsNetworkServersPageState
                 const Center(child: CircularProgressIndicator())
               else
                 OutlinedButton(
-                  onPressed: () {
-                    setState(() => _busy = true);
-                    _load();
-                  },
+                  onPressed: _reload,
                   child: Text(l10n.updatesRetryAction),
                 )
             else

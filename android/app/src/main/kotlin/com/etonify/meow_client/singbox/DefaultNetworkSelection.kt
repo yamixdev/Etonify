@@ -24,6 +24,7 @@ internal fun <T> selectDefaultNetworkCandidate(
     candidates: List<DefaultNetworkCandidate<T>>,
     current: T?,
     wifiExceptionsEnabled: Boolean = false,
+    wifiFailover: Pair<T, T>? = null,
 ): DefaultNetworkCandidate<T>? {
     val usable = candidates.filter { it.hasUsableInterface }
     val preferred = usable.filterNot { it.isCaptivePortal }.ifEmpty { usable }
@@ -32,9 +33,20 @@ internal fun <T> selectDefaultNetworkCandidate(
     ) {
         preferred.filterNot { it.transport == ServerNetwork.WIFI && (it.isHeadUnit || !it.isValidated) }
     } else preferred
-    return eligible.filter { it.isValidated }
-        .maxWithOrNull(compareBy<DefaultNetworkCandidate<T>> { it.isActive }
-            .thenBy { it.score }.thenBy { it.value == current })
+    val priority = compareBy<DefaultNetworkCandidate<T>> { it.isActive }
+        .thenBy { it.score }.thenBy { it.value == current }
+    if (wifiFailover != null) {
+        val (failedWifi, mobile) = wifiFailover
+        val fallback = eligible.firstOrNull { it.value == mobile && it.isValidated }
+        if (fallback != null) {
+            // Android can report both Wi-Fi networks until onLost arrives for the old one.
+            return eligible.filter {
+                it.transport == ServerNetwork.WIFI && it.value != failedWifi &&
+                    it.isValidated && !it.isCaptivePortal
+            }.maxWithOrNull(priority) ?: fallback
+        }
+    }
+    return eligible.filter { it.isValidated }.maxWithOrNull(priority)
         ?: eligible.filter { it.isActive }.maxByOrNull { it.score }
         ?: eligible.firstOrNull { it.value == current }
         ?: eligible.maxByOrNull { it.score }

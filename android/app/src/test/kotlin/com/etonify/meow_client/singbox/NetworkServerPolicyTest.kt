@@ -13,8 +13,8 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE)
 class NetworkServerPolicyTest {
-    private val wifi = ServerNetworkSnapshot(ServerNetwork.WIFI, 4)
-    private val mobile = ServerNetworkSnapshot(ServerNetwork.MOBILE, 5)
+    private val wifi = ServerNetworkSnapshot(ServerNetwork.WIFI, 4, 101)
+    private val mobile = ServerNetworkSnapshot(ServerNetwork.MOBILE, 5, 102)
     private val configured = mapOf(ServerNetwork.WIFI to "wifi", ServerNetwork.MOBILE to "mobile")
     private val policy = NetworkServerPolicy(
         enabled = true,
@@ -75,16 +75,33 @@ class NetworkServerPolicyTest {
 
     @Test fun `cold start selects for current wifi instead of the previous mobile default`() {
         val tags = setOf("wifi", "mobile", "last-wifi", "last-mobile")
-        assertEquals("last-wifi", policy.startTarget(ServerNetwork.WIFI, tags, ServerNetwork.MOBILE, "mobile"))
-        assertEquals("last-mobile", policy.startTarget(ServerNetwork.MOBILE, tags, ServerNetwork.WIFI, "wifi"))
-        assertEquals("last-mobile", policy.startTarget(ServerNetwork.MOBILE, tags))
-        assertEquals("last-wifi", policy.startTarget(ServerNetwork.WIFI, tags))
+        assertEquals("last-wifi", policy.startTarget(wifi, tags, mobile, "mobile"))
+        assertEquals("last-mobile", policy.startTarget(mobile, tags, wifi, "wifi"))
+        assertEquals("last-mobile", policy.startTarget(mobile, tags))
+        assertEquals("last-wifi", policy.startTarget(wifi, tags))
     }
 
-    @Test fun `reload preserves the explicit manual selection for the same transport`() {
+    @Test fun `a different wifi retries the configured server after an unavailable target`() {
+        val next = wifi.copy(generation = 6, networkHandle = 103)
+        val configuredOnly = policy.copy(remember = false)
+        assertNull(configuredOnly.target(wifi.network, setOf("mobile")))
+        assertFalse(next.canReuseSelection(wifi, manual = false))
+        assertFalse(next.canReuseSelection(mobile, manual = false))
+        assertEquals("wifi", configuredOnly.startTarget(next, configured.values.toSet(), wifi, "mobile"))
+        assertTrue(next.canReuseSelection(next, manual = false))
+        assertFalse(next.copy(generation = 7).canReuseSelection(next, manual = false))
+        assertEquals("last-wifi", policy.startTarget(next, setOf("wifi", "last-wifi"), wifi, "mobile"))
+    }
+
+    @Test fun `reload preserves a manual choice only on the same wifi`() {
         val tags = setOf("wifi", "manual")
-        assertEquals("manual", policy.startTarget(ServerNetwork.WIFI, tags, ServerNetwork.WIFI, "manual"))
-        assertEquals("wifi", policy.startTarget(ServerNetwork.WIFI, tags, ServerNetwork.MOBILE, "manual"))
-        assertNull(policy.copy(enabled = false).startTarget(ServerNetwork.WIFI, tags, ServerNetwork.WIFI, "manual"))
+        val updated = wifi.copy(generation = 6)
+        val other = updated.copy(networkHandle = 103)
+        assertTrue(updated.canReuseSelection(wifi, manual = true))
+        assertFalse(other.canReuseSelection(wifi, manual = true))
+        assertEquals("manual", policy.startTarget(updated, tags, wifi, "manual"))
+        assertEquals("wifi", policy.startTarget(other, tags, wifi, "manual"))
+        assertEquals("wifi", policy.startTarget(wifi, tags, mobile, "manual"))
+        assertNull(policy.copy(enabled = false).startTarget(wifi, tags, wifi, "manual"))
     }
 }
