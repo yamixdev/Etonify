@@ -93,22 +93,31 @@ class DefaultInterfaceReassertTest {
     }
 
     @Test fun `loss and reacquisition inside debounce retains physical transition`() {
+        val shadow = shadowOf(MeowApplication.connectivity)
+        // This test drives the callbacks explicitly. Robolectric 4.18 also posts
+        // them from setNetworkCapabilities, which can supersede our delivery.
+        shadow.setNetworkCallbacksEnabled(false)
         MeowDefaultNetworkMonitor.start()
         installInterface {}
         val before = MeowDefaultNetworkMonitor.currentInterfaceState().generation
         val network = ShadowNetwork.newInstance(101)
         val callback = ReflectionHelpers.getField<ConnectivityManager.NetworkCallback>(MeowDefaultNetworkMonitor, "callback")
-        val shadow = shadowOf(MeowApplication.connectivity)
         val info = MeowApplication.connectivity.getNetworkInfo(network)!!
         val capabilities = MeowApplication.connectivity.getNetworkCapabilities(network)!!
         val properties = MeowApplication.connectivity.getLinkProperties(network)!!
-        shadow.clearAllNetworks()
-        callback.onLost(network)
-        shadow.addNetwork(network, info)
-        shadow.setNetworkCapabilities(network, capabilities)
-        shadow.setLinkProperties(network, properties)
-        callback.onAvailable(network)
-        assertTrue(deliverOrdinaryInterfaceUpdate(notifyGeneration()))
+        // Keep both events inside one delivery window. The worker must not
+        // commit a separate offline state between onLost and onAvailable.
+        val worker = ReflectionHelpers.getField<ExecutorService>(MeowDefaultNetworkMonitor, "notifyExecutor")
+        val delivered = worker.submit<Boolean> {
+            shadow.clearAllNetworks()
+            callback.onLost(network)
+            shadow.addNetwork(network, info)
+            shadow.setNetworkCapabilities(network, capabilities)
+            shadow.setLinkProperties(network, properties)
+            callback.onAvailable(network)
+            deliverOrdinaryInterfaceUpdate(notifyGeneration())
+        }
+        assertTrue(delivered.get(3, TimeUnit.SECONDS))
         assertEquals(before + 1, MeowDefaultNetworkMonitor.currentInterfaceState().generation)
         callback.onCapabilitiesChanged(network, capabilities)
         assertTrue(deliverOrdinaryInterfaceUpdate(notifyGeneration()))
