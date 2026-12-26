@@ -19,8 +19,9 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 version: 0.5.3+73
 
 environment:
+  # Keep the Dart language version stable; Flutter 3.50.4 bundles Dart 3.14.4.
   sdk: ^3.11.4
-  flutter: ">=3.50.0"
+  flutter: ">=3.50.4"
 
 # Dependencies specify other packages that your package needs in order to work.
 # To automatically upgrade your package dependencies to the latest versions
