@@ -61,7 +61,10 @@ void main() {
       expect(picker.darwin?.saveExtensions, [extension]);
       expect(picker.windows?.saveExtensions, [extension]);
       expect(picker.linux?.saveExtensions, [extension]);
-      expect(jsonDecode(utf8.decode(picker.bytes!)), isA<Map>());
+      expect(
+        jsonDecode(utf8.decode(picker.bytes!)),
+        isA<Map<String, dynamic>>(),
+      );
     });
   }
 }
