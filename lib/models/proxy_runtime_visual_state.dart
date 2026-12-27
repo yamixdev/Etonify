@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:meow_client/models/app_view_models.dart';
 
@@ -64,24 +66,27 @@ class ProxyRuntimeVisualState {
 
 class _TrackedProxyRuntimeNotifier
     extends ValueNotifier<ProxyRuntimeVisualState?> {
-  _TrackedProxyRuntimeNotifier(super.value);
+  _TrackedProxyRuntimeNotifier(super.value, this._onListenerRemoval);
 
-  int _listenerCount = 0;
+  void Function(_TrackedProxyRuntimeNotifier)? _onListenerRemoval;
 
-  bool get observed => _listenerCount > 0;
-
-  @override
-  void addListener(VoidCallback listener) {
-    _listenerCount++;
-    super.addListener(listener);
-  }
+  bool get observed => hasListeners;
 
   @override
   void removeListener(VoidCallback listener) {
-    if (_listenerCount > 0) {
-      _listenerCount--;
-    }
+    final wasObserved = observed;
     super.removeListener(listener);
+    if (wasObserved) {
+      // Flutter may defer listener removal until the notification returns.
+      // The store rechecks the actual observer count before reclaiming a row.
+      _onListenerRemoval?.call(this);
+    }
+  }
+
+  @override
+  void dispose() {
+    _onListenerRemoval = null;
+    super.dispose();
   }
 }
 
@@ -93,6 +98,9 @@ class ProxyRuntimeVisualStore {
       <String, ProxyRuntimeVisualState>{};
   ProxyRuntimeVisualStateResolver? _resolver;
   Set<String> _pinnedTags = const <String>{};
+  final Map<String, _TrackedProxyRuntimeNotifier> _pendingDetachedRows = {};
+  bool _detachedCleanupScheduled = false;
+  bool _disposed = false;
 
   ValueListenable<int> get revision => _revision;
 
@@ -106,7 +114,43 @@ class ProxyRuntimeVisualStore {
       if (resolved != null) {
         _states[tag] = resolved;
       }
-      return _TrackedProxyRuntimeNotifier(resolved);
+      return _TrackedProxyRuntimeNotifier(
+        resolved,
+        (notifier) => _scheduleDetachedCleanup(tag, notifier),
+      );
+    });
+  }
+
+  void _scheduleDetachedCleanup(
+    String tag,
+    _TrackedProxyRuntimeNotifier notifier,
+  ) {
+    if (_disposed) {
+      return;
+    }
+    _pendingDetachedRows[tag] = notifier;
+    if (_detachedCleanupScheduled) {
+      return;
+    }
+    _detachedCleanupScheduled = true;
+    scheduleMicrotask(() {
+      _detachedCleanupScheduled = false;
+      if (_disposed) {
+        return;
+      }
+      for (final entry in _pendingDetachedRows.entries) {
+        final tag = entry.key;
+        final notifier = entry.value;
+        if (!identical(_notifiers[tag], notifier) ||
+            notifier.observed ||
+            _pinnedTags.contains(tag)) {
+          continue;
+        }
+        _notifiers.remove(tag);
+        _states.remove(tag);
+        notifier.dispose();
+      }
+      _pendingDetachedRows.clear();
     });
   }
 
@@ -270,6 +314,7 @@ class ProxyRuntimeVisualStore {
           .map((tag) => tag.trim())
           .where((tag) => tag.isNotEmpty),
     };
+    _pendingDetachedRows.removeWhere((tag, _) => keep.contains(tag));
     final removable = _notifiers.entries
         .where((entry) => !entry.value.observed && !keep.contains(entry.key))
         .map((entry) => entry.key)
@@ -291,6 +336,8 @@ class ProxyRuntimeVisualStore {
   int get retainedStateCount => _states.length;
 
   void dispose() {
+    _disposed = true;
+    _pendingDetachedRows.clear();
     for (final notifier in _notifiers.values) {
       notifier.dispose();
     }
