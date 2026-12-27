@@ -17,7 +17,10 @@ class SubscriptionRuntimeCache {
   final void Function() onOpen;
   LazyBox<dynamic>? _box;
   Future<LazyBox<dynamic>>? _opening;
-  static const bucketCount = 64;
+  // Keep the all-profile hydration path bounded as well: too many tiny
+  // records add one seek/authentication per bucket on every cold read.
+  // Part of the box format. Change only with a new box name and migration.
+  static const bucketCount = 32;
 
   static int bucketFor(String tag) =>
       sha256.convert(utf8.encode(tag)).bytes.first % bucketCount;
@@ -47,7 +50,9 @@ class SubscriptionRuntimeCache {
 
   Future<void> prepare() async {
     try {
-      await open();
+      // Do not create two optional stores during a clean startup. The
+      // first runtime observation opens its box on demand.
+      if (await Hive.boxExists(name)) await open();
     } catch (error) {
       _log(error);
     }
@@ -123,9 +128,12 @@ class SubscriptionRuntimeCache {
     if (box?.isOpen != true) return;
     final prefix = _prefix(id);
     try {
-      await box!.deleteAll([
-        for (var bucket = 0; bucket < bucketCount; bucket++) '$prefix:$bucket',
-      ]);
+      final keys = [
+        for (var bucket = 0; bucket < bucketCount; bucket++)
+          if (box!.containsKey('$prefix:$bucket')) '$prefix:$bucket',
+      ];
+      if (keys.isEmpty) return;
+      await box!.deleteAll(keys);
       await box.flush();
     } catch (error) {
       _log(error);

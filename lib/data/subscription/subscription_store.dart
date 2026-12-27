@@ -109,6 +109,10 @@ class SubscriptionStore {
     'subscription_location_blocks_secure_v1',
     onOpen: _invalidateRuntimeSnapshots,
   );
+  static final _pingCache = SubscriptionRuntimeCache(
+    'subscription_latest_ping_blocks_secure_v2',
+    onOpen: _invalidateRuntimeSnapshots,
+  );
 
   static void _invalidateRuntimeSnapshots() {
     for (final state in _profileRuntimeStates.values) {
@@ -171,6 +175,7 @@ class SubscriptionStore {
         await _openMetadataBox();
       }
       await _tryOpenLatestPingsStore();
+      await _pingCache.prepare();
       await _locationCache.prepare();
       if (_payloadBox?.isOpen == true) {
         for (final id in <String>{
@@ -255,6 +260,7 @@ class SubscriptionStore {
       _logLatestPingsError(error);
     }
     _latestPingsBox = null;
+    await _pingCache.close();
     await _locationCache.close();
     if (_payloadJournalBox?.isOpen == true) {
       await _payloadJournalBox!.close();
@@ -691,6 +697,17 @@ class SubscriptionStore {
   static Future<Map<dynamic, dynamic>> _latestPingMeasurements(
     Subscription metadata,
   ) async {
+    final old = await _legacyPingMeasurements(metadata);
+    final blocks = await _pingCache.read(metadata);
+    if (old.isEmpty) return blocks;
+    if (blocks.isEmpty) return old;
+    return {...old, ...blocks};
+  }
+
+  static Future<Map<dynamic, dynamic>> _legacyPingMeasurements(
+    Subscription metadata, {
+    bool strict = false,
+  }) async {
     final store = _latestPingsBox;
     if (store?.isOpen != true || !store!.containsKey(metadata.id)) {
       return const {};
@@ -704,6 +721,7 @@ class SubscriptionStore {
         return stored['measurements'] as Map;
       }
     } catch (error) {
+      if (strict) rethrow;
       _logLatestPingsError(error);
     }
     return const {};
@@ -841,20 +859,23 @@ class SubscriptionStore {
       return null;
     }
     try {
-      if (snapshot is _PayloadWithRuntime) {
-        return jsonEncode(_decodePayloadMap(snapshot));
+      if (shouldDecodeSubscriptionPayloadInBackground(
+        _basePayload(snapshot),
+        0,
+      )) {
+        return await Isolate.run(
+          () => _payloadJson(snapshot),
+          debugName: 'meow-export-subscription-payload',
+        );
       }
-      return _decodeStoredPayload(snapshot);
+      return _payloadJson(snapshot);
     } catch (_) {
       return null;
     }
   }
 
-  /// Returns the stored payload and any saved measurements without decompression.
-  ///
-  /// Pass this snapshot to a worker isolate and hydrate it there. Calling
-  /// [payloadJsonFor] for a multi-megabyte profile on the UI isolate would
-  /// undo the startup benefit of compressed storage.
+  /// Returns stored payload and saved measurements without decompression.
+  /// Pass this snapshot to an existing worker isolate if one is available.
   static Future<dynamic> payloadSnapshotFor(String id) async {
     if (_payloadBox?.isOpen != true) {
       return null;
@@ -1027,6 +1048,15 @@ class SubscriptionStore {
           'Write journal cleanup deferred: $error',
         );
       }
+    }
+    // The durable replacement carries its own (possibly freshly refreshed)
+    // runtime fields. Old buckets are no longer applicable; remove them now
+    // rather than decrypting stale observations on each future profile read.
+    // This is optional-cache maintenance after the payload/metadata commit.
+    if (previousMetadata?.payloadGeneration != updatedSub.payloadGeneration) {
+      await _deleteLatestPings(sub.id);
+      await _pingCache.remove(sub.id);
+      await _locationCache.remove(sub.id);
     }
     payloadWriteStopwatch.stop();
     totalStopwatch.stop();
@@ -1303,8 +1333,8 @@ class SubscriptionStore {
     if (candidates.isEmpty) return false;
     final id = metadata.id;
     if (!_payloadStore.containsKey(id)) return false;
-    final store = await _openLatestPingsStore();
-    final stored = await _latestPingMeasurements(metadata);
+    await _migrateLegacyPingMeasurements(metadata);
+    final stored = await _pingCache.read(metadata, tags: candidates.keys);
     final updates = <String, List<Object>>{};
     final unverified = <String, ({String identity, int ping})>{};
     for (final entry in candidates.entries) {
@@ -1331,13 +1361,55 @@ class SubscriptionStore {
       }
     }
     if (updates.isEmpty) return false;
-    await store.put(id, {
-      'payloadRevision': metadata.payloadRevision,
-      'payloadGeneration': metadata.payloadGeneration,
-      'measurements': {...stored, ...updates},
-    });
+    await _pingCache.write(metadata, stored, updates);
     _runtimeStateFor(id).snapshotVersion = Object();
     return true;
+  }
+
+  /// Older releases stored one encrypted map per profile. Transfer only
+  /// missing records, preserve newer blocks after an interrupted migration,
+  /// and keep the original frame until the replacement blocks are flushed.
+  static Future<void> _migrateLegacyPingMeasurements(
+    Subscription metadata,
+  ) async {
+    LazyBox<dynamic> legacy;
+    try {
+      legacy = await _openLatestPingsStore();
+    } catch (error) {
+      _logLatestPingsError(error);
+      return;
+    }
+    if (!legacy.containsKey(metadata.id)) return;
+    final Map<dynamic, dynamic> old;
+    try {
+      old = await _legacyPingMeasurements(metadata, strict: true);
+    } catch (error) {
+      // An inaccessible old cache is optional; leave it intact and allow
+      // new measurements to use the new box.
+      _logLatestPingsError(error);
+      return;
+    }
+    final usable = <String, dynamic>{
+      for (final entry in old.entries)
+        if (entry.key is String &&
+            entry.value is List &&
+            (entry.value as List).length == 2 &&
+            (entry.value as List)[0] is String &&
+            (entry.value as List)[1] is int)
+          entry.key as String: entry.value,
+    };
+    if (usable.isNotEmpty) {
+      final existing = await _pingCache.read(metadata, tags: usable.keys);
+      await _pingCache.write(metadata, existing, {
+        for (final entry in usable.entries)
+          if (!existing.containsKey(entry.key)) entry.key: entry.value,
+      });
+      await _pingCache.flush();
+    }
+    // At this point any applicable legacy values are durable in the new box.
+    // A failure deleting the old frame is harmless: the new bucket wins.
+    await legacy.delete(metadata.id);
+    await legacy.flush();
   }
 
   static Future<void> _deleteLatestPings(String id) async {
@@ -1365,12 +1437,23 @@ class SubscriptionStore {
       if (!isCurrentLatestPingWriteToken(id, token)) return false;
       final metadata = getMetadata(id);
       if (metadata == null) return false;
-      final externalInfoSaved = await _saveOutboundExternalInfoUnlocked(
-        metadata,
-        expectedOutboundKeys: expectedOutboundKeys,
-        externalInfos: externalInfos,
-      );
+      var externalInfoSaved = false;
+      Object? locationError;
+      StackTrace? locationTrace;
+      try {
+        externalInfoSaved = await _saveOutboundExternalInfoUnlocked(
+          metadata,
+          expectedOutboundKeys: expectedOutboundKeys,
+          externalInfos: externalInfos,
+        );
+      } catch (error, stackTrace) {
+        locationError = error;
+        locationTrace = stackTrace;
+      }
       if (latestPings.isEmpty || !isCurrentLatestPingWriteToken(id, token)) {
+        if (locationError != null) {
+          Error.throwWithStackTrace(locationError, locationTrace!);
+        }
         return externalInfoSaved;
       }
       try {
@@ -1379,6 +1462,15 @@ class SubscriptionStore {
           latestPings,
           expectedOutboundKeys,
         );
+        if (locationError != null) {
+          if (!pingsSaved) {
+            Error.throwWithStackTrace(locationError, locationTrace!);
+          }
+          AppLogStore.warning(
+            'subscription storage',
+            'Location cache unavailable: ${locationError.runtimeType}',
+          );
+        }
         return pingsSaved || externalInfoSaved;
       } catch (error) {
         if (!externalInfoSaved) rethrow;
@@ -1478,6 +1570,7 @@ class SubscriptionStore {
     await _payloadStore.delete(id);
     await _payloadStore.flush();
     await _deleteLatestPings(id);
+    await _pingCache.remove(id);
     await _locationCache.remove(id);
   }
 
@@ -1510,6 +1603,7 @@ class SubscriptionStore {
       }
     }
     await _locationCache.clear();
+    await _pingCache.clear();
   }
 
   // ─────────────────── High-level operations ───────────────────
@@ -4214,6 +4308,12 @@ class SubscriptionStore {
     if (raw == null) {
       return metadata;
     }
+    if (_isLargePayload(raw, metadata)) {
+      return Isolate.run(
+        () => _withPayloadFromRaw(metadata, raw),
+        debugName: 'meow-hydrate-subscription',
+      );
+    }
     return _withPayloadFromRaw(metadata, raw);
   }
 
@@ -4768,6 +4868,10 @@ class SubscriptionStore {
 Object? _basePayload(dynamic raw) =>
     raw is _PayloadWithRuntime ? raw.payload : raw;
 
+String _payloadJson(dynamic raw) => raw is _PayloadWithRuntime
+    ? jsonEncode(_decodePayloadMap(raw))
+    : _decodeStoredPayload(raw);
+
 String _outboundIdentityDigest(String key) =>
     sha256.convert(utf8.encode(key)).toString();
 
@@ -4843,8 +4947,9 @@ Map<String, String>? _locationFields(dynamic record, String identity) {
   if (record is! List ||
       record.length != 2 ||
       record[0] != identity ||
-      record[1] is! Map)
+      record[1] is! Map) {
     return null;
+  }
   final fields = record[1] as Map;
   return {
     for (final key in _locationFieldNames)
@@ -4868,11 +4973,14 @@ Map<String, List<Object>> _validateLocationUpdates(
       final identity = identities[tag];
       if (candidate == null ||
           identity == null ||
-          identity != _payloadOutboundIdentity(outbound))
+          identity != _payloadOutboundIdentity(outbound)) {
         continue;
+      }
       final info = outbound['info'];
-      if (info is Map && candidate.entries.every((e) => info[e.key] == e.value))
+      if (info is Map &&
+          candidate.entries.every((e) => info[e.key] == e.value)) {
         continue;
+      }
       verified[tag as String] = [identity, candidate];
     }
     return verified;

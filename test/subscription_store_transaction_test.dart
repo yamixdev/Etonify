@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -97,6 +98,24 @@ void main() {
   });
 
   test(
+    'fresh payload storage does not create unused runtime cache files',
+    () async {
+      expect(
+        await Hive.boxExists('subscription_location_blocks_secure_v1'),
+        isFalse,
+      );
+      expect(
+        await Hive.boxExists('subscription_latest_ping_blocks_secure_v2'),
+        isFalse,
+      );
+      expect(
+        (await SubscriptionStore.get(_original.id))!.outbounds.single.tag,
+        'old',
+      );
+    },
+  );
+
+  test(
     'interrupting payload storage cannot leave new metadata with old servers',
     () async {
       final payload = Hive.lazyBox<dynamic>('subscription_payloads_secure_v1');
@@ -178,6 +197,80 @@ void main() {
     await SubscriptionStore.save(_updated);
     expect((await SubscriptionStore.get(_original.id))!.rawContent, 'new');
   });
+
+  test(
+    'legacy ping migration preserves old frame until blocks flush',
+    () async {
+      final metadata = SubscriptionStore.getMetadata(_original.id)!;
+      final node = _original.outbounds.single;
+      final key = SubscriptionStore.outboundIdentityKey(node.config);
+      final legacy = Hive.lazyBox<dynamic>(
+        'subscription_latest_pings_secure_v1',
+      );
+      final original = {
+        'payloadRevision': metadata.payloadRevision,
+        'payloadGeneration': metadata.payloadGeneration,
+        'measurements': {
+          node.tag: [sha256.convert(utf8.encode(key)).toString(), 42],
+        },
+      };
+      await legacy.put(_original.id, original);
+      await legacy.flush();
+      final blocks =
+          await Hive.openLazyBox<dynamic>(
+                'subscription_latest_ping_blocks_secure_v2',
+                encryptionCipher: SecureHiveStorage.cipher,
+              )
+              as BoxBaseImpl<dynamic>;
+      // ignore: invalid_use_of_protected_member
+      final backend = blocks.backend as StorageBackendVm;
+      final originalFile = backend.writeRaf;
+      final fault = _FailingFlushFile(originalFile, persistent: false);
+      backend.writeRaf = fault;
+      try {
+        await expectLater(
+          SubscriptionStore.saveLatestPingsInBackground(
+            _original.id,
+            {node.tag: 43},
+            expectedOutboundKeys: {node.tag: key},
+          ),
+          throwsA(isA<FileSystemException>()),
+        );
+        expect(fault.flushCalls, 1);
+        expect(await legacy.get(_original.id), original);
+      } finally {
+        if (identical(backend.writeRaf, fault)) backend.writeRaf = originalFile;
+      }
+      await SubscriptionStore.close();
+      await SubscriptionStore.init();
+      expect(
+        (await SubscriptionStore.get(
+          _original.id,
+        ))!.outbounds.single.info.latestPing,
+        42,
+      );
+      expect(
+        await SubscriptionStore.saveLatestPingsInBackground(
+          _original.id,
+          {node.tag: 43},
+          expectedOutboundKeys: {node.tag: key},
+        ),
+        isTrue,
+      );
+      expect(
+        Hive.lazyBox<dynamic>(
+          'subscription_latest_pings_secure_v1',
+        ).containsKey(_original.id),
+        isFalse,
+      );
+      expect(
+        (await SubscriptionStore.get(
+          _original.id,
+        ))!.outbounds.single.info.latestPing,
+        43,
+      );
+    },
+  );
 
   test(
     'a one-time disk failure leaves a staged success available for retry',

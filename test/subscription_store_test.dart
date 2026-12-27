@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'support/windows_storage_fixture.dart';
 import 'package:hive_ce/hive.dart';
@@ -1604,6 +1605,10 @@ Endpoint = wg.example.com:51820
     final token = SubscriptionStore.latestPingWriteToken(subscription.id);
     await SubscriptionStore.saveImportedProfile(subscription);
     expect(
+      Hive.lazyBox<dynamic>('subscription_location_blocks_secure_v1').isEmpty,
+      isTrue,
+    );
+    expect(
       await SubscriptionStore.saveOutboundRuntimeInfoInBackground(
         subscription.id,
         expectedProfileToken: token,
@@ -1726,6 +1731,12 @@ Endpoint = wg.example.com:51820
 
       await SubscriptionStore.saveImportedProfile(profile);
       expect(
+        Hive.lazyBox<dynamic>(
+          'subscription_latest_ping_blocks_secure_v2',
+        ).isEmpty,
+        isTrue,
+      );
+      expect(
         await SubscriptionStore.saveLatestPingsInBackground(
           profile.id,
           const {'leaf': 56},
@@ -1740,6 +1751,98 @@ Endpoint = wg.example.com:51820
       );
       expect(restored?.payloadRevision, cached?.payloadRevision);
       expect(restored?.outbounds.single.info.latestPing, isNull);
+    },
+  );
+
+  test(
+    'legacy measurements migrate durably and a single update writes one bucket',
+    () async {
+      final profile = Subscription(
+        id: 'legacy-ping-blocks',
+        name: 'Large list',
+        url: '',
+        outbounds: [
+          for (var index = 0; index < 300; index++)
+            _outbound(
+              tag: 'leaf-$index',
+              name: 'Leaf $index',
+              server: 'node-$index.example',
+            ),
+        ],
+      );
+      await SubscriptionStore.save(profile);
+      final metadata = SubscriptionStore.getMetadata(profile.id)!;
+      final keys = {
+        for (final outbound in profile.outbounds)
+          outbound.tag: SubscriptionStore.outboundIdentityKey(outbound.config),
+      };
+      final legacy = Hive.lazyBox<dynamic>(
+        'subscription_latest_pings_secure_v1',
+      );
+      final original = {
+        'payloadRevision': metadata.payloadRevision,
+        'payloadGeneration': metadata.payloadGeneration,
+        'measurements': {
+          for (final entry in keys.entries)
+            entry.key: [
+              sha256.convert(utf8.encode(entry.value)).toString(),
+              42,
+            ],
+        },
+      };
+      await legacy.put(profile.id, original);
+      expect(
+        (await SubscriptionStore.get(
+          profile.id,
+        ))!.outbounds.last.info.latestPing,
+        42,
+      );
+      expect(
+        await SubscriptionStore.saveLatestPingsInBackground(profile.id, const {
+          'leaf-0': 43,
+        }, expectedOutboundKeys: keys),
+        isTrue,
+      );
+      final blocks = Hive.lazyBox<dynamic>(
+        'subscription_latest_ping_blocks_secure_v2',
+      );
+      expect(blocks.length, greaterThan(1));
+      expect(legacy.containsKey(profile.id), isFalse);
+      // Model an interruption after the blocks were flushed but before old
+      // frame deletion. New values must win over the legacy map.
+      await legacy.put(profile.id, original);
+      expect(
+        (await SubscriptionStore.get(
+          profile.id,
+        ))!.outbounds.first.info.latestPing,
+        43,
+      );
+      final changedKeys = <dynamic>[];
+      final watcher = blocks.watch().listen(
+        (event) => changedKeys.add(event.key),
+      );
+      try {
+        expect(
+          await SubscriptionStore.saveLatestPingsInBackground(
+            profile.id,
+            const {'leaf-1': 44},
+            expectedOutboundKeys: keys,
+          ),
+          isTrue,
+        );
+        await Future<void>.delayed(Duration.zero);
+        expect(changedKeys, hasLength(1));
+      } finally {
+        await watcher.cancel();
+      }
+      await SubscriptionStore.close();
+      await SubscriptionStore.init();
+      final reopened = (await SubscriptionStore.get(profile.id))!;
+      expect(reopened.outbounds.map((ob) => ob.info.latestPing), [
+        43,
+        44,
+        ...List.filled(298, 42),
+      ]);
     },
   );
 
@@ -1834,7 +1937,7 @@ Endpoint = wg.example.com:51820
 
       // An incompatible open handle makes opening the lazy box fail.
       final blockingHandle = await Hive.openBox<dynamic>(
-        'subscription_latest_pings_secure_v1',
+        'subscription_latest_ping_blocks_secure_v2',
         encryptionCipher: SecureHiveStorage.cipher,
       );
       try {
@@ -1869,6 +1972,63 @@ Endpoint = wg.example.com:51820
       );
       final restored = await SubscriptionStore.get(profile.id);
       expect(restored?.outbounds.single.info.latestPing, 61);
+    },
+  );
+
+  test(
+    'an unavailable location cache does not block valid ping writes',
+    () async {
+      final outbound = _outbound(tag: 'leaf', name: 'Leaf', server: '1.2.3.4');
+      final profile = Subscription(
+        id: 'unavailable-location',
+        name: 'Locations',
+        url: '',
+        outbounds: [outbound],
+      );
+      final keys = {
+        'leaf': SubscriptionStore.outboundIdentityKey(outbound.config),
+      };
+      await SubscriptionStore.save(profile);
+      await SubscriptionStore.close();
+      final handle = await Hive.openBox<dynamic>(
+        'subscription_location_blocks_secure_v1',
+        encryptionCipher: SecureHiveStorage.cipher,
+      );
+      try {
+        await SubscriptionStore.init();
+        expect(
+          await SubscriptionStore.saveOutboundRuntimeInfoInBackground(
+            profile.id,
+            expectedOutboundKeys: keys,
+            latestPings: const {'leaf': 42},
+            externalInfos: const {
+              'leaf': {'external_ip': '192.0.2.1'},
+            },
+          ),
+          isTrue,
+        );
+        final saved = (await SubscriptionStore.get(profile.id))!;
+        expect(saved.outbounds.single.info.latestPing, 42);
+        expect(saved.outbounds.single.info.externalIp, isNull);
+      } finally {
+        await handle.close();
+      }
+      expect(
+        await SubscriptionStore.saveOutboundRuntimeInfoInBackground(
+          profile.id,
+          expectedOutboundKeys: keys,
+          externalInfos: const {
+            'leaf': {'external_ip': '192.0.2.1'},
+          },
+        ),
+        isTrue,
+      );
+      expect(
+        (await SubscriptionStore.get(
+          profile.id,
+        ))!.outbounds.single.info.externalIp,
+        '192.0.2.1',
+      );
     },
   );
 
