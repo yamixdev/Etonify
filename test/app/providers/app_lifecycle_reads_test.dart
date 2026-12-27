@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meow_client/app/app.dart';
+import 'package:meow_client/app/app_root_shell.dart';
+import 'package:meow_client/app/providers/vpn_runtime_state_provider.dart';
 import 'package:meow_client/app/providers/app_dependency_providers.dart';
 import 'package:meow_client/app/providers/app_settings_commands_provider.dart';
 import 'package:meow_client/app/providers/app_settings_provider.dart';
@@ -109,6 +111,50 @@ void main() {
       runtime.requests.single.complete(items);
       expect(await pending, items);
       expect(container.read(installedAppsCacheProvider), isEmpty);
+    },
+  );
+  testWidgets(
+    'network generation alone does not rebuild the shell; usability still does',
+    (tester) async {
+      final container = await _mount(tester, _AppsRuntime());
+      final vpn = container.read(vpnRuntimeStateProvider.notifier);
+      vpn.updateNetwork(generation: 1, usable: true);
+      await tester.pump();
+      final shell = tester.widget<AppRootShell>(find.byType(AppRootShell));
+      for (var generation = 2; generation <= 12; generation++) {
+        vpn.updateNetwork(generation: generation, usable: true);
+        await tester.pump();
+        expect(
+          tester.widget<AppRootShell>(find.byType(AppRootShell)),
+          same(shell),
+        );
+      }
+      expect(container.read(vpnRuntimeStateProvider).networkGeneration, 12);
+      vpn.updateNetwork(generation: 13, usable: false);
+      await tester.pump();
+      expect(
+        tester.widget<AppRootShell>(find.byType(AppRootShell)),
+        isNot(same(shell)),
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'reapplying unchanged DNS preference does not rebuild the shell',
+    (tester) async {
+      final container = await _mount(tester, _AppsRuntime());
+      final settings = container.read(appSettingsProvider);
+      final commands = container.read(appSettingsCommandsProvider);
+      final shell = tester.widget<AppRootShell>(find.byType(AppRootShell));
+      commands.setDnsSecureOnly(settings.controller.dnsSecureOnly);
+      await tester.pump();
+      expect(container.read(appSettingsProvider).revision, settings.revision);
+      expect(
+        tester.widget<AppRootShell>(find.byType(AppRootShell)),
+        same(shell),
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
     },
   );
 }

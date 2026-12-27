@@ -4007,9 +4007,13 @@ class _MeowClientState extends ConsumerState<MeowClient>
 
   void _applySettingsChange(AppSettingsChange Function() mutate) {
     final previousState = _lastAppliedSettingsState ?? _currentSettingsState();
-    late final AppSettingsChange change;
+    final change = ref
+        .read(appSettingsProvider.notifier)
+        .mutate((_) => mutate());
+    if (!change.changed) {
+      return;
+    }
     setState(() {
-      change = ref.read(appSettingsProvider.notifier).mutate((_) => mutate());
       if (change.refreshTheme) {
         _refreshThemeCache();
       }
@@ -4017,9 +4021,6 @@ class _MeowClientState extends ConsumerState<MeowClient>
         _proxyLocationCoordinator.invalidateSignature();
       }
     });
-    if (!change.changed) {
-      return;
-    }
     if (change.publishTraffic) {
       _publishTrafficDashboardSnapshot();
     }
@@ -11926,12 +11927,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
     );
     ref.watch(
       vpnRuntimeStateProvider.select(
-        (state) => (
-          state.phase,
-          state.retryScheduled,
-          state.networkUsable,
-          state.networkGeneration,
-        ),
+        (state) => (state.phase, state.retryScheduled, state.networkUsable),
       ),
     );
     return AppRootShell(
