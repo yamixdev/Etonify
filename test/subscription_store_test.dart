@@ -1525,6 +1525,8 @@ Endpoint = wg.example.com:51820
     );
 
     await SubscriptionStore.save(subscription);
+    final payloadBox = Hive.lazyBox<dynamic>('subscription_payloads_secure_v1');
+    final originalPayload = await payloadBox.get(subscription.id);
     await SubscriptionStore.saveOutboundRuntimeInfoInBackground(
       subscription.id,
       latestPings: const {'leaf-1': 42},
@@ -1564,6 +1566,57 @@ Endpoint = wg.example.com:51820
     expect(saved.outbounds.single.info.externalIp, '2.2.2.2');
     expect(saved.outbounds.single.info.country, 'FI');
     expect(saved.outbounds.single.info.exitCountry, 'DE');
+    expect(await payloadBox.get(subscription.id), originalPayload);
+    final key = SubscriptionStore.outboundIdentityKey(
+      subscription.outbounds.single.config,
+    );
+    expect(
+      await SubscriptionStore.saveOutboundRuntimeInfoInBackground(
+        subscription.id,
+        expectedOutboundKeys: {'leaf-1': key},
+        externalInfos: const {
+          'leaf-1': {'exit_country': 'DE'},
+        },
+      ),
+      isFalse,
+    );
+    expect(
+      await SubscriptionStore.saveOutboundRuntimeInfoInBackground(
+        subscription.id,
+        expectedOutboundKeys: {'leaf-1': key},
+        externalInfos: const {
+          'leaf-1': {'exit_country': 'US'},
+        },
+      ),
+      isTrue,
+    );
+    await SubscriptionStore.close();
+    await SubscriptionStore.init();
+    final reopened = (await SubscriptionStore.get(subscription.id))!;
+    expect(reopened.outbounds.single.info.externalIp, '2.2.2.2');
+    expect(reopened.outbounds.single.info.latestPing, 42);
+    final exported = SubscriptionStore.hydratePayloadJson(
+      SubscriptionStore.getMetadata(subscription.id)!,
+      (await SubscriptionStore.payloadJsonFor(subscription.id))!,
+    );
+    expect(exported.outbounds.single.info.exitCountry, 'US');
+    expect(exported.outbounds.single.info.externalIp, '2.2.2.2');
+    final token = SubscriptionStore.latestPingWriteToken(subscription.id);
+    await SubscriptionStore.saveImportedProfile(subscription);
+    expect(
+      await SubscriptionStore.saveOutboundRuntimeInfoInBackground(
+        subscription.id,
+        expectedProfileToken: token,
+        expectedOutboundKeys: {'leaf-1': key},
+        externalInfos: const {
+          'leaf-1': {'external_ip': '192.0.2.1'},
+        },
+      ),
+      isFalse,
+    );
+    final restored = (await SubscriptionStore.get(subscription.id))!;
+    expect(restored.outbounds.single.info.externalIp, '1.1.1.1');
+    expect(restored.outbounds.single.info.exitCountry, 'SE');
   });
 
   test(

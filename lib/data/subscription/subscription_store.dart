@@ -24,6 +24,7 @@ import 'package:meow_client/data/subscription/subscription_failure.dart';
 import 'package:meow_client/data/subscription/subscription_fetcher.dart';
 import 'package:meow_client/data/subscription/subscription_parser.dart';
 import 'package:meow_client/data/subscription/subscription_payload_decode_policy.dart';
+import 'package:meow_client/data/subscription/subscription_runtime_cache.dart';
 import 'package:meow_client/data/subscription/subscription_sources.dart';
 
 class SubscriptionImportResult {
@@ -53,7 +54,11 @@ class _ProfileRuntimeState {
   Object snapshotVersion = Object();
 }
 
-typedef _PayloadWithPings = ({Object payload, Map<dynamic, dynamic> pings});
+typedef _PayloadWithRuntime = ({
+  Object payload,
+  Map<dynamic, dynamic> pings,
+  Map<String, dynamic> locations,
+});
 
 /// Hive-based persistent store for subscriptions.
 ///
@@ -100,6 +105,16 @@ class SubscriptionStore {
   static int _nextRefreshGeneration = 0;
   static final _profileRuntimeStates = <String, _ProfileRuntimeState>{};
   static final _profileSnapshotVersions = Expando<Object>();
+  static final _locationCache = SubscriptionRuntimeCache(
+    'subscription_location_blocks_secure_v1',
+    onOpen: _invalidateRuntimeSnapshots,
+  );
+
+  static void _invalidateRuntimeSnapshots() {
+    for (final state in _profileRuntimeStates.values) {
+      state.snapshotVersion = Object();
+    }
+  }
 
   // ─────────────────── Lifecycle ───────────────────
 
@@ -156,6 +171,7 @@ class SubscriptionStore {
         await _openMetadataBox();
       }
       await _tryOpenLatestPingsStore();
+      await _locationCache.prepare();
       if (_payloadBox?.isOpen == true) {
         for (final id in <String>{
           ..._payloadJournal.keys.cast<String>(),
@@ -239,6 +255,7 @@ class SubscriptionStore {
       _logLatestPingsError(error);
     }
     _latestPingsBox = null;
+    await _locationCache.close();
     if (_payloadJournalBox?.isOpen == true) {
       await _payloadJournalBox!.close();
     }
@@ -382,9 +399,7 @@ class SubscriptionStore {
     try {
       final box = await opening;
       _latestPingsBox = box;
-      for (final state in _profileRuntimeStates.values) {
-        state.snapshotVersion = Object();
-      }
+      _invalidateRuntimeSnapshots();
       return box;
     } finally {
       _latestPingsInitialization = null;
@@ -667,7 +682,10 @@ class SubscriptionStore {
     final raw = await _payloadStore.get(metadata.id);
     if (raw == null) return null;
     final pings = await _latestPingMeasurements(metadata);
-    return pings.isEmpty ? raw : (payload: raw as Object, pings: pings);
+    final locations = await _locationCache.read(metadata);
+    return pings.isEmpty && locations.isEmpty
+        ? raw
+        : (payload: raw as Object, pings: pings, locations: locations);
   }
 
   static Future<Map<dynamic, dynamic>> _latestPingMeasurements(
@@ -823,7 +841,7 @@ class SubscriptionStore {
       return null;
     }
     try {
-      if (snapshot is _PayloadWithPings) {
+      if (snapshot is _PayloadWithRuntime) {
         return jsonEncode(_decodePayloadMap(snapshot));
       }
       return _decodeStoredPayload(snapshot);
@@ -1339,18 +1357,20 @@ class SubscriptionStore {
     Map<String, String> expectedOutboundKeys = const <String, String>{},
     Map<String, Map<String, String?>> externalInfos =
         const <String, Map<String, String?>>{},
+    Object? expectedProfileToken,
   }) async {
-    final token = latestPings.isEmpty ? null : latestPingWriteToken(id);
+    final token = expectedProfileToken ?? latestPingWriteToken(id);
     await ensurePayloadReady();
     return _withSubscriptionWriteLock(id, () async {
+      if (!isCurrentLatestPingWriteToken(id, token)) return false;
       final metadata = getMetadata(id);
       if (metadata == null) return false;
       final externalInfoSaved = await _saveOutboundExternalInfoUnlocked(
-        id,
+        metadata,
         expectedOutboundKeys: expectedOutboundKeys,
         externalInfos: externalInfos,
       );
-      if (token == null || !isCurrentLatestPingWriteToken(id, token)) {
+      if (latestPings.isEmpty || !isCurrentLatestPingWriteToken(id, token)) {
         return externalInfoSaved;
       }
       try {
@@ -1369,11 +1389,12 @@ class SubscriptionStore {
   }
 
   static Future<bool> _saveOutboundExternalInfoUnlocked(
-    String id, {
+    Subscription metadata, {
     required Map<String, String> expectedOutboundKeys,
     required Map<String, Map<String, String?>> externalInfos,
   }) async {
-    final updates = <String, Map<String, Object?>>{};
+    final candidates = <String, Map<String, String>>{};
+    final identities = <String, String>{};
     for (final entry in externalInfos.entries) {
       final tag = entry.key.trim();
       final expectedKey = expectedOutboundKeys[tag];
@@ -1391,34 +1412,51 @@ class SubscriptionStore {
           (exitCountry == null || exitCountry.isEmpty)) {
         continue;
       }
-      final update = updates.putIfAbsent(tag, () => <String, Object?>{});
-      update['expected_outbound_key'] = expectedKey;
+      final update = candidates.putIfAbsent(tag, () => <String, String>{});
+      identities[tag] = _outboundIdentityDigest(expectedKey);
       if (externalIp != null && externalIp.isNotEmpty) {
         update['external_ip'] = externalIp;
       }
       if (sourceCountry != null && sourceCountry.isNotEmpty) {
-        update['source_country'] = sourceCountry;
+        update['country'] = sourceCountry;
       }
       if (exitCountry != null && exitCountry.isNotEmpty) {
         update['exit_country'] = exitCountry;
       }
     }
-    if (updates.isEmpty) {
+    if (candidates.isEmpty || !_payloadStore.containsKey(metadata.id)) {
       return false;
     }
-    final raw = await _payloadStore.get(id);
-    if (raw == null) {
-      return false;
+    final stored = await _locationCache.read(metadata, tags: candidates.keys);
+    final updates = <String, List<Object>>{};
+    final unverified = <String, Map<String, String>>{};
+    for (final entry in candidates.entries) {
+      final tag = entry.key;
+      final identity = identities[tag]!;
+      final old = _locationFields(stored[tag], identity);
+      if (old == null) {
+        unverified[tag] = entry.value;
+      } else if (entry.value.entries.any((e) => old[e.key] != e.value)) {
+        updates[tag] = [
+          identity,
+          {...old, ...entry.value},
+        ];
+      }
     }
-    final updatedRaw = await Isolate.run(
-      () => _rewriteOutboundRuntimeInfoPayload(raw, updates),
-      debugName: 'meow-save-outbound-runtime-info',
-    );
-    if (updatedRaw == null || updatedRaw == raw) {
-      return false;
+    if (unverified.isNotEmpty) {
+      final raw = await _payloadStore.get(metadata.id);
+      if (raw != null) {
+        updates.addAll(
+          await Isolate.run(
+            () => _validateLocationUpdates(raw, unverified, identities),
+            debugName: 'meow-validate-location-updates',
+          ),
+        );
+      }
     }
-    await _payloadStore.put(id, updatedRaw);
-    _runtimeStateFor(id).snapshotVersion = Object();
+    if (updates.isEmpty) return false;
+    await _locationCache.write(metadata, stored, updates);
+    _runtimeStateFor(metadata.id).snapshotVersion = Object();
     return true;
   }
 
@@ -1440,6 +1478,7 @@ class SubscriptionStore {
     await _payloadStore.delete(id);
     await _payloadStore.flush();
     await _deleteLatestPings(id);
+    await _locationCache.remove(id);
   }
 
   static Future<void> deleteMany(Iterable<String> ids) async {
@@ -1470,6 +1509,7 @@ class SubscriptionStore {
         _logLatestPingsError(error);
       }
     }
+    await _locationCache.clear();
   }
 
   // ─────────────────── High-level operations ───────────────────
@@ -4726,7 +4766,7 @@ class SubscriptionStore {
 }
 
 Object? _basePayload(dynamic raw) =>
-    raw is _PayloadWithPings ? raw.payload : raw;
+    raw is _PayloadWithRuntime ? raw.payload : raw;
 
 String _outboundIdentityDigest(String key) =>
     sha256.convert(utf8.encode(key)).toString();
@@ -4742,21 +4782,29 @@ Map<String, dynamic> _decodePayloadMap(dynamic raw) {
       jsonDecode(_decodeStoredPayload(_basePayload(raw)))
           as Map<String, dynamic>;
   final outbounds = map['outbounds'];
-  if (raw is _PayloadWithPings && outbounds is List) {
+  if (raw is _PayloadWithRuntime && outbounds is List) {
     for (final outbound in outbounds) {
       if (outbound is! Map<String, dynamic>) continue;
-      final measurement = raw.pings[outbound['tag']];
-      if (measurement is! List ||
-          measurement.length != 2 ||
-          measurement[1] is! int ||
-          measurement[0] != _payloadOutboundIdentity(outbound)) {
-        continue;
-      }
+      final tag = outbound['tag'];
+      final ping = raw.pings[tag];
+      final location = raw.locations[tag];
+      if (ping == null && location == null) continue;
+      final identity = _payloadOutboundIdentity(outbound);
+      if (identity == null) continue;
+      final fields = <String, dynamic>{
+        if (ping is List &&
+            ping.length == 2 &&
+            ping[1] is int &&
+            ping[0] == identity)
+          'latest_ping': ping[1],
+        ...?_locationFields(location, identity),
+      };
+      if (fields.isEmpty) continue;
       final info = outbound['info'];
       if (info is Map<String, dynamic>) {
-        info['latest_ping'] = measurement[1];
+        info.addAll(fields);
       } else {
-        outbound['info'] = {'latest_ping': measurement[1]};
+        outbound['info'] = fields;
       }
     }
   }
@@ -4789,79 +4837,47 @@ Map<String, List<Object>> _validateLatestPingUpdates(
   }
 }
 
-dynamic _rewriteOutboundRuntimeInfoPayload(
+const _locationFieldNames = ['external_ip', 'country', 'exit_country'];
+
+Map<String, String>? _locationFields(dynamic record, String identity) {
+  if (record is! List ||
+      record.length != 2 ||
+      record[0] != identity ||
+      record[1] is! Map)
+    return null;
+  final fields = record[1] as Map;
+  return {
+    for (final key in _locationFieldNames)
+      if (fields[key] is String) key: fields[key] as String,
+  };
+}
+
+Map<String, List<Object>> _validateLocationUpdates(
   dynamic raw,
-  Map<String, Map<String, Object?>> updatesByTag,
+  Map<String, Map<String, String>> candidates,
+  Map<String, String> identities,
 ) {
   try {
-    final map = jsonDecode(_decodeStoredPayload(raw)) as Map<String, dynamic>;
-    final rawOutbounds = map['outbounds'];
-    if (rawOutbounds is! List || rawOutbounds.isEmpty) {
-      return null;
+    final outbounds = _decodePayloadMap(raw)['outbounds'];
+    if (outbounds is! List) return const {};
+    final verified = <String, List<Object>>{};
+    for (final outbound in outbounds) {
+      if (outbound is! Map) continue;
+      final tag = outbound['tag'];
+      final candidate = candidates[tag];
+      final identity = identities[tag];
+      if (candidate == null ||
+          identity == null ||
+          identity != _payloadOutboundIdentity(outbound))
+        continue;
+      final info = outbound['info'];
+      if (info is Map && candidate.entries.every((e) => info[e.key] == e.value))
+        continue;
+      verified[tag as String] = [identity, candidate];
     }
-    var changed = false;
-    final outbounds = rawOutbounds
-        .map((rawOutbound) {
-          if (rawOutbound is! Map) {
-            return rawOutbound;
-          }
-          final outbound = Map<String, dynamic>.from(rawOutbound);
-          final tag = outbound['tag']?.toString() ?? '';
-          final update = updatesByTag[tag];
-          if (update == null || update.isEmpty) {
-            return rawOutbound;
-          }
-          final info = outbound['info'] is Map
-              ? Map<String, dynamic>.from(outbound['info'] as Map)
-              : <String, dynamic>{};
-          var outboundChanged = false;
-          final config = outbound['config'];
-          final expectedKey = update['expected_outbound_key'];
-          if (config is! Map ||
-              expectedKey is! String ||
-              SubscriptionStore._outboundKey(
-                    Map<String, dynamic>.from(config),
-                  ) !=
-                  expectedKey) {
-            return rawOutbound;
-          }
-          final externalIp = update['external_ip'];
-          if (externalIp is String && externalIp.isNotEmpty) {
-            if (info['external_ip'] != externalIp) {
-              info['external_ip'] = externalIp;
-              outboundChanged = true;
-            }
-          }
-          final sourceCountry = update['source_country'];
-          if (sourceCountry is String && sourceCountry.isNotEmpty) {
-            if (info['country'] != sourceCountry) {
-              info['country'] = sourceCountry;
-              outboundChanged = true;
-            }
-          }
-          final exitCountry = update['exit_country'];
-          if (exitCountry is String && exitCountry.isNotEmpty) {
-            if (info['exit_country'] != exitCountry) {
-              info['exit_country'] = exitCountry;
-              outboundChanged = true;
-            }
-          }
-          if (!outboundChanged) {
-            return rawOutbound;
-          }
-          outbound['info'] = info;
-          changed = true;
-          return outbound;
-        })
-        .toList(growable: false);
-    if (!changed) {
-      return null;
-    }
-    final updated = Map<String, dynamic>.from(map);
-    updated['outbounds'] = outbounds;
-    return _encodeStoredPayload(jsonEncode(updated));
+    return verified;
   } catch (_) {
-    return null;
+    return const {};
   }
 }
 

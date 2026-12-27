@@ -51,6 +51,7 @@ class ActiveProxyIpTarget {
     this.hasCachedLocation = false,
     this.operationGeneration = 0,
     this.networkGeneration = 0,
+    this.profileToken,
   });
 
   final String subscriptionId;
@@ -64,10 +65,11 @@ class ActiveProxyIpTarget {
   final bool hasCachedLocation;
   final int operationGeneration;
   final int networkGeneration;
+  final Object? profileToken;
 
   String get key =>
       '$subscriptionId\n$outboundTag\n$outboundIdentityKey\n${endpointHost?.trim().toLowerCase() ?? ''}'
-      '\n$operationGeneration\n$networkGeneration';
+      '\n$operationGeneration\n$networkGeneration\n${identityHashCode(profileToken)}';
   String get endpointLookupKey =>
       '$networkGeneration\n${endpointHost?.trim().toLowerCase() ?? ''}';
   bool get hasCachedIp => cachedIp?.trim().isNotEmpty ?? false;

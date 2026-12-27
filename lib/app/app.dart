@@ -11247,6 +11247,9 @@ class _MeowClientState extends ConsumerState<MeowClient>
       hasCachedLocation: _hasResolvedExternalLocation(activeOutbound),
       operationGeneration: _runtimeOperations.diagnosticGeneration,
       networkGeneration: _networkInterfaceGeneration,
+      profileToken: SubscriptionStore.latestPingWriteToken(
+        activeSubscription.id,
+      ),
     );
   }
 
@@ -11308,6 +11311,11 @@ class _MeowClientState extends ConsumerState<MeowClient>
     final latestActiveOutbound = _currentResolvedActiveOutbound();
     if (latestSubscription == null ||
         latestSubscription.id != target.subscriptionId ||
+        (target.profileToken != null &&
+            !SubscriptionStore.isCurrentLatestPingWriteToken(
+              target.subscriptionId,
+              target.profileToken!,
+            )) ||
         latestActiveOutbound == null ||
         latestActiveOutbound.tag != target.outboundTag ||
         SubscriptionStore.outboundIdentityKey(latestActiveOutbound.config) !=
@@ -11320,6 +11328,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
         target.outboundTag: ResolvedExternalIpInfo(
           ip: result.ip,
           countryCode: result.countryCode,
+          profileToken: target.profileToken,
         ),
       },
       expectedOutboundKeys: {target.outboundTag: target.outboundIdentityKey},
@@ -11342,9 +11351,13 @@ class _MeowClientState extends ConsumerState<MeowClient>
     if (latestSubscription == null || latestSubscription.id != subscriptionId) {
       return;
     }
+    final profileToken = SubscriptionStore.latestPingWriteToken(subscriptionId);
     _ensureActiveLookupCaches();
     final updates = <String, OutboundInfo>{};
     for (final entry in resolvedByTag.entries) {
+      if (entry.value.profileToken != null &&
+          !identical(entry.value.profileToken, profileToken))
+        continue;
       final outbound = _activeOutboundByTagLookup[entry.key];
       if (outbound == null ||
           expectedOutboundKeys[entry.key] !=
@@ -11378,6 +11391,11 @@ class _MeowClientState extends ConsumerState<MeowClient>
       updates,
     );
     if (!mounted || !_connected || _markAllServersRussia) return;
+    if (!SubscriptionStore.isCurrentLatestPingWriteToken(
+      subscriptionId,
+      profileToken,
+    ))
+      return;
     if (!identical(_activeSubscription, latestSubscription)) {
       if (retryAllowed && _activeSubscription?.id == subscriptionId) {
         await _applyResolvedExternalIpInfos(
@@ -11409,6 +11427,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
     };
     await SubscriptionStore.saveOutboundRuntimeInfoInBackground(
       updatedSubscription.id,
+      expectedProfileToken: profileToken,
       externalInfos: {
         for (final entry in resolvedByTag.entries)
           if (changedTags.contains(entry.key))
@@ -11451,6 +11470,9 @@ class _MeowClientState extends ConsumerState<MeowClient>
       final outboundIdentityKey = SubscriptionStore.outboundIdentityKey(
         outbound.config,
       );
+      final profileToken = SubscriptionStore.latestPingWriteToken(
+        subscription.id,
+      );
       final resolved = await _proxyLocationCoordinator.fetchExternalIpInfo(
         outboundTag: tag,
         outboundIdentityKey: outboundIdentityKey,
@@ -11462,13 +11484,18 @@ class _MeowClientState extends ConsumerState<MeowClient>
                 ) ??
                 false),
       );
-      if (resolved == null || !mounted) {
+      if (resolved == null ||
+          !mounted ||
+          !SubscriptionStore.isCurrentLatestPingWriteToken(
+            subscription.id,
+            profileToken,
+          )) {
         return;
       }
       _visibleLocationResultBatcher.add(
         subscriptionId: subscription.id,
         outboundTag: tag,
-        info: resolved,
+        info: resolved.forProfile(profileToken),
         outboundIdentityKey: outboundIdentityKey,
       );
     } finally {

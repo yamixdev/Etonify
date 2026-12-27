@@ -9,10 +9,21 @@ import 'package:meow_client/models/subscription.dart';
 import 'package:meow_client/singbox/singbox_runtime.dart';
 
 class ResolvedExternalIpInfo {
-  const ResolvedExternalIpInfo({required this.ip, this.countryCode});
+  const ResolvedExternalIpInfo({
+    required this.ip,
+    this.countryCode,
+    this.profileToken,
+  });
 
   final String ip;
   final String? countryCode;
+  final Object? profileToken;
+
+  ResolvedExternalIpInfo forProfile(Object token) => ResolvedExternalIpInfo(
+    ip: ip,
+    countryCode: countryCode,
+    profileToken: token,
+  );
 
   static ResolvedExternalIpInfo? fromResponse(
     Map<String, dynamic> response, {
@@ -288,7 +299,7 @@ class ProxyLocationCoordinator {
       for (final o in targets) o.tag: o,
     };
     final signature =
-        '${activeSubscription.id}|$limit|'
+        '${activeSubscription.id}|${activeSubscription.payloadGeneration}|$limit|'
         '${targetTags.map((tag) {
           final outbound = outboundsByTag[tag];
           return '$tag:${expectedOutboundKeys[tag] ?? ''}:${outbound == null ? '' : _getEffectiveOutboundLatency(outbound) ?? ''}';
@@ -298,6 +309,9 @@ class ProxyLocationCoordinator {
     }
     _lastLocationLookupSignature = signature;
     _locationLookupInFlight = true;
+    final profileToken = SubscriptionStore.latestPingWriteToken(
+      activeSubscription.id,
+    );
     try {
       final resolvedByTag = await _fetchExternalIpInfoBatch(
         targetTags,
@@ -308,12 +322,19 @@ class ProxyLocationCoordinator {
       if (resolvedByTag.isEmpty ||
           _disposed ||
           !_isConnected() ||
-          generation != _locationLookupGeneration) {
+          generation != _locationLookupGeneration ||
+          !SubscriptionStore.isCurrentLatestPingWriteToken(
+            activeSubscription.id,
+            profileToken,
+          )) {
         return;
       }
       await _onApplyResolvedInfos(
         subscriptionId: activeSubscription.id,
-        resolvedByTag: resolvedByTag,
+        resolvedByTag: {
+          for (final entry in resolvedByTag.entries)
+            entry.key: entry.value.forProfile(profileToken),
+        },
         expectedOutboundKeys: expectedOutboundKeys,
       );
     } finally {
