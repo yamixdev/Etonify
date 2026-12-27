@@ -209,9 +209,6 @@ class _MeowClientState extends ConsumerState<MeowClient>
   late final AppSettingsCommands _appSettingsCommands;
   late final ProxyLocationCoordinator _proxyLocationCoordinator;
   late final ProxyLocationResultBatcher _visibleLocationResultBatcher;
-  final Set<String> _visibleProxyLocationLookups = <String>{};
-  final Map<String, List<ValueGetter<bool>>> _visibleProxyLocationInterests =
-      {};
   late final AppTrafficMonitor _appTrafficMonitor;
   final _publicIpController = PublicIpController();
   final _serverIpMetadataController = ServerIpMetadataController();
@@ -11456,56 +11453,51 @@ class _MeowClientState extends ConsumerState<MeowClient>
         _markAllServersRussia) {
       return;
     }
-    (_visibleProxyLocationInterests[tag] ??= []).add(isVisible);
-    if (!_visibleProxyLocationLookups.add(tag)) return;
-    try {
-      final subscription = _activeSubscription;
-      if (subscription == null) {
-        return;
-      }
-      _ensureActiveLookupCaches();
-      final outbound = _activeOutboundByTagLookup[tag];
-      if (outbound == null ||
-          outbound.info.deleted ||
-          _hasResolvedExternalLocation(outbound)) {
-        return;
-      }
-      final outboundIdentityKey = SubscriptionStore.outboundIdentityKey(
-        outbound.config,
-      );
-      final profileToken = SubscriptionStore.latestPingWriteToken(
-        subscription.id,
-      );
-      final resolved = await _proxyLocationCoordinator.fetchExternalIpInfo(
-        outboundTag: tag,
-        outboundIdentityKey: outboundIdentityKey,
-        profileToken: profileToken,
-        shouldStart: () =>
-            _connected &&
-            _foregroundLifecycleActive &&
-            (_visibleProxyLocationInterests[tag]?.any(
-                  (interest) => interest(),
-                ) ??
-                false),
-      );
-      if (resolved == null ||
-          !mounted ||
-          !SubscriptionStore.isCurrentLatestPingWriteToken(
+    final subscription = _activeSubscription;
+    if (subscription == null) {
+      return;
+    }
+    _ensureActiveLookupCaches();
+    final outbound = _activeOutboundByTagLookup[tag];
+    if (outbound == null ||
+        outbound.info.deleted ||
+        _hasResolvedExternalLocation(outbound)) {
+      return;
+    }
+    final outboundIdentityKey = SubscriptionStore.outboundIdentityKey(
+      outbound.config,
+    );
+    final profileToken = SubscriptionStore.latestPingWriteToken(
+      subscription.id,
+    );
+    final resolved = await _proxyLocationCoordinator.fetchVisibleExternalIpInfo(
+      outboundTag: tag,
+      outboundIdentityKey: outboundIdentityKey,
+      profileToken: profileToken,
+      isVisible: () =>
+          mounted &&
+          _activeSubscription?.id == subscription.id &&
+          SubscriptionStore.isCurrentLatestPingWriteToken(
             subscription.id,
             profileToken,
-          )) {
-        return;
-      }
-      _visibleLocationResultBatcher.add(
-        subscriptionId: subscription.id,
-        outboundTag: tag,
-        info: resolved,
-        outboundIdentityKey: outboundIdentityKey,
-      );
-    } finally {
-      _visibleProxyLocationLookups.remove(tag);
-      _visibleProxyLocationInterests.remove(tag);
+          ) &&
+          isVisible(),
+    );
+    if (resolved == null ||
+        !mounted ||
+        _activeSubscription?.id != subscription.id ||
+        !SubscriptionStore.isCurrentLatestPingWriteToken(
+          subscription.id,
+          profileToken,
+        )) {
+      return;
     }
+    _visibleLocationResultBatcher.add(
+      subscriptionId: subscription.id,
+      outboundTag: tag,
+      info: resolved,
+      outboundIdentityKey: outboundIdentityKey,
+    );
   }
 
   List<Outbound> _bestOutboundsForLocationLookup() {

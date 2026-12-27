@@ -202,6 +202,8 @@ class ProxyLocationCoordinator {
   String _lastLocationLookupSignature = '';
   final Map<(int, String, String, Object?), Future<Map<String, dynamic>>>
   _externalInfoLookups = {};
+  final Map<(int, String, String, Object), List<ValueGetter<bool>>>
+  _visibleInterests = {};
   bool _disposed = false;
 
   void invalidateSignature() {
@@ -228,6 +230,7 @@ class ProxyLocationCoordinator {
     _locationLookupRefreshRequested = false;
     _cancelQueuedLocationLookups();
     _externalInfoLookups.clear();
+    _visibleInterests.clear();
   }
 
   void scheduleBestOutboundLocationRefresh({
@@ -391,6 +394,37 @@ class ProxyLocationCoordinator {
 
     await Future.wait(List.generate(workerCount, (_) => worker()));
     return resolvedByTag;
+  }
+
+  /// Only the first visible row queues work and submits its result. Other
+  /// rows for the same endpoint can keep that request alive while scrolling.
+  Future<ResolvedExternalIpInfo?> fetchVisibleExternalIpInfo({
+    required String outboundTag,
+    required String outboundIdentityKey,
+    required Object profileToken,
+    required ValueGetter<bool> isVisible,
+  }) async {
+    final generation = _getDiagnosticGeneration();
+    final key = (generation, outboundTag, outboundIdentityKey, profileToken);
+    final interests = _visibleInterests[key] ??= [];
+    interests.add(isVisible);
+    if (interests.length > 1) return null;
+    bool current() => !_disposed && generation == _getDiagnosticGeneration();
+    try {
+      final result = await fetchExternalIpInfo(
+        outboundTag: outboundTag,
+        outboundIdentityKey: outboundIdentityKey,
+        profileToken: profileToken,
+        shouldStart: () =>
+            current() &&
+            _isConnected() &&
+            _isForegroundLifecycleActive() &&
+            interests.any((visible) => visible()),
+      );
+      return current() ? result : null;
+    } finally {
+      _visibleInterests.remove(key);
+    }
   }
 
   Future<ResolvedExternalIpInfo?> fetchExternalIpInfo({
