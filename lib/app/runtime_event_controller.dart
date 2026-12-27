@@ -252,6 +252,7 @@ class RuntimeEventController {
     RuntimeUrlTestHandler? onUrlTest,
     required RuntimeLogFilter shouldRecordLog,
     RuntimeLogIssueHandler? onRuntimeLogIssue,
+    int Function()? getRuntimeGeneration,
     DateTime Function()? now,
   }) : _events = events,
        _onState = onState,
@@ -261,6 +262,7 @@ class RuntimeEventController {
        _onUrlTest = onUrlTest,
        _shouldRecordLog = shouldRecordLog,
        _onRuntimeLogIssue = onRuntimeLogIssue,
+       _getRuntimeGeneration = getRuntimeGeneration,
        _now = now ?? DateTime.now;
 
   static final RegExp _interfaceDialFailurePattern = RegExp(
@@ -276,6 +278,7 @@ class RuntimeEventController {
   final RuntimeUrlTestHandler? _onUrlTest;
   final RuntimeLogFilter _shouldRecordLog;
   final RuntimeLogIssueHandler? _onRuntimeLogIssue;
+  final int Function()? _getRuntimeGeneration;
   final DateTime Function() _now;
 
   StreamSubscription<Map<String, dynamic>>? _subscription;
@@ -409,6 +412,14 @@ class RuntimeEventController {
 
   void _recordLogBatch(Map<String, dynamic> event) {
     final logs = (event['logs'] as List?) ?? const [];
+    final historicalReplay = event['historicalReplay'] == true;
+    final generation = (event['runtimeGeneration'] as num?)?.toInt();
+    final currentGeneration = _getRuntimeGeneration?.call();
+    final staleRuntime =
+        event['staleRuntime'] == true ||
+        (generation != null &&
+            currentGeneration != null &&
+            generation != currentGeneration);
     final batch = <AppLogEntry>[];
     for (final entry in logs) {
       if (entry is! Map) {
@@ -420,7 +431,11 @@ class RuntimeEventController {
       if (message.isEmpty) {
         continue;
       }
-      _emitRuntimeLogIssueIfNeeded(message);
+      // Initial native replay is useful to the journal but cannot describe a
+      // current interface fault. Unmarked/live batches still drive recovery.
+      if (!historicalReplay && !staleRuntime) {
+        _emitRuntimeLogIssueIfNeeded(message);
+      }
       final effectiveLevel =
           _batchLogLevel(level) ?? AppLogStore.inferLevel(message) ?? 'info';
       if (!_shouldRecordLog(effectiveLevel)) {

@@ -9,6 +9,8 @@ package com.etonify.meow_client.singbox
  * detaching the new UI.
  */
 internal class RuntimeEventSinkRegistry<T> {
+    data class Lease<T>(val registration: Long, val value: T)
+
     private var nextRegistration = 0L
     private var activeRegistration = 0L
     private var activeValue: T? = null
@@ -30,6 +32,13 @@ internal class RuntimeEventSinkRegistry<T> {
         activeValue = null
         return true
     }
+
+    @Synchronized
+    fun capture(): Lease<T>? = activeValue?.let { Lease(activeRegistration, it) }
+
+    @Synchronized
+    fun resolve(lease: Lease<T>): T? =
+        activeValue.takeIf { activeRegistration == lease.registration }
 
     @Synchronized
     fun current(): T? = activeValue

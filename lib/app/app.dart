@@ -2733,6 +2733,9 @@ class _MeowClientState extends ConsumerState<MeowClient>
         isMounted: () => mounted,
         isForegroundLifecycleActive: () => _foregroundLifecycleActive,
         isConnected: () => _connected,
+        getRuntimeGeneration: Platform.isAndroid
+            ? () => _runtimeOperations.nativeRuntimeGeneration
+            : null,
         isConnecting: () => _connectionBusy,
         isHideServerIp: () => _hideServerIp,
         getConnectedSince: () => _connectedSince,
@@ -2749,6 +2752,9 @@ class _MeowClientState extends ConsumerState<MeowClient>
       onUrlTest: _handleRuntimeUrlTestEvent,
       shouldRecordLog: _shouldRecordSingBoxLog,
       onRuntimeLogIssue: _handleRuntimeLogIssue,
+      getRuntimeGeneration: Platform.isAndroid
+          ? () => _runtimeOperations.nativeRuntimeGeneration
+          : null,
     );
     _proxyLocationCoordinator = ProxyLocationCoordinator(
       runtime: _singboxRuntime,

@@ -418,6 +418,139 @@ void main() {
     expect(issues, ['core_no_usable_interface']);
   });
 
+  test(
+    'historical log batches retain the bounded journal without recovery',
+    () {
+      final issues = <String>[];
+      final controller = RuntimeEventController(
+        events: const Stream.empty(),
+        onState: (_) {},
+        onStatus: (_) {},
+        onNetwork: (_) {},
+        onGroups: (_) {},
+        shouldRecordLog: (level) => level != 'debug',
+        onRuntimeLogIssue: (reason, message) => issues.add(reason),
+      );
+      controller.dispatch({
+        'type': 'logs',
+        'historicalReplay': true,
+        'logs': [
+          for (var i = 0; i < 180; i++)
+            {
+              'level': 2,
+              'message': 'no available network interface historical-$i',
+            },
+          {'level': 5, 'message': 'filtered historical debug'},
+        ],
+      });
+      expect(issues, isEmpty);
+      expect(AppLogStore.entries.value, hasLength(120));
+      expect(
+        AppLogStore.entries.value.last.message,
+        contains('historical-179'),
+      );
+      final export = AppLogStore.dumpForExport();
+      expect(export, contains('historical-20'));
+      expect(export, isNot(contains('historical-0\n')));
+      expect(export, isNot(contains('filtered historical debug')));
+
+      controller.dispatch({'type': 'clearLogs'});
+      controller.dispatch({
+        'type': 'logs',
+        'historicalReplay': false,
+        'logs': [
+          {'level': 2, 'message': 'no usable network interface NEW'},
+        ],
+      });
+      controller.dispatch({
+        'type': 'nativeLog',
+        'level': 'error',
+        'message': 'no available network interface native LIVE',
+      });
+      expect(issues, [
+        'core_no_usable_interface',
+        'core_no_available_interface',
+      ]);
+    },
+  );
+
+  test('stale runtime and replaced stream batches are journal-only', () {
+    final issues = <String>[];
+    final controller = RuntimeEventController(
+      events: const Stream.empty(),
+      onState: (_) {},
+      onStatus: (_) {},
+      onNetwork: (_) {},
+      onGroups: (_) {},
+      shouldRecordLog: (_) => true,
+      onRuntimeLogIssue: (reason, message) => issues.add(reason),
+      getRuntimeGeneration: () => 8,
+    );
+    void log(String message, {int? generation, bool stale = false}) {
+      controller.dispatch({
+        'type': 'logs',
+        'runtimeGeneration': ?generation,
+        'staleRuntime': stale,
+        'historicalReplay': false,
+        'logs': [
+          {'level': 2, 'message': message},
+        ],
+      });
+    }
+
+    log('no available network interface old runtime', generation: 7);
+    log(
+      'no available network interface old stream',
+      generation: 8,
+      stale: true,
+    );
+    expect(issues, isEmpty);
+    log('no usable network interface valid live', generation: 8);
+    log('no available network interface legacy live');
+    expect(issues, ['core_no_usable_interface', 'core_no_available_interface']);
+    expect(
+      AppLogStore.entries.value.map((entry) => entry.message),
+      containsAll([
+        'no available network interface old runtime',
+        'no available network interface old stream',
+        'no usable network interface valid live',
+        'no available network interface legacy live',
+      ]),
+    );
+  });
+
+  test(
+    'historical filtering is independent from whether logs are recorded',
+    () {
+      final issues = <String>[];
+      final controller = RuntimeEventController(
+        events: const Stream.empty(),
+        onState: (_) {},
+        onStatus: (_) {},
+        onNetwork: (_) {},
+        onGroups: (_) {},
+        shouldRecordLog: (_) => false,
+        onRuntimeLogIssue: (reason, message) => issues.add(reason),
+      );
+      controller.dispatch({
+        'type': 'logs',
+        'historicalReplay': true,
+        'logs': [
+          {'level': 2, 'message': 'no available network interface historical'},
+        ],
+      });
+      controller.dispatch({'type': 'clearLogs'});
+      // Legacy producers may not send provenance. Unknown must remain live.
+      controller.dispatch({
+        'type': 'logs',
+        'logs': [
+          {'level': 2, 'message': 'no available network interface live'},
+        ],
+      });
+      expect(issues, ['core_no_available_interface']);
+      expect(AppLogStore.entries.value, isEmpty);
+    },
+  );
   test('start subscribes to stream and dispose cancels subscription', () async {
     final stream = StreamController<Map<String, dynamic>>();
     addTearDown(stream.close);

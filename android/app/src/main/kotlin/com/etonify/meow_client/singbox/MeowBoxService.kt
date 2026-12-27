@@ -195,6 +195,7 @@ class MeowBoxService(
         }
 
         fun publishNotificationTraffic(
+            runtimeGeneration: Long,
             uplink: Long,
             downlink: Long,
             uplinkTotal: Long,
@@ -202,7 +203,10 @@ class MeowBoxService(
             trafficAvailable: Boolean,
         ) {
             for (boxService in activeServices) {
+                if (runtimeGeneration != SingboxController.activeRuntimeGeneration) return
+                if (!boxService.ownsActiveRuntime() || boxService.serviceGeneration != runtimeGeneration) continue
                 boxService.foregroundNotification.updateTraffic(
+                    runtimeGeneration = runtimeGeneration,
                     uplink = uplink,
                     downlink = downlink,
                     uplinkTotal = uplinkTotal,

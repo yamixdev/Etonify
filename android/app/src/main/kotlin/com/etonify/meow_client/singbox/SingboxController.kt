@@ -69,7 +69,7 @@ object SingboxController {
         worker = lookupExecutor,
         callbackExecutor = java.util.concurrent.Executor { runnable -> mainHandler.post(runnable) },
     )
-    private val statusEventScheduled = AtomicBoolean(false)
+    private val statusEvents = LatestStatusEventQueue<Map<String, Any?>>()
     private val groupsEventScheduled = AtomicBoolean(false)
     private val runtimeGeneration = AtomicLong(0)
     private val runtimeStartGeneration = AtomicLong(0)
@@ -182,7 +182,7 @@ object SingboxController {
     internal fun hasVisibleFlutterUi(): Boolean = uiForeground && eventSink != null
 
     @Volatile
-    private var latestStatusPayload: Map<String, Any?>? = null
+    private var statusRuntimeGeneration = 0L
     private data class GroupsSnapshot(
         val revision: Long,
         val runtime: Long,
@@ -221,8 +221,6 @@ object SingboxController {
     private val refreshGroupSnapshots by lazy {
         runCatching { CommandClient::class.java.getMethod("refreshGroupSnapshots") }.getOrNull()
     }
-    @Volatile
-    private var lastEmittedStatusPayload: Map<String, Any?>? = null
     @Volatile
     private var lastEmittedGroupsPayload: Map<String, Any?>? = null
     private var lastStatusEventUptimeMs: Long = 0
@@ -288,6 +286,7 @@ object SingboxController {
 
     private fun createCommandClientHandler(epoch: Long) = object : CommandClientHandler {
         private val groupResults = GroupResultCache()
+        private val logReplay = RuntimeLogReplayTracker()
         override fun connected() {
             handleCommandClientConnected(epoch)
         }
@@ -298,14 +297,15 @@ object SingboxController {
 
         override fun clearLogs() {
             if (!commandClientLifecycle.acceptsEvents(epoch)) return
-            emit(mapOf("type" to runtimeEventClearLogs))
+            logReplay.onClearLogs()
+            captureLogDelivery(epoch)?.let { emitCommandLog(it, mapOf("type" to runtimeEventClearLogs)) }
         }
 
         override fun initializeClashMode(modeList: StringIterator?, currentMode: String?) = Unit
 
         override fun setDefaultLogLevel(level: Int) {
             if (!commandClientLifecycle.acceptsEvents(epoch)) return
-            emit(mapOf("type" to runtimeEventLogLevel, "level" to level))
+            captureLogDelivery(epoch)?.let { emitCommandLog(it, mapOf("type" to runtimeEventLogLevel, "level" to level)) }
         }
 
         override fun updateClashMode(newMode: String?) = Unit
@@ -517,9 +517,14 @@ object SingboxController {
         override fun writeOutbounds(message: OutboundGroupItemIterator?) = Unit
 
         override fun writeLogs(messageList: LogIterator?) {
-            if (messageList == null || !commandClientLifecycle.acceptsEvents(epoch)) return
-            val hasSink = eventSink != null
-            val isVisible = hasVisibleFlutterUi()
+            if (!commandClientLifecycle.acceptsEvents(epoch)) return
+            // Consume even when empty, filtered or detached. The initial
+            // reset's provenance must never leak to the next live batch.
+            val historicalReplay = logReplay.consumeBatch()
+            if (messageList == null) return
+            val delivery = captureLogDelivery(epoch)
+            val hasSink = delivery != null
+            val isVisible = hasSink && uiForeground
             var logs: MutableList<Map<String, Any?>>? = null
             while (messageList.hasNext()) {
                 val entry: LogEntry = messageList.next()
@@ -534,48 +539,73 @@ object SingboxController {
                     logs.add(mapOf("level" to entry.level, "message" to message))
                 }
             }
-            logs?.let { emit(mapOf("type" to runtimeEventLogs, "logs" to it)) }
+            if (logs != null && delivery != null) {
+                emitCommandLog(
+                    delivery,
+                    mapOf("type" to runtimeEventLogs, "logs" to logs, "historicalReplay" to historicalReplay),
+                    journalStale = true,
+                )
+            }
         }
 
         override fun writeStatus(message: StatusMessage?) {
             if (message == null || !commandClientLifecycle.acceptsEvents(epoch)) return
-            uplink = message.uplink
-            downlink = message.downlink
-            uplinkTotal = message.uplinkTotal
-            downlinkTotal = message.downlinkTotal
-            coreMemoryBytes = message.memory
-            coreGoroutines = message.goroutines
-            connectionsIn = message.connectionsIn
-            connectionsOut = message.connectionsOut
+            val lease = statusEvents.generation()
+            val generation = statusRuntimeGeneration
+            val sampleUplink = message.uplink
+            val sampleDownlink = message.downlink
+            val sampleUplinkTotal = message.uplinkTotal
+            val sampleDownlinkTotal = message.downlinkTotal
+            val sampleMemory = message.memory
+            val sampleGoroutines = message.goroutines
+            val sampleConnectionsIn = message.connectionsIn
+            val sampleConnectionsOut = message.connectionsOut
             // Some libbox builds briefly report trafficAvailable=false while
             // their cumulative counters are already populated. Treat a
             // non-zero rate or total as authoritative so the foreground
             // notification never regresses to an empty traffic state.
-            trafficAvailable = message.trafficAvailable ||
-                uplink > 0L ||
-                downlink > 0L ||
-                uplinkTotal > 0L ||
-                downlinkTotal > 0L
+            val available = message.trafficAvailable ||
+                sampleUplink > 0L || sampleDownlink > 0L ||
+                sampleUplinkTotal > 0L || sampleDownlinkTotal > 0L
+            synchronized(SingboxController) {
+                if (!running || generation <= 0L || generation != activeRuntimeGeneration ||
+                    generation != statusRuntimeGeneration ||
+                    !commandClientLifecycle.acceptsEvents(epoch)
+                ) return
+                uplink = sampleUplink
+                downlink = sampleDownlink
+                uplinkTotal = sampleUplinkTotal
+                downlinkTotal = sampleDownlinkTotal
+                coreMemoryBytes = sampleMemory
+                coreGoroutines = sampleGoroutines
+                connectionsIn = sampleConnectionsIn
+                connectionsOut = sampleConnectionsOut
+                trafficAvailable = available
+            }
+            if (!running || generation != activeRuntimeGeneration || generation != statusRuntimeGeneration) return
             MeowBoxService.publishNotificationTraffic(
-                uplink = uplink,
-                downlink = downlink,
-                uplinkTotal = uplinkTotal,
-                downlinkTotal = downlinkTotal,
-                trafficAvailable = trafficAvailable,
+                runtimeGeneration = generation,
+                uplink = sampleUplink,
+                downlink = sampleDownlink,
+                uplinkTotal = sampleUplinkTotal,
+                downlinkTotal = sampleDownlinkTotal,
+                trafficAvailable = available,
             )
             if (!hasVisibleFlutterUi()) return
             emitCoalescedStatus(
+                lease,
                 mapOf(
                     "type" to runtimeEventStatus,
-                    "uplink" to uplink,
-                    "downlink" to downlink,
-                    "uplinkTotal" to uplinkTotal,
-                    "downlinkTotal" to downlinkTotal,
-                    "coreMemoryBytes" to coreMemoryBytes,
-                    "coreGoroutines" to coreGoroutines,
-                    "connectionsIn" to connectionsIn,
-                    "connectionsOut" to connectionsOut,
-                    "trafficAvailable" to trafficAvailable,
+                    "runtimeGeneration" to generation,
+                    "uplink" to sampleUplink,
+                    "downlink" to sampleDownlink,
+                    "uplinkTotal" to sampleUplinkTotal,
+                    "downlinkTotal" to sampleDownlinkTotal,
+                    "coreMemoryBytes" to sampleMemory,
+                    "coreGoroutines" to sampleGoroutines,
+                    "connectionsIn" to sampleConnectionsIn,
+                    "connectionsOut" to sampleConnectionsOut,
+                    "trafficAvailable" to available,
                 ),
             )
         }
@@ -583,11 +613,10 @@ object SingboxController {
 
     fun registerEventSink(sink: EventChannel.EventSink): Long {
         val registration = eventSinkRegistry.register(sink)
-        latestStatusPayload = null
+        statusEvents.invalidate()
         mainHandler.post {
             if (eventSinkRegistry.canControl(registration)) {
                 lastEmittedGroupsPayload = null
-                lastEmittedStatusPayload = null
             }
         }
         // A fresh Flutter subscription is authoritative evidence that a UI
@@ -623,6 +652,7 @@ object SingboxController {
             return
         }
         MeowDiagnostics.log(TAG, "runtime event sink detached registration=$registration")
+        statusEvents.invalidate()
         syncGroupSnapshotMode()
         MeowBoxService.syncStatusSamplingForAll()
         // The command stream is also the source of native foreground-service
@@ -645,23 +675,26 @@ object SingboxController {
     ) {
         val (snapshot, modeChanged) = synchronized(this) {
             val previousMode = serviceMode
+            val nextStatusGeneration = if (value) activeRuntimeGeneration else 0L
+            statusEvents.invalidate()
+            if (!value || nextStatusGeneration != statusRuntimeGeneration) {
+                uplink = 0
+                downlink = 0
+                uplinkTotal = 0
+                downlinkTotal = 0
+                coreMemoryBytes = 0
+                coreGoroutines = 0
+                connectionsIn = 0
+                connectionsOut = 0
+                trafficAvailable = false
+            }
+            statusRuntimeGeneration = nextStatusGeneration
             stateRevision.incrementAndGet()
             running = value
             serviceMode = if (value) mode else ""
             runtimeStateSnapshot() to (previousMode != serviceMode)
         }
         MeowDiagnostics.log(TAG, "setRunning value=$value mode=$serviceMode error=$error")
-        if (!value) {
-            uplink = 0
-            downlink = 0
-            uplinkTotal = 0
-            downlinkTotal = 0
-            coreMemoryBytes = 0
-            coreGoroutines = 0
-            connectionsIn = 0
-            connectionsOut = 0
-            trafficAvailable = false
-        }
         emitCurrentState(error, eventRuntimeGeneration, snapshot)
         if (modeChanged) {
             MeowQuickSettingsTileService.requestRefresh(MeowApplication.application)
@@ -685,7 +718,7 @@ object SingboxController {
             return
         }
         val changed = uiForeground != value
-        if (changed) latestStatusPayload = null
+        if (changed) statusEvents.invalidate()
         uiForeground = value
         syncGroupSnapshotMode()
         MeowBoxService.syncStatusSamplingForAll()
@@ -1469,12 +1502,27 @@ object SingboxController {
         }
     }
 
-    private fun emitCoalescedStatus(payload: Map<String, Any?>) {
-        latestStatusPayload = payload
-        if (!statusEventScheduled.compareAndSet(false, true)) {
-            return
+    private fun captureLogDelivery(epoch: Long): RuntimeLogDeliveryContext<EventChannel.EventSink>? =
+        eventSinkRegistry.capture()?.let { RuntimeLogDeliveryContext(it, epoch, activeRuntimeGeneration) }
+
+    private fun emitCommandLog(
+        context: RuntimeLogDeliveryContext<EventChannel.EventSink>,
+        payload: Map<String, Any?>,
+        journalStale: Boolean = false,
+    ) {
+        mainHandler.post {
+            val target = context.resolve(eventSinkRegistry, activeRuntimeGeneration, commandClientLifecycle::acceptsEvents)
+                ?: return@post
+            if (target.staleRuntime && !journalStale) return@post
+            target.sink.success(payload + mapOf(
+                "runtimeGeneration" to context.runtimeGeneration,
+                "staleRuntime" to target.staleRuntime,
+            ))
         }
-        mainHandler.post { drainStatusEvent() }
+    }
+
+    private fun emitCoalescedStatus(lease: Long, payload: Map<String, Any?>) {
+        if (statusEvents.offer(lease, payload)) mainHandler.post { drainStatusEvent(lease) }
     }
 
     private fun emitCoalescedGroups(snapshot: GroupsSnapshot) {
@@ -1503,26 +1551,37 @@ object SingboxController {
         mainHandler.post { drainGroupsEvent() }
     }
 
-    private fun drainStatusEvent() {
-        if (!hasVisibleFlutterUi()) {
-            statusEventScheduled.set(false)
-            return
-        }
-        val payload = latestStatusPayload
-        if (payload == null || payload == lastEmittedStatusPayload) {
-            statusEventScheduled.set(false)
+    private fun drainStatusEvent(lease: Long) {
+        val snapshot = statusEvents.snapshot(lease) ?: return
+        val payload = snapshot.payload
+        if (!hasVisibleFlutterUi() || !running || payload == null ||
+            payload["runtimeGeneration"] != activeRuntimeGeneration || payload == snapshot.lastEmitted
+        ) {
+            finishStatusEvent(lease, payload, emitted = false)
             return
         }
         val now = SystemClock.uptimeMillis()
         val remaining = STATUS_EVENT_THROTTLE_MS - (now - lastStatusEventUptimeMs)
         if (remaining > 0) {
-            mainHandler.postDelayed({ drainStatusEvent() }, remaining)
+            mainHandler.postDelayed({ drainStatusEvent(lease) }, remaining)
             return
         }
+        if (!statusEvents.isCurrent(lease)) return
         lastStatusEventUptimeMs = now
-        lastEmittedStatusPayload = payload
-        statusEventScheduled.set(false)
-        eventSink?.success(payload)
+        var emitted = false
+        try {
+            val sink = eventSink ?: return
+            sink.success(payload)
+            emitted = true
+        } finally {
+            finishStatusEvent(lease, payload, emitted)
+        }
+    }
+
+    private fun finishStatusEvent(lease: Long, payload: Map<String, Any?>?, emitted: Boolean) {
+        if (statusEvents.finish(lease, payload, emitted)) {
+            mainHandler.post { drainStatusEvent(lease) }
+        }
     }
 
     private fun drainGroupsEvent() {
@@ -1577,16 +1636,20 @@ object SingboxController {
     }
 
     private fun emitCurrentStatus(includeRates: Boolean = true) {
-        emit(
-            mapOf(
+        val (lease, payload) = synchronized(this) {
+            statusEvents.generation() to mapOf(
                 "type" to runtimeEventStatus,
+                "runtimeGeneration" to statusRuntimeGeneration,
                 "uplink" to if (includeRates) uplink else 0L,
                 "downlink" to if (includeRates) downlink else 0L,
                 "uplinkTotal" to uplinkTotal,
                 "downlinkTotal" to downlinkTotal,
                 "trafficAvailable" to trafficAvailable,
-            ),
-        )
+            )
+        }
+        mainHandler.post {
+            if (statusEvents.isCurrent(lease)) eventSink?.success(payload)
+        }
     }
 
     private fun emitCurrentGroups() {

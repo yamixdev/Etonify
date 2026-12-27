@@ -11,6 +11,7 @@ void main() {
     late bool connecting;
     late bool hideServerIp;
     late DateTime? connectedSince;
+    late int runtimeGeneration;
     late AppProfileSummary? activeProfile;
     late AppProxySummary? activeProxy;
     late AppTrafficMonitor monitor;
@@ -22,6 +23,7 @@ void main() {
       connecting = false;
       hideServerIp = false;
       connectedSince = DateTime(2026, 1, 1, 12);
+      runtimeGeneration = 1;
       activeProfile = const AppProfileSummary(
         id: 'p1',
         name: 'Profile 1',
@@ -54,6 +56,7 @@ void main() {
           isMounted: () => mounted,
           isForegroundLifecycleActive: () => foregroundActive,
           isConnected: () => connected,
+          getRuntimeGeneration: () => runtimeGeneration,
           isConnecting: () => connecting,
           isHideServerIp: () => hideServerIp,
           getConnectedSince: () => connectedSince,
@@ -241,5 +244,125 @@ void main() {
       monitor.suspendForegroundWork();
       expect(monitor.isTrafficDashboardOpen, isFalse);
     });
+
+    Map<String, dynamic> statusEvent(int total, {int? generation}) => {
+      'uplink': 10,
+      'downlink': 20,
+      'uplinkTotal': total,
+      'downlinkTotal': total,
+      'trafficAvailable': true,
+      'runtimeGeneration': ?generation,
+    };
+
+    testWidgets('disconnect reset cancels a throttled status event', (
+      tester,
+    ) async {
+      monitor.openDashboard();
+      monitor.handleTrafficStatusEvent(statusEvent(1000));
+      monitor.handleTrafficStatusEvent(statusEvent(1500));
+      expect(monitor.currentStatus.totalBytes, 2000);
+
+      connected = false;
+      monitor.reset();
+      monitor.publish();
+      expect(monitor.currentStatus, const RuntimeTrafficStatus.zero());
+      await tester.pump(const Duration(seconds: 2));
+      expect(monitor.currentStatus, const RuntimeTrafficStatus.zero());
+
+      connected = true;
+      runtimeGeneration = 2;
+      monitor.applyStatus(
+        monitor.reduceRuntimeStatus(statusEvent(10, generation: 2)),
+      );
+      monitor.publish();
+      expect(monitor.currentStatus.totalBytes, 20);
+      expect(monitor.trafficUiSnapshotNotifier.value.trafficBytes, 20);
+    });
+
+    test('late status while disconnected cannot restore counters', () {
+      monitor.handleTrafficStatusEvent(statusEvent(1000, generation: 1));
+      connected = false;
+      monitor.reset();
+      monitor.handleTrafficStatusEvent(statusEvent(1500, generation: 1));
+      monitor.flushPendingTrafficStatusEvent();
+      expect(monitor.currentStatus, const RuntimeTrafficStatus.zero());
+    });
+
+    test('runtime generation is rechecked when a queued status is drained', () {
+      monitor.handleTrafficStatusEvent(statusEvent(1000, generation: 1));
+      monitor.handleTrafficStatusEvent(statusEvent(1500, generation: 1));
+      runtimeGeneration = 2;
+      monitor.flushPendingTrafficStatusEvent();
+      expect(monitor.currentStatus.totalBytes, 2000);
+      monitor.applyStatus(
+        monitor.reduceRuntimeStatus(statusEvent(10, generation: 2)),
+      );
+      monitor.handleTrafficStatusEvent(statusEvent(2000, generation: 1));
+      monitor.flushPendingTrafficStatusEvent();
+      expect(monitor.currentStatus.totalBytes, 20);
+    });
+
+    test('same-generation totals retain existing monotonic reduction', () {
+      monitor.handleTrafficStatusEvent(statusEvent(1000, generation: 1));
+      monitor.applyStatus(
+        monitor.reduceRuntimeStatus(statusEvent(10, generation: 1)),
+      );
+      expect(monitor.currentStatus.totalBytes, 2000);
+    });
+
+    test('legacy hosts keep cumulative totals across config generations', () {
+      // Desktop configGeneration need not identify a fresh native runtime.
+      final legacy = AppTrafficMonitor(
+        host: AppTrafficMonitorHost(
+          isMounted: () => mounted,
+          isForegroundLifecycleActive: () => foregroundActive,
+          isConnected: () => connected,
+          isConnecting: () => connecting,
+          isHideServerIp: () => hideServerIp,
+          getConnectedSince: () => connectedSince,
+          getActiveProfile: () => activeProfile,
+          getActiveProxy: () => activeProxy,
+        ),
+      );
+      addTearDown(legacy.dispose);
+      legacy.applyStatus(
+        legacy.reduceRuntimeStatus(statusEvent(1000, generation: 1)),
+      );
+      legacy.applyStatus(
+        legacy.reduceRuntimeStatus(statusEvent(10, generation: 2)),
+      );
+      expect(legacy.currentStatus.totalBytes, 2000);
+    });
+
+    test('new streamed generation starts a fresh baseline without a stop', () {
+      monitor.openDashboard();
+      monitor.handleTrafficStatusEvent(statusEvent(1000, generation: 1));
+      expect(monitor.samplesCount, 1);
+      runtimeGeneration = 2;
+      monitor.handleTrafficStatusEvent(statusEvent(10, generation: 2));
+      monitor.handleTrafficStatusEvent(statusEvent(2000, generation: 1));
+      monitor.flushPendingTrafficStatusEvent();
+      expect(monitor.currentStatus.totalBytes, 20);
+      expect(monitor.samplesCount, 1);
+      expect(monitor.trafficSamples.single.totalBytes, 20);
+    });
+
+    test(
+      'suspending foreground work discards pending and background events',
+      () {
+        monitor.handleTrafficStatusEvent(statusEvent(1000));
+        monitor.handleTrafficStatusEvent(statusEvent(1500));
+        foregroundActive = false;
+        monitor.suspendForegroundWork();
+        monitor.handleTrafficStatusEvent(statusEvent(2000));
+        monitor.flushPendingTrafficStatusEvent();
+        expect(monitor.currentStatus.totalBytes, 2000);
+
+        foregroundActive = true;
+        monitor.handleTrafficStatusEvent(statusEvent(2500));
+        monitor.flushPendingTrafficStatusEvent();
+        expect(monitor.currentStatus.totalBytes, 5000);
+      },
+    );
   });
 }

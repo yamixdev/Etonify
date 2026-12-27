@@ -56,20 +56,20 @@ class ForegroundNotificationRecoveryTest {
         val manager = shadowOf(notificationManager)
         notification.updatePresentation(mapOf("detailed" to true, "trafficRefreshSeconds" to 1))
         assertTrue(notification.requiresTrafficSamples())
-        notification.updateTraffic(0L, 0L, 0L, 0L, true)
+        notification.updateTraffic(0L, 0L, 0L, 0L, true, runtimeGeneration = 7L)
         main.idle()
         val initial = manager.getNotification(42)
         assertNotNull(initial)
 
         main.idleFor(Duration.ofSeconds(1))
-        notification.updateTraffic(0L, 0L, 0L, 0L, true)
+        notification.updateTraffic(0L, 0L, 0L, 0L, true, runtimeGeneration = 7L)
         main.idle()
         assertSame(initial, manager.getNotification(42))
 
         notification.setScreenInteractive(false)
         assertFalse(notification.requiresTrafficSamples())
         main.idleFor(Duration.ofSeconds(1))
-        notification.updateTraffic(1000L, 0L, 1000L, 0L, true)
+        notification.updateTraffic(1000L, 0L, 1000L, 0L, true, runtimeGeneration = 7L)
         main.idle()
         assertSame(initial, manager.getNotification(42))
 
@@ -79,21 +79,42 @@ class ForegroundNotificationRecoveryTest {
         assertNotSame(initial, withPing)
 
         main.idleFor(Duration.ofSeconds(1))
-        notification.updateTraffic(3000L, 0L, 4000L, 0L, true)
+        notification.updateTraffic(3000L, 0L, 4000L, 0L, true, runtimeGeneration = 7L)
         main.idle()
         assertSame(withPing, manager.getNotification(42))
         notification.setScreenInteractive(true)
         assertTrue(notification.requiresTrafficSamples())
-        notification.updateTraffic(0L, 0L, 10_000L, 0L, true)
+        notification.updateTraffic(0L, 0L, 10_000L, 0L, true, runtimeGeneration = 7L)
         main.idle()
         assertSame(withPing, manager.getNotification(42))
         main.idleFor(Duration.ofSeconds(1))
-        notification.updateTraffic(1000L, 0L, 11_000L, 0L, true)
+        notification.updateTraffic(1000L, 0L, 11_000L, 0L, true, runtimeGeneration = 7L)
         main.idle()
         assertNotSame(withPing, manager.getNotification(42))
 
         notification.updatePresentation(mapOf("detailed" to false))
         assertFalse(notification.requiresTrafficSamples())
+    }
+
+    @Test fun `stale runtime traffic never updates replacement notification totals`() {
+        fun total(name: String): Long = MeowForegroundNotification::class.java.getDeclaredField(name).let {
+            it.isAccessible = true
+            it.getLong(notification)
+        }
+        notification.updateTraffic(100L, 200L, 1000L, 2000L, true, runtimeGeneration = 7L)
+        assertEquals(1000L, total("uplinkTotal"))
+        notification.onRuntimeReady(8L, 3L, false)
+        assertEquals(0L, total("uplinkTotal"))
+        assertEquals(0L, total("downlinkTotal"))
+        notification.updateTraffic(100L, 200L, 9000L, 8000L, true, runtimeGeneration = 7L)
+        assertEquals(0L, total("uplinkTotal"))
+        assertEquals(0L, total("downlinkTotal"))
+        notification.updateTraffic(10L, 20L, 50L, 60L, true, runtimeGeneration = 8L)
+        assertEquals(50L, total("uplinkTotal"))
+        assertEquals(60L, total("downlinkTotal"))
+        notification.updateTraffic(100L, 200L, 9000L, 8000L, true, runtimeGeneration = 7L)
+        assertEquals(50L, total("uplinkTotal"))
+        assertEquals(60L, total("downlinkTotal"))
     }
 
     @Test fun `background recovery probes only the chosen outbound in manual mode`() {

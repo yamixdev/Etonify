@@ -318,6 +318,10 @@ internal class MeowForegroundNotification(
                 cancelLatencyObserversLocked()
                 pendingSelectionLookup = null
                 startupRuntimeGeneration = 0L
+                uplinkTotal = 0L
+                downlinkTotal = 0L
+                trafficAvailable = false
+                resetTrafficRateLocked()
                 startupOwnership.update(0L, startupNetworkGeneration, "", false, tileStartup)
             }
             if (!foregroundStarted) {
@@ -380,8 +384,10 @@ internal class MeowForegroundNotification(
         uplinkTotal: Long,
         downlinkTotal: Long,
         trafficAvailable: Boolean,
+        runtimeGeneration: Long,
     ) {
         synchronized(this) {
+            if (runtimeGeneration <= 0L || runtimeGeneration != startupRuntimeGeneration) return
             this.uplinkTotal = uplinkTotal
             this.downlinkTotal = downlinkTotal
             this.trafficAvailable = trafficAvailable
@@ -1220,6 +1226,10 @@ internal class MeowForegroundNotification(
             if (networkGeneration < startupNetworkGeneration) return
             if (runtimeGeneration != this.startupRuntimeGeneration) {
                 this.startupRuntimeGeneration = runtimeGeneration
+                uplinkTotal = 0L
+                downlinkTotal = 0L
+                trafficAvailable = false
+                resetTrafficRateLocked()
                 startupNetworkGeneration = networkGeneration
                 pendingSelectionLookup = null
                 historyNotBeforeSeconds = System.currentTimeMillis() / 1_000L

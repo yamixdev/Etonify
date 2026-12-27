@@ -10,6 +10,7 @@ class AppTrafficMonitorHost {
     required this.isMounted,
     required this.isForegroundLifecycleActive,
     required this.isConnected,
+    this.getRuntimeGeneration,
     required this.isConnecting,
     required this.isHideServerIp,
     required this.getConnectedSince,
@@ -20,6 +21,7 @@ class AppTrafficMonitorHost {
   final bool Function() isMounted;
   final bool Function() isForegroundLifecycleActive;
   final bool Function() isConnected;
+  final int Function()? getRuntimeGeneration;
   final bool Function() isConnecting;
   final bool Function() isHideServerIp;
   final DateTime? Function() getConnectedSince;
@@ -44,6 +46,7 @@ class AppTrafficMonitor {
   Timer? _trafficUiUpdateTimer;
   Map<String, dynamic>? _pendingTrafficStatusEvent;
   DateTime _lastTrafficUiUpdateAt = DateTime.fromMillisecondsSinceEpoch(0);
+  int? _statusRuntimeGeneration;
 
   int _downlinkBytesPerSecond = 0;
   int _uplinkBytesPerSecond = 0;
@@ -88,6 +91,15 @@ class AppTrafficMonitor {
   }
 
   RuntimeTrafficStatus reduceRuntimeStatus(Map<String, dynamic> status) {
+    final generation = (status['runtimeGeneration'] as num?)?.toInt();
+    if (host.getRuntimeGeneration != null &&
+        generation != null &&
+        generation != _statusRuntimeGeneration) {
+      // The monotonic reducer is only valid within a single native runtime.
+      // RPC status and streamed status share the same baseline.
+      reset();
+      _statusRuntimeGeneration = generation;
+    }
     return reduceRuntimeEvent(RuntimeTrafficEvent.fromMap(status));
   }
 
@@ -125,6 +137,9 @@ class AppTrafficMonitor {
   }
 
   void reset() {
+    _discardPendingTrafficStatus();
+    _lastTrafficUiUpdateAt = DateTime.fromMillisecondsSinceEpoch(0);
+    _statusRuntimeGeneration = null;
     _uplinkBytesPerSecond = 0;
     _downlinkBytesPerSecond = 0;
     _uplinkTotalBytes = 0;
@@ -182,7 +197,7 @@ class AppTrafficMonitor {
   }
 
   void handleTrafficStatusEvent(Map<String, dynamic> event) {
-    if (!host.isMounted() || !host.isForegroundLifecycleActive()) {
+    if (!_canApplyTrafficStatusEvent(event)) {
       return;
     }
     _pendingTrafficStatusEvent = event;
@@ -206,18 +221,29 @@ class AppTrafficMonitor {
       return;
     }
     _pendingTrafficStatusEvent = null;
-    _applyTrafficStatusEvent(event);
+    if (_canApplyTrafficStatusEvent(event)) {
+      _applyTrafficStatusEvent(event);
+    }
+  }
+
+  bool _canApplyTrafficStatusEvent(Map<String, dynamic> event) {
+    if (!host.isMounted() ||
+        !host.isForegroundLifecycleActive() ||
+        !host.isConnected()) {
+      return false;
+    }
+    final generation = (event['runtimeGeneration'] as num?)?.toInt();
+    final currentGeneration = host.getRuntimeGeneration?.call();
+    return generation == null ||
+        currentGeneration == null ||
+        generation == currentGeneration;
   }
 
   void _applyTrafficStatusEvent(Map<String, dynamic> event) {
-    if (!host.isMounted()) return;
     final now = DateTime.now();
+    final next = reduceRuntimeStatus(event);
     _lastTrafficUiUpdateAt = now;
-    final current = currentStatus;
-    final next = _trafficStatusReducer
-        .reduce(current: current, event: RuntimeTrafficEvent.fromMap(event))
-        .status;
-    if (current != next) {
+    if (currentStatus != next) {
       applyStatus(next);
     }
     // An idle connection still advances the graph at the UI update interval.
@@ -253,14 +279,17 @@ class AppTrafficMonitor {
   }
 
   void suspendForegroundWork() {
+    _discardPendingTrafficStatus();
+  }
+
+  void _discardPendingTrafficStatus() {
     _trafficUiUpdateTimer?.cancel();
     _trafficUiUpdateTimer = null;
     _pendingTrafficStatusEvent = null;
   }
 
   void dispose() {
-    _trafficUiUpdateTimer?.cancel();
-    _trafficUiUpdateTimer = null;
+    _discardPendingTrafficStatus();
     _trafficDashboardSnapshot.dispose();
     _trafficUiSnapshot.dispose();
   }
