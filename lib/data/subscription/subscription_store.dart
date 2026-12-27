@@ -23,6 +23,7 @@ import 'package:meow_client/data/subscription/parsers/xray_finalmask.dart';
 import 'package:meow_client/data/subscription/subscription_failure.dart';
 import 'package:meow_client/data/subscription/subscription_fetcher.dart';
 import 'package:meow_client/data/subscription/subscription_parser.dart';
+import 'package:meow_client/data/subscription/subscription_payload_decode_policy.dart';
 import 'package:meow_client/data/subscription/subscription_sources.dart';
 
 class SubscriptionImportResult {
@@ -641,7 +642,7 @@ class SubscriptionStore {
     if (metadata == null) return null;
     final raw = await _payloadWithLatestPings(metadata);
     if (raw == null) return metadata;
-    if (_isLargePayload(raw)) {
+    if (_isLargePayload(raw, metadata)) {
       return Isolate.run(
         () => _withPayloadFromRaw(metadata, raw),
         debugName: 'meow-subscription-locked-read',
@@ -690,11 +691,11 @@ class SubscriptionStore {
     return const {};
   }
 
-  static bool _isLargePayload(dynamic raw) => switch (_basePayload(raw)) {
-    List<int> bytes => bytes.length >= 32 * 1024,
-    String str => str.length >= 32 * 1024,
-    _ => false,
-  };
+  static bool _isLargePayload(dynamic raw, Subscription metadata) =>
+      shouldDecodeSubscriptionPayloadInBackground(
+        _basePayload(raw),
+        metadata.cachedVisibleProxyCount,
+      );
 
   /// Gets metadata only for a single subscription by ID synchronously.
   static Subscription? getMetadata(String id) {
@@ -722,7 +723,7 @@ class SubscriptionStore {
     if (snapshot.metadata == null) return null;
     final metadataRaw = _encodeStoredMetadata(snapshot.metadata!);
     final payloadRaw = snapshot.raw;
-    if (!_isLargePayload(payloadRaw)) {
+    if (!_isLargePayload(payloadRaw, snapshot.metadata!)) {
       try {
         final metadata = Subscription.fromMetadataMap(
           jsonDecode(metadataRaw) as Map<String, dynamic>,
@@ -791,7 +792,7 @@ class SubscriptionStore {
       loaded = metadata.withHydratedPayload(cached);
     } else if (raw == null) {
       loaded = metadata;
-    } else if (!_isLargePayload(raw)) {
+    } else if (!_isLargePayload(raw, metadata)) {
       loaded = _withPayloadFromRaw(metadata, raw, strict: true);
     } else {
       final metadataMap = _storedMetadataMap(metadata);
@@ -858,7 +859,7 @@ class SubscriptionStore {
     if (raw == null) {
       return metadata;
     }
-    if (!_isLargePayload(raw)) {
+    if (!_isLargePayload(raw, metadata)) {
       return hydratePayloadJson(metadata, raw);
     }
     final metadataMap = _storedMetadataMap(metadata);
