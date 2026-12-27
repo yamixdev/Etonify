@@ -1586,7 +1586,7 @@ class MainActivity : FlutterFragmentActivity() {
         val recordedState = recordedService.state
         val runtimeIntent = MeowApplication.readRuntimeIntent()
         val now = System.currentTimeMillis()
-        val runtimeState = SingboxController.runtimeStateSnapshot(
+        val runtimeState = SingboxController.runtimeStatusSnapshot(
             runtimeIntentFresh = runtimeIntent != null && now >= runtimeIntent.updatedAtMillis,
         )
         val recordedServiceAlive = recordedService.alive
@@ -1596,14 +1596,6 @@ class MainActivity : FlutterFragmentActivity() {
         val nativeRecoveryPending =
             runtimeState["running"] != true && (recordedServiceAlive || activeRuntimeOwner)
         return mapOf(
-            "uplink" to SingboxController.uplink,
-            "downlink" to SingboxController.downlink,
-            "uplinkTotal" to SingboxController.uplinkTotal,
-            "downlinkTotal" to SingboxController.downlinkTotal,
-            "coreMemoryBytes" to SingboxController.coreMemoryBytes,
-            "coreGoroutines" to SingboxController.coreGoroutines,
-            "connectionsIn" to SingboxController.connectionsIn,
-            "connectionsOut" to SingboxController.connectionsOut,
             "recordedServiceAlive" to recordedServiceAlive,
             "recordedServiceMode" to recordedState?.mode,
             "recordedServicePid" to recordedState?.pid,

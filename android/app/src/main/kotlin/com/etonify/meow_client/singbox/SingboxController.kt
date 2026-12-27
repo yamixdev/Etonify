@@ -104,6 +104,27 @@ object SingboxController {
             ?.let { mapOf("profileId" to it.choice.profileId, "tag" to it.choice.tag, "networkGeneration" to it.network) },
     )
 
+    // status() runs on a worker. Read the state and the entire sample under
+    // writeStatus's lock. A service can publish its new generation just before
+    // setRunning clears the previous sample, so check the captured ID too.
+    @Synchronized
+    internal fun runtimeStatusSnapshot(runtimeIntentFresh: Boolean): Map<String, Any?> {
+        val state = runtimeStateSnapshot(runtimeIntentFresh)
+        val current = running && statusRuntimeGeneration > 0L &&
+            state["runtimeGeneration"] == statusRuntimeGeneration
+        return state + mapOf(
+            "uplink" to if (current) uplink else 0L,
+            "downlink" to if (current) downlink else 0L,
+            "uplinkTotal" to if (current) uplinkTotal else 0L,
+            "downlinkTotal" to if (current) downlinkTotal else 0L,
+            "trafficAvailable" to (current && trafficAvailable),
+            "coreMemoryBytes" to if (current) coreMemoryBytes else 0L,
+            "coreGoroutines" to if (current) coreGoroutines else 0,
+            "connectionsIn" to if (current) connectionsIn else 0,
+            "connectionsOut" to if (current) connectionsOut else 0,
+        )
+    }
+
     @Synchronized
     internal fun commitVpnSelection(runtime: Long, action: () -> Unit): Boolean {
         if (!running || runtime != activeRuntimeGeneration ||

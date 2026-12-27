@@ -29,6 +29,33 @@ import java.nio.file.StandardWatchEventKinds
 @Config(application = MeowApplication::class, sdk = [28], manifest = Config.NONE)
 class VpnScheduledRestartTest {
     @Test
+    fun `status cannot attach the previous traffic sample to a newly published generation`() {
+        val controller = SingboxController
+        try {
+            ReflectionHelpers.setField(controller, "running", true)
+            ReflectionHelpers.setField(controller, "activeRuntimeGeneration", 7L)
+            ReflectionHelpers.setField(controller, "statusRuntimeGeneration", 7L)
+            ReflectionHelpers.setField(controller, "downlinkTotal", 1234L)
+            ReflectionHelpers.setField(controller, "trafficAvailable", true)
+            val before = controller.runtimeStatusSnapshot(true)
+
+            // markServiceStarted has assigned the generation, but setRunning
+            // has not yet reset the old status counters.
+            ReflectionHelpers.setField(controller, "activeRuntimeGeneration", 8L)
+            val during = controller.runtimeStatusSnapshot(true)
+            assertEquals(7L, before["runtimeGeneration"])
+            assertEquals(1234L, before["downlinkTotal"])
+            assertEquals(true, before["trafficAvailable"])
+            assertEquals(8L, during["runtimeGeneration"])
+            assertEquals(0L, during["downlinkTotal"])
+            assertEquals(false, during["trafficAvailable"])
+        } finally {
+            ReflectionHelpers.setField(controller, "activeRuntimeGeneration", 0L)
+            controller.setRunning(false)
+        }
+    }
+
+    @Test
     fun `stop invalidates handover recovery before queued native shutdown`() {
         withBlockedBox { _, box, _, _ ->
             val gate = ReflectionHelpers.getField<NetworkHandoverProbeGate>(box, "networkHandoverProbeGate")
