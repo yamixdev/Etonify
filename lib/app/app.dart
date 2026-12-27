@@ -19,6 +19,7 @@ import 'package:meow_client/app/async_write_queue.dart';
 import 'package:meow_client/app/automatic_url_test_policy.dart';
 import 'package:meow_client/app/coordinators/app_traffic_monitor.dart';
 import 'package:meow_client/app/coordinators/deep_link_import_coordinator.dart';
+import 'package:meow_client/app/coordinators/latest_ping_queue.dart';
 import 'package:meow_client/app/coordinators/proxy_location_coordinator.dart';
 import 'package:meow_client/app/group_url_test_scheduler.dart';
 import 'package:meow_client/app/latency_coordinator.dart';
@@ -129,15 +130,6 @@ import 'package:meow_client/theme/app_theme.dart';
 import 'package:meow_client/widgets/app_loading_indicator.dart';
 import 'package:meow_client/widgets/country_flag_badge.dart';
 import 'package:meow_client/widgets/floating_navigation_insets.dart';
-
-typedef _PendingLatestPing = ({
-  String profileId,
-  Object profileToken,
-  String tag,
-  String outboundKey,
-  int ping,
-  int retries,
-});
 
 class MeowClient extends ConsumerStatefulWidget {
   const MeowClient({super.key, this.store});
@@ -10114,14 +10106,13 @@ class _MeowClientState extends ConsumerState<MeowClient>
       if (outbound != null &&
           profileId != null &&
           (outbound.info.latestPing != result.delay ||
-              _dirtyLatestPings.containsKey('$profileId\n${result.tag}'))) {
-        _dirtyLatestPings['$profileId\n${result.tag}'] = (
+              _dirtyLatestPings.contains(profileId, result.tag))) {
+        _dirtyLatestPings.add(
           profileId: profileId,
           profileToken: SubscriptionStore.latestPingWriteToken(profileId),
           tag: result.tag,
           outboundKey: SubscriptionStore.outboundIdentityKey(outbound.config),
           ping: result.delay,
-          retries: 0,
         );
         _schedulePersistLatestPings();
       }
@@ -10129,7 +10120,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
   }
 
   Timer? _persistLatestPingsDebounceTimer;
-  final Map<String, _PendingLatestPing> _dirtyLatestPings = {};
+  final _dirtyLatestPings = LatestPingQueue();
 
   void _schedulePersistLatestPings() {
     _persistLatestPingsDebounceTimer?.cancel();
@@ -10142,70 +10133,55 @@ class _MeowClientState extends ConsumerState<MeowClient>
   void _flushPendingLatestPings({bool updateCatalog = true}) {
     _persistLatestPingsDebounceTimer?.cancel();
     _persistLatestPingsDebounceTimer = null;
-    if (_dirtyLatestPings.isEmpty) return;
-    final pending = Map.of(_dirtyLatestPings);
-    _dirtyLatestPings.clear();
-    final byProfile = <String, List<_PendingLatestPing>>{};
-    for (final entry in pending.values) {
-      if (!SubscriptionStore.isCurrentLatestPingWriteToken(
-        entry.profileId,
-        entry.profileToken,
-      )) {
-        continue;
-      }
-      byProfile.putIfAbsent(entry.profileId, () => []).add(entry);
-    }
+    final byProfile = _dirtyLatestPings.drain(
+      SubscriptionStore.isCurrentLatestPingWriteToken,
+    );
     for (final batch in byProfile.entries) {
       _proxyChainTargetSourceCache.remove(batch.key);
+      // The catalog and the serialized store validate the same measurements.
+      // Materialize their inputs once; neither consumer mutates the maps.
+      final pings = <String, int>{};
+      final endpoints = <String, String>{};
+      for (final entry in batch.value) {
+        pings[entry.tag] = entry.ping;
+        endpoints[entry.tag] = entry.outboundKey;
+      }
       if (updateCatalog) {
         ref
             .read(subscriptionCatalogProvider.notifier)
             .updateLatestPings(
               batch.key,
-              {for (final entry in batch.value) entry.tag: entry.ping},
-              expectedOutboundKeys: {
-                for (final entry in batch.value) entry.tag: entry.outboundKey,
-              },
+              pings,
+              expectedOutboundKeys: endpoints,
             );
       }
-      unawaited(_persistLatestPingBatch(batch.key, batch.value));
+      unawaited(
+        _persistLatestPingBatch(batch.key, batch.value, pings, endpoints),
+      );
     }
   }
 
   Future<void> _persistLatestPingBatch(
     String profileId,
-    List<_PendingLatestPing> entries,
+    List<PendingLatestPing> entries,
+    Map<String, int> pings,
+    Map<String, String> endpoints,
   ) async {
     try {
       await SubscriptionStore.saveLatestPingsInBackground(
         profileId,
-        {for (final entry in entries) entry.tag: entry.ping},
+        pings,
         expectedProfileToken: entries.first.profileToken,
-        expectedOutboundKeys: {
-          for (final entry in entries) entry.tag: entry.outboundKey,
-        },
+        expectedOutboundKeys: endpoints,
       );
+      _dirtyLatestPings.complete(entries);
       _proxyChainTargetSourceCache.remove(profileId);
     } catch (error, stackTrace) {
       AppLogStore.warning(
         'latency',
         'failed to persist URLTest latency for profile=$profileId: $error\n$stackTrace',
       );
-      var shouldRetry = false;
-      for (final entry in entries) {
-        final key = '$profileId\n${entry.tag}';
-        if (_dirtyLatestPings.containsKey(key)) continue;
-        final retries = entry.retries + 1;
-        _dirtyLatestPings[key] = (
-          profileId: profileId,
-          profileToken: entry.profileToken,
-          tag: entry.tag,
-          outboundKey: entry.outboundKey,
-          ping: entry.ping,
-          retries: retries,
-        );
-        shouldRetry = shouldRetry || retries <= 3;
-      }
+      final shouldRetry = _dirtyLatestPings.retry(entries);
       if (shouldRetry && mounted) {
         // Three automatic retries, then retain the dirty values for the next
         // result or lifecycle flush instead of spinning on a broken store.
