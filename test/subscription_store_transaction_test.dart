@@ -2,12 +2,15 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'support/windows_storage_fixture.dart';
 import 'package:hive_ce/hive.dart';
 import 'package:hive_ce/src/backend/vm/storage_backend_vm.dart';
 import 'package:hive_ce/src/box/box_base_impl.dart';
 import 'package:meow_client/data/local/secure_hive_storage.dart';
+import 'package:meow_client/data/subscription/subscription_background_updates.dart';
 import 'package:meow_client/data/subscription/subscription_store.dart';
 import 'package:meow_client/models/subscription.dart';
 
@@ -175,6 +178,80 @@ void main() {
     await SubscriptionStore.save(_updated);
     expect((await SubscriptionStore.get(_original.id))!.rawContent, 'new');
   });
+
+  test(
+    'a one-time disk failure leaves a staged success available for retry',
+    () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      const channel = MethodChannel('meow_client/subscription_refresh');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final id = jsonEncode([_original.id, 'primary']);
+      final token = SubscriptionStore.backgroundSourceRevision(
+        SubscriptionStore.getMetadata(_original.id)!,
+        'primary',
+      );
+      var acknowledged = false;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        switch (call.method) {
+          case 'pending':
+            return jsonEncode(
+              acknowledged
+                  ? []
+                  : [
+                      {'id': id, 'token': token},
+                    ],
+            );
+          case 'read':
+            return [
+              jsonEncode({
+                'id': id,
+                'token': token,
+                'time': 1000,
+                'headers': <String, String>{},
+              }),
+              Uint8List.fromList(
+                utf8.encode(
+                  'vless://11111111-1111-4111-8111-111111111111@new.example:443?security=tls#New',
+                ),
+              ),
+            ];
+          case 'ack':
+            acknowledged = true;
+        }
+        return null;
+      });
+      final payload =
+          Hive.lazyBox<dynamic>('subscription_payloads_secure_v1')
+              as BoxBaseImpl<dynamic>;
+      // ignore: invalid_use_of_protected_member
+      final backend = payload.backend as StorageBackendVm;
+      final originalFile = backend.writeRaf;
+      final fault = _FailingFlushFile(originalFile, persistent: false);
+      backend.writeRaf = fault;
+      try {
+        expect(await SubscriptionBackgroundUpdates.applyPending(), isEmpty);
+        expect(fault.flushCalls, greaterThan(0));
+        expect(acknowledged, isFalse);
+        final old = (await SubscriptionStore.get(_original.id))!;
+        expect(old.outbounds.single.tag, 'old');
+        expect(old.effectiveSources.single.lastError, isNull);
+        final retried = await SubscriptionBackgroundUpdates.applyPending();
+        expect(retried.single.failure, isNull);
+        expect(acknowledged, isTrue);
+        expect(
+          (await SubscriptionStore.get(
+            _original.id,
+          ))!.outbounds.single.config['server'],
+          'new.example',
+        );
+      } finally {
+        if (identical(backend.writeRaf, fault)) backend.writeRaf = originalFile;
+        messenger.setMockMethodCallHandler(channel, null);
+        debugDefaultTargetPlatformOverride = null;
+      }
+    },
+  );
 
   for (final persistent in [false, true]) {
     test(

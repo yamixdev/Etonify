@@ -7,6 +7,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.ByteArrayOutputStream
+import java.io.EOFException
+import java.io.IOException
 import java.util.Base64
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
@@ -57,9 +59,35 @@ class SubscriptionRefreshResultFormatTest {
         val bodyLengthOnDisk = body.size + 12 + 16
         val mixed = first.copyOfRange(0, first.size - bodyLengthOnDisk) +
             second.copyOfRange(second.size - bodyLengthOnDisk, second.size)
-        assertThrows(AEADBadTagException::class.java) {
+        val error = assertThrows(SubscriptionRefreshResultFormat.CorruptPayload::class.java) {
             SubscriptionRefreshResultFormat.read(mixed.inputStream(), key, includeBody = true)
         }
+        assertTrue(error.cause is AEADBadTagException)
+    }
+
+    @Test fun `truncated body is distinguishable from unavailable storage or a wrong key`() {
+        val whole = write(record(), byteArrayOf(3, 5))
+        val truncated = whole.copyOf(whole.size - 1)
+        assertEquals(123L, SubscriptionRefreshResultFormat.read(
+            truncated.inputStream(), key, includeBody = false).metadata.getLong("time"))
+        val error = assertThrows(SubscriptionRefreshResultFormat.CorruptPayload::class.java) {
+            SubscriptionRefreshResultFormat.read(truncated.inputStream(), key, includeBody = true)
+        }
+        assertTrue(error.cause is EOFException)
+        assertThrows(AEADBadTagException::class.java) {
+            val wrongKey = SecretKeySpec(ByteArray(32), "AES")
+            SubscriptionRefreshResultFormat.read(whole.inputStream(), wrongKey, includeBody = true)
+        }
+        val busy = IOException("storage unavailable")
+        val failingInput = object : java.io.FilterInputStream(whole.inputStream()) {
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                if (available() <= 30) throw busy
+                return super.read(b, off, len)
+            }
+        }
+        assertSame(busy, assertThrows(IOException::class.java) {
+            SubscriptionRefreshResultFormat.read(failingInput, key, includeBody = true)
+        })
     }
 
     @Test fun `failure without an earlier success stores no payload`() {
@@ -67,6 +95,14 @@ class SubscriptionRefreshResultFormatTest {
         val decoded = SubscriptionRefreshResultFormat.read(bytes.inputStream(), key, includeBody = true)
         assertEquals("offline", decoded.metadata.getString("failure"))
         assertNull(decoded.body)
+    }
+
+    @Test fun `a malformed metadata record cannot break the pending list or defer refetch`() {
+        fun valid(value: JSONObject) = SubscriptionRefreshResultFormat.Result(value).metadataFor("fixture")
+        assertNotNull(valid(record()))
+        assertNull(valid(record().put("id", "other")))
+        assertNull(valid(record().apply { remove("token") }))
+        assertNull(valid(record().put("time", "invalid")))
     }
 
     private fun record() = JSONObject().put("id", "fixture").put("token", "t").put("time", 123L)

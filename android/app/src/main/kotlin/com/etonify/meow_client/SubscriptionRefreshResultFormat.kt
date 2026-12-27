@@ -3,9 +3,12 @@ package com.etonify.meow_client
 import org.json.JSONObject
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.io.EOFException
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.Base64
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
@@ -18,7 +21,16 @@ internal object SubscriptionRefreshResultFormat {
     private const val TAG_BYTES = 16
     private val magic = "ETONSRF1".toByteArray(Charsets.US_ASCII)
 
-    data class Result(val metadata: JSONObject, val body: ByteArray? = null)
+    data class Result(val metadata: JSONObject, val body: ByteArray? = null) {
+        fun metadataFor(id: String): JSONObject? = metadata.takeIf {
+            val time = it.opt("time")
+            it.opt("id") == id && it.opt("token") is String && (time is Long || time is Int)
+        }
+    }
+
+    // Only classify a bad *body* after its header was successfully authenticated.
+    // A missing/unavailable keystore or transient I/O error is not corruption.
+    class CorruptPayload(cause: Exception) : IOException("Invalid staged subscription body", cause)
 
     class Encoded(private val metadata: ByteArray, private val body: ByteArray?) {
         val size: Long
@@ -64,7 +76,11 @@ internal object SubscriptionRefreshResultFormat {
             val metadata = JSONObject(decrypt(key, iv).doFinal(stream.readBytes()).toString(Charsets.UTF_8))
             val success = metadata.optJSONObject("pendingSuccess") ?: metadata
             val body = success.remove("body") as? String
-            return Result(metadata, if (includeBody && body != null) Base64.getDecoder().decode(body) else null)
+            val decoded = if (includeBody && body != null) {
+                try { Base64.getDecoder().decode(body) }
+                catch (error: IllegalArgumentException) { throw CorruptPayload(error) }
+            } else null
+            return Result(metadata, decoded)
         }
         val headerLength = stream.readInt()
         require(headerLength in TAG_BYTES..(MAX_METADATA + TAG_BYTES))
@@ -74,9 +90,15 @@ internal object SubscriptionRefreshResultFormat {
         val length = (metadata.remove("_bodyLength") as Number).toInt()
         require(length in -1..MAX_BODY)
         if (!includeBody || length < 0) return Result(metadata)
-        val bodyCipher = decrypt(key, stream.readExactly(IV_BYTES))
-        bodyCipher.updateAAD(headerIv)
-        val body = bodyCipher.doFinal(stream.readExactly(length + TAG_BYTES))
+        val body = try {
+            val bodyCipher = decrypt(key, stream.readExactly(IV_BYTES))
+            bodyCipher.updateAAD(headerIv)
+            bodyCipher.doFinal(stream.readExactly(length + TAG_BYTES))
+        } catch (error: EOFException) {
+            throw CorruptPayload(error)
+        } catch (error: AEADBadTagException) {
+            throw CorruptPayload(error)
+        }
         return Result(metadata, body)
     }
 

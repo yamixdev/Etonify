@@ -99,6 +99,18 @@ object SubscriptionRefreshJobs {
         }
     }
 
+    @Synchronized private fun readStagedBody(context: Context, name: String): SubscriptionRefreshResultFormat.Result? =
+        try {
+            readResult(context, name, includeBody = true)
+        } catch (_: SubscriptionRefreshResultFormat.CorruptPayload) {
+            // Still under the same lock as replacement and acknowledgement: a
+            // newer valid result cannot be deleted between read and discard.
+            AtomicFile(file(context, name)).delete()
+            android.util.Log.w("SubscriptionRefresh", "Discarding unreadable staged body for a fresh download")
+            requestSchedule(context)
+            null
+        }
+
     private fun writeResult(context: Context, name: String, data: SubscriptionRefreshResultFormat.Encoded) {
         val target = AtomicFile(file(context, name))
         val output = target.startWrite()
@@ -111,8 +123,8 @@ object SubscriptionRefreshJobs {
         }
     }
 
-    private fun previousAttempt(context: Context, name: String): JSONObject? =
-        runCatching { readResult(context, name)?.metadata }
+    private fun previousAttempt(context: Context, id: String, name: String = resultName(id)): JSONObject? =
+        runCatching { readResult(context, name)?.metadataFor(id) }
             .onFailure { android.util.Log.w("SubscriptionRefresh", "Unreadable staged metadata", it) }
             .getOrNull()
 
@@ -158,8 +170,7 @@ object SubscriptionRefreshJobs {
     ) {
         val scheduler = context.getSystemService(JobScheduler::class.java)
         val dueAt = profiles.minOfOrNull { profile ->
-            val name = resultName(profile.getString("id"))
-            SubscriptionRefreshSchedule.nextDueAt(profile, previousAttempt(context, name))
+            SubscriptionRefreshSchedule.nextDueAt(profile, previousAttempt(context, profile.getString("id")))
         }
         if (dueAt == null) {
             scheduler.cancel(JOB_ID)
@@ -193,11 +204,11 @@ object SubscriptionRefreshJobs {
                     when (call.method) {
                         "configure" -> { configure(context, JSONObject(call.arguments as String)); null }
                         "pending" -> JSONArray(plans(context).mapNotNull { p ->
-                            previousAttempt(context, resultName(p.getString("id")))
+                            previousAttempt(context, p.getString("id"))
                                 ?.takeUnless { it.optBoolean("acknowledged") }
                                 ?.let { r -> JSONObject().put("id", r.getString("id")).put("token", r.getString("token")) }
                         }).toString()
-                        "read" -> readResult(context, resultName(call.arguments as String), includeBody = true)
+                        "read" -> readStagedBody(context, resultName(call.arguments as String))
                             ?.takeUnless { it.metadata.optBoolean("acknowledged") }
                             ?.let { listOf(it.metadata.toString(), it.body) }
                         "ack" -> {
@@ -245,7 +256,7 @@ object SubscriptionRefreshJobs {
             val token = profile.getString("token")
             if (System.currentTimeMillis() < profile.getLong("dueAt")) continue
             val name = resultName(id)
-            val previous = previousAttempt(context, name)
+            val previous = previousAttempt(context, id, name)
             if (SubscriptionRefreshSchedule.nextDueAt(profile, previous) > System.currentTimeMillis()) continue
             val result = JSONObject().put("id", id).put("token", token)
                 .put("time", System.currentTimeMillis())
@@ -279,13 +290,19 @@ object SubscriptionRefreshJobs {
                 if (currentProfile != null) {
                     if (result.has("failure")) {
                         // The old result may have been acknowledged during the download.
-                        val current = previousAttempt(context, name)
+                        val current = previousAttempt(context, id, name)
                         val failures = if (current != null && current.optString("token") == token)
                             current.optInt("failures", 0) else 0
                         result.put("failures", (failures + 1).coerceAtMost(4))
                         SubscriptionRefreshSchedule.retainPendingSuccess(result, current)
                         if (result.has("pendingSuccess")) {
-                            body = readResult(context, name, includeBody = true)?.body
+                            body = try {
+                                readStagedBody(context, name)?.body
+                            } catch (_: Exception) {
+                                // Storage is temporarily unavailable. Preserve the staged
+                                // success for retry without abandoning subsequent sources.
+                                return@synchronized
+                            }
                             if (body == null) result.remove("pendingSuccess")
                         }
                     }

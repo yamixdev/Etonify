@@ -1,6 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:hive_ce/hive.dart';
+import 'package:meow_client/logging/app_log_store.dart';
 import 'package:meow_client/models/subscription.dart';
 import 'package:meow_client/data/subscription/subscription_fetcher.dart';
 import 'package:meow_client/data/subscription/subscription_store.dart';
@@ -80,99 +84,123 @@ class SubscriptionBackgroundUpdates {
             as List;
     final entries = <SubscriptionRefreshEntry>[];
     for (final item in pending) {
-      final id = item['id'] as String;
-      final target = _target(id);
-      final token = item['token'] as String;
-      final profile = SubscriptionStore.getMetadata(target.$1);
-      final source = profile?.effectiveSources
-          .where((s) => s.id == (target.$2 ?? 'primary'))
-          .firstOrNull;
-      if (profile == null ||
-          source == null ||
-          !source.enabled ||
-          (target.$2 == null
-                  ? SubscriptionStore.backgroundRevision(profile)
-                  : SubscriptionStore.backgroundSourceRevision(
-                      profile,
-                      source.id,
-                    )) !=
-              token) {
-        await _ack(id, token);
-        continue;
-      }
-      final staged = await _channel.invokeListMethod<Object?>('read', id);
-      if (staged == null) continue;
-      final result = jsonDecode(staged[0] as String) as Map;
-      if (result['token'] != token) continue;
-      final payload = result['pendingSuccess'] as Map? ?? result;
-      SubscriptionFailure? failure;
-      if (payload['failure'] != null) {
-        failure = SubscriptionFailure(
-          SubscriptionFailureKind.values.firstWhere(
-            (k) => k.name == payload['failure'],
-            orElse: () => SubscriptionFailureKind.unknown,
-          ),
-          httpStatus: payload['httpStatus'] as int?,
+      try {
+        await _applyOne(item as Map<Object?, Object?>, entries);
+      } catch (error) {
+        // A temporary platform/store failure must not discard this entry or
+        // block unrelated sources. Never log the payload or subscription URL.
+        AppLogStore.warning(
+          'subscription refresh',
+          'Could not process one staged result (${error.runtimeType})',
         );
-      } else {
-        try {
-          final bytes = staged[1] as Uint8List;
-          final headers = Map<String, String>.from(payload['headers'] as Map);
-          if (target.$2 == null) {
-            await SubscriptionStore.applyBackgroundDownload(
-              profile.id,
-              revision: token,
-              bytes: bytes,
-              headers: headers,
-            );
-          } else {
-            await SubscriptionStore.applyBackgroundSourceDownload(
-              profile.id,
-              source.id,
-              revision: token,
-              bytes: bytes,
-              headers: headers,
-            );
-          }
-        } catch (error) {
-          if (!_isCurrent(profile.id, target.$2, token)) {
-            await _ack(id, token);
-            continue;
-          }
-          failure = classifySubscriptionFailure(error);
-        }
       }
-      if (failure != null) {
-        try {
-          await SubscriptionStore.recordSourceFailure(
-            profile.id,
-            source.id,
-            failure,
-            expectedRevision: target.$2 == null
-                ? SubscriptionStore.backgroundSourceRevision(profile, source.id)
-                : token,
-          );
-        } catch (_) {
-          if (_isCurrent(profile.id, target.$2, token)) rethrow;
-          await _ack(id, token);
-          continue;
-        }
-      }
-      final entry = SubscriptionRefreshEntry(
-        id: profile.id,
-        sourceId: target.$2,
-        name: target.$2 == null
-            ? profile.name
-            : '${profile.name} · ${source.name}',
-        time: payload['time'] as int,
-        failure: failure,
-        background: true,
-      );
-      await SubscriptionRefreshReports.save([entry]);
-      entries.add(entry);
-      await _ack(id, token, attemptTime: result['time'] as int);
     }
     return entries;
+  }
+
+  static Future<void> _applyOne(
+    Map<Object?, Object?> item,
+    List<SubscriptionRefreshEntry> entries,
+  ) async {
+    final id = item['id'] as String;
+    final target = _target(id);
+    final token = item['token'] as String;
+    final profile = SubscriptionStore.getMetadata(target.$1);
+    final source = profile?.effectiveSources
+        .where((s) => s.id == (target.$2 ?? 'primary'))
+        .firstOrNull;
+    if (profile == null ||
+        source == null ||
+        !source.enabled ||
+        (target.$2 == null
+                ? SubscriptionStore.backgroundRevision(profile)
+                : SubscriptionStore.backgroundSourceRevision(
+                    profile,
+                    source.id,
+                  )) !=
+            token) {
+      await _ack(id, token);
+      return;
+    }
+    final staged = await _channel.invokeListMethod<Object?>('read', id);
+    if (staged == null) return;
+    final result = jsonDecode(staged[0] as String) as Map;
+    if (result['token'] != token) return;
+    final payload = result['pendingSuccess'] as Map? ?? result;
+    SubscriptionFailure? failure;
+    if (payload['failure'] != null) {
+      failure = SubscriptionFailure(
+        SubscriptionFailureKind.values.firstWhere(
+          (k) => k.name == payload['failure'],
+          orElse: () => SubscriptionFailureKind.unknown,
+        ),
+        httpStatus: payload['httpStatus'] as int?,
+      );
+    } else {
+      try {
+        final bytes = staged[1] as Uint8List;
+        final headers = Map<String, String>.from(payload['headers'] as Map);
+        if (target.$2 == null) {
+          await SubscriptionStore.applyBackgroundDownload(
+            profile.id,
+            revision: token,
+            bytes: bytes,
+            headers: headers,
+          );
+        } else {
+          await SubscriptionStore.applyBackgroundSourceDownload(
+            profile.id,
+            source.id,
+            revision: token,
+            bytes: bytes,
+            headers: headers,
+          );
+        }
+      } catch (error) {
+        // The download is already staged. A temporary local write/key failure
+        // must not be reported as a provider failure and acknowledged.
+        if (error is FileSystemException ||
+            error is HiveError ||
+            error is PlatformException ||
+            error is TimeoutException) {
+          rethrow;
+        }
+        if (!_isCurrent(profile.id, target.$2, token)) {
+          await _ack(id, token);
+          return;
+        }
+        failure = classifySubscriptionFailure(error);
+      }
+    }
+    if (failure != null) {
+      try {
+        await SubscriptionStore.recordSourceFailure(
+          profile.id,
+          source.id,
+          failure,
+          expectedRevision: target.$2 == null
+              ? SubscriptionStore.backgroundSourceRevision(profile, source.id)
+              : token,
+        );
+      } catch (_) {
+        if (_isCurrent(profile.id, target.$2, token)) rethrow;
+        await _ack(id, token);
+        return;
+      }
+    }
+    final entry = SubscriptionRefreshEntry(
+      id: profile.id,
+      sourceId: target.$2,
+      name: target.$2 == null
+          ? profile.name
+          : '${profile.name} · ${source.name}',
+      time: payload['time'] as int,
+      failure: failure,
+      background: true,
+    );
+    await SubscriptionRefreshReports.save([entry]);
+    entries.add(entry);
+    await _ack(id, token, attemptTime: result['time'] as int);
   }
 
   static bool _isCurrent(String profileId, String? sourceId, String token) {

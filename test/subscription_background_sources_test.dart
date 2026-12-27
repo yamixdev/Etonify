@@ -21,6 +21,7 @@ void main() {
   var results = <String, Map<String, dynamic>>{};
   var acknowledged = <String>[];
   int? acknowledgedAttemptTime;
+  final readErrors = <String, PlatformException>{};
   Future<void> Function()? beforeRead;
   setUpAll(() async {
     directory = await Directory.systemTemp.createTemp(
@@ -43,6 +44,7 @@ void main() {
     results = {};
     acknowledged = [];
     acknowledgedAttemptTime = null;
+    readErrors.clear();
     beforeRead = null;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
@@ -56,6 +58,8 @@ void main() {
               return jsonEncode(pending);
             case 'read':
               await beforeRead?.call();
+              final error = readErrors[call.arguments];
+              if (error != null) throw error;
               final result = results[call.arguments];
               if (result == null) return null;
               final metadata = Map<String, dynamic>.of(result);
@@ -146,6 +150,36 @@ void main() {
         profile('short-plan').copyWith(autoRefreshMinutes: 3),
       ]);
       expect(plans.map((plan) => plan['dueAt']), [901000, 902000]);
+    },
+  );
+
+  test(
+    'unreadable result cannot block another source or be acknowledged',
+    () async {
+      final p = profile('unreadable');
+      await SubscriptionStore.save(p);
+      await SubscriptionBackgroundUpdates.configure([
+        SubscriptionStore.getMetadata(p.id)!,
+      ]);
+      pending = [
+        for (final plan in plans) {'id': plan['id'], 'token': plan['token']},
+      ];
+      readErrors[plans.first['id'] as String] = PlatformException(
+        code: 'subscription_background_failed',
+      );
+      final next = plans.last;
+      results[next['id'] as String] = {
+        'token': next['token'],
+        'time': 10000,
+        'failure': 'offline',
+      };
+      final applied = await SubscriptionBackgroundUpdates.applyPending();
+      expect(applied.map((e) => e.sourceId), ['b']);
+      expect(acknowledged, [next['id']]);
+      expect(
+        (await SubscriptionStore.get(p.id))!.sources.first.lastError,
+        isNull,
+      );
     },
   );
 
