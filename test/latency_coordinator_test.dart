@@ -16,6 +16,91 @@ const _testPolicy = LatencyUiPolicy(
 );
 
 void main() {
+  for (final reversed in [false, true]) {
+    test(
+      '1000 grouped results settle only on the last distinct tag (reverse=$reversed)',
+      () async {
+        final tags = List.generate(1000, (i) => 'server-$i');
+        final order = reversed ? tags.reversed.toList() : tags;
+        final coordinator = _coordinator(
+          runTest: (_) async {},
+          expectedTags: () => tags,
+        );
+        addTearDown(coordinator.dispose);
+        final finished = coordinator.runFull(reason: 'manual');
+        final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+        bool record(String tag, int time) => coordinator.handleGroupEvent(
+          tag: tag,
+          timeSeconds: time,
+          available: true,
+        );
+        for (final tag in order.take(order.length - 1)) {
+          expect(record(tag, now), isTrue);
+        }
+        expect(record(order.first, now), isFalse);
+        expect(record(order.first, now + 1), isTrue);
+        expect(record('not-in-this-sweep', now), isFalse);
+        expect(coordinator.isRunning, isTrue);
+        expect(record(order.last, now), isTrue);
+        expect(coordinator.isRunning, isFalse);
+        expect(await finished, isTrue);
+      },
+    );
+  }
+
+  test(
+    'a rejected provisional native result is missing again in the group snapshot',
+    () async {
+      final coordinator = _coordinator(
+        runTest: (_) async {},
+        expectedTags: () => ['a', 'b'],
+        capabilities: _v3Capabilities,
+      );
+      addTearDown(coordinator.dispose);
+      final finished = coordinator.runFull(reason: 'manual');
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      expect(
+        coordinator.handleCoreResult(
+          tag: 'a',
+          sessionId: 7,
+          revision: 1,
+          available: true,
+        ),
+        isTrue,
+      );
+      expect(
+        coordinator.handleCoreSession(
+          sessionId: 8,
+          groupTag: 'select',
+          targetTag: '',
+          mode: 'manual',
+          state: 'running',
+          terminalReason: '',
+          available: 0,
+        ),
+        isTrue,
+      );
+      expect(
+        coordinator.handleGroupEvent(
+          tag: 'b',
+          timeSeconds: now,
+          available: false,
+        ),
+        isTrue,
+      );
+      expect(coordinator.isRunning, isTrue);
+      expect(
+        coordinator.handleGroupEvent(
+          tag: 'a',
+          timeSeconds: now,
+          available: true,
+        ),
+        isTrue,
+      );
+      expect(await finished, isTrue);
+    },
+  );
+
   test(
     'manual row checks run up to the configured limit and reuse taps',
     () async {

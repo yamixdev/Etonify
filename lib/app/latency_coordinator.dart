@@ -175,6 +175,9 @@ class LatencyCoordinator {
   String _targetTag = '';
   Map<String, int> _baselineEventTimes = const <String, int>{};
   Set<String> _sessionExpectedTags = const <String>{};
+  // Count expected tags, not arbitrary parallel checks that happen to finish
+  // during this sweep. Each result updates the count without scanning the set.
+  int _remainingExpected = 0;
   final Map<String, int> _acceptedEventTimes = <String, int>{};
   final Set<String> _successfulTags = <String>{};
   final Map<String, int> _acceptedResultRevisions = <String, int>{};
@@ -564,6 +567,14 @@ class LatencyCoordinator {
     }
   }
 
+  void _recordMeasurement(String tag, int timeOrRevision) {
+    if (!_acceptedEventTimes.containsKey(tag) &&
+        _sessionExpectedTags.contains(tag)) {
+      _remainingExpected--;
+    }
+    _acceptedEventTimes[tag] = timeOrRevision;
+  }
+
   /// Records one timestamped result from the command client's group stream.
   /// Cached snapshots from before this session and duplicate events are
   /// ignored, so they cannot keep the progress UI alive indefinitely.
@@ -611,7 +622,7 @@ class LatencyCoordinator {
         timeSeconds <= (_acceptedEventTimes[normalizedTag] ?? 0)) {
       return false;
     }
-    _acceptedEventTimes[normalizedTag] = timeSeconds;
+    _recordMeasurement(normalizedTag, timeSeconds);
     if (available) {
       _successfulTags.add(normalizedTag);
     } else {
@@ -620,8 +631,7 @@ class LatencyCoordinator {
     _phase = LatencySessionPhase.collectingEvents;
     _firstEventTimer?.cancel();
     _firstEventTimer = null;
-    if (_sessionExpectedTags.isNotEmpty &&
-        _sessionExpectedTags.every(_acceptedEventTimes.containsKey)) {
+    if (_sessionExpectedTags.isNotEmpty && _remainingExpected == 0) {
       _settleCurrent(
         success: _successfulTags.isNotEmpty,
         reason: 'all_expected_results',
@@ -705,7 +715,7 @@ class LatencyCoordinator {
       );
     }
     if (belongsToMainSession || (activeCheck != null && isRunning)) {
-      _acceptedEventTimes[normalizedTag] = revision;
+      _recordMeasurement(normalizedTag, revision);
     }
     if (belongsToMainSession) {
       if (available) {
@@ -762,7 +772,10 @@ class LatencyCoordinator {
       }
       if (_nativeSessionIdPinnedByResult && _nativeSessionId != sessionId) {
         for (final tag in _provisionalResultTags) {
-          _acceptedEventTimes.remove(tag);
+          if (_acceptedEventTimes.remove(tag) != null &&
+              _sessionExpectedTags.contains(tag)) {
+            _remainingExpected++;
+          }
           _successfulTags.remove(tag);
           _acceptedResultRevisions.remove(tag);
         }
@@ -818,6 +831,7 @@ class LatencyCoordinator {
     _targetTag = '';
     _baselineEventTimes = const <String, int>{};
     _sessionExpectedTags = const <String>{};
+    _remainingExpected = 0;
     _acceptedEventTimes.clear();
     _successfulTags.clear();
     _acceptedResultRevisions.clear();
@@ -999,6 +1013,7 @@ class LatencyCoordinator {
               .map((tag) => tag.trim())
               .where((tag) => tag.isNotEmpty)
               .toSet();
+    _remainingExpected = _sessionExpectedTags.length;
     _baselineEventTimes = _sessionExpectedTags.isEmpty
         ? Map<String, int>.from(baselineTimes)
         : {for (final tag in _sessionExpectedTags) tag: ?baselineTimes[tag]};
@@ -1194,7 +1209,7 @@ class LatencyCoordinator {
       final seconds = measuredAt[tag] ?? 0;
       if (seconds >= _sessionStartedAtSeconds &&
           seconds > (_baselineEventTimes[tag] ?? 0)) {
-        _acceptedEventTimes[tag] = seconds;
+        _recordMeasurement(tag, seconds);
       }
     }
   }
@@ -1226,6 +1241,7 @@ class LatencyCoordinator {
     _targetTag = '';
     _baselineEventTimes = const <String, int>{};
     _sessionExpectedTags = const <String>{};
+    _remainingExpected = 0;
     _acceptedEventTimes.clear();
     _successfulTags.clear();
     _provisionalResultTags.clear();
