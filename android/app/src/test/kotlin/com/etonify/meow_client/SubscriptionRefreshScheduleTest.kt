@@ -1,6 +1,7 @@
 package com.etonify.meow_client
 
 import org.json.JSONObject
+import org.json.JSONArray
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -16,6 +17,56 @@ class SubscriptionRefreshScheduleTest {
     @Test fun `successful download is checked again without opening app`() {
         val previous = JSONObject().put("token", "a").put("time", 100L)
         assertEquals(3_600_100L, SubscriptionRefreshSchedule.nextDueAt(plan, previous))
+    }
+
+    @Test fun `quota defers only the oversized replacement and preserves its staged data`() {
+        val large = JSONObject(plan.toString()).put("id", "large")
+        val small = JSONObject(plan.toString()).put("id", "small")
+        val mib = 1024L * 1024
+        val staged = mutableMapOf("large" to 2 * mib)
+        var savedPlan = 0
+        for ((item, bytes) in listOf(large to 7 * mib, small to 100 * 1024L)) {
+            val id = item.getString("id")
+            SubscriptionRefreshSchedule.stageWithinQuota(
+                item, 60 * mib, staged[id] ?: 0L, bytes, 500L,
+                savePlan = { savedPlan++ }, stage = { staged[id] = bytes },
+            )
+        }
+        assertEquals(2 * mib, staged["large"])
+        assertEquals(100 * 1024L, staged["small"])
+        assertEquals(1, savedPlan)
+        val deferred = SubscriptionRefreshSchedule.nextDueAt(large, null)
+        assertTrue(deferred > 500L)
+        assertEquals(100L, SubscriptionRefreshSchedule.nextDueAt(small, null))
+        val original = JSONArray().put(large)
+        fun nextPlan(token: String, now: Long): Long {
+            val fresh = JSONObject(plan.toString()).put("id", "large").put("token", token)
+            SubscriptionRefreshSchedule.inheritQuotaDelays(original, JSONArray().put(fresh), now)
+            return SubscriptionRefreshSchedule.nextDueAt(fresh, null)
+        }
+        assertEquals(deferred, nextPlan("a", 600L))
+        assertEquals(100L, nextPlan("b", 600L))
+        assertEquals(100L, nextPlan("a", deferred))
+    }
+
+    @Test fun `a replacement may exactly fill the staging budget`() {
+        val mib = 1024L * 1024
+        var saved = false
+        SubscriptionRefreshSchedule.stageWithinQuota(plan, 60 * mib, 2 * mib, 6 * mib, 500L,
+            savePlan = { fail("unexpected deferral") }, stage = { saved = true })
+        assertTrue(saved)
+    }
+
+    @Test fun `persisted quota deadline survives a fresh worker without a staged result`() {
+        val restored = JSONObject("""{"id":"large","token":"a","dueAt":100,"quotaRetryAt":3600500}""")
+        assertEquals(3600500L, SubscriptionRefreshSchedule.nextDueAt(restored, null))
+    }
+
+    @Test fun `an obsolete malformed deferral cannot prevent replacing the plan`() {
+        val old = JSONArray().put("broken").put(JSONObject().put("quotaRetryAt", 500L))
+        val fresh = JSONObject(plan.toString()).put("id", "active")
+        SubscriptionRefreshSchedule.inheritQuotaDelays(old, JSONArray().put(fresh), 200L)
+        assertEquals(100L, SubscriptionRefreshSchedule.nextDueAt(fresh, null))
     }
 
     @Test fun `failed download retries with bounded backoff`() {

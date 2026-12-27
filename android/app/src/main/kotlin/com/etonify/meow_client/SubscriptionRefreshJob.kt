@@ -18,6 +18,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileNotFoundException
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URL
@@ -122,6 +123,9 @@ object SubscriptionRefreshJobs {
 
     @Synchronized private fun configure(context: Context, value: JSONObject) {
         val saved = runCatching { read(context, "plan") }.getOrNull()
+        SubscriptionRefreshSchedule.inheritQuotaDelays(
+            saved?.optJSONArray("profiles"), value.getJSONArray("profiles"), System.currentTimeMillis(),
+        )
         if (saved?.toString() == value.toString()) {
             scheduleNext(context)
             return
@@ -268,10 +272,11 @@ object SubscriptionRefreshJobs {
                 // Keep a response that has already finished downloading when
                 // the app opens. The foreground can consume it by revision.
                 if (cancelled.get() || (foreground && body == null)) return
-                if (plans(context).any {
-                        it.optString("id") == id && it.optString("token") == token
-                    }
-                ) {
+                val currentPlan = read(context, "plan") ?: return@synchronized
+                val profiles = currentPlan.getJSONArray("profiles")
+                val currentProfile = (0 until profiles.length()).asSequence().map { profiles.getJSONObject(it) }
+                    .firstOrNull { it.optString("id") == id && it.optString("token") == token }
+                if (currentProfile != null) {
                     if (result.has("failure")) {
                         // The old result may have been acknowledged during the download.
                         val current = previousAttempt(context, name)
@@ -286,10 +291,19 @@ object SubscriptionRefreshJobs {
                     }
                     val encoded = SubscriptionRefreshResultFormat.encode(result, body)
                     val used = root(context).listFiles()?.sumOf { it.length() } ?: 0L
-                    if (used - file(context, name).length() + encoded.size > 64L * 1024 * 1024) return
-                    writeResult(context, name, encoded)
-                    Handler(Looper.getMainLooper()).post {
-                        channel?.invokeMethod("downloadReady", null)
+                    SubscriptionRefreshSchedule.stageWithinQuota(
+                        currentProfile, used, file(context, name).length(), encoded.size,
+                        System.currentTimeMillis(), savePlan = {
+                            try { write(context, "plan", currentPlan) }
+                            catch (error: IOException) {
+                                android.util.Log.w("SubscriptionRefresh", "Could not persist quota deferral", error)
+                            }
+                        },
+                    ) {
+                        writeResult(context, name, encoded)
+                        Handler(Looper.getMainLooper()).post {
+                            channel?.invokeMethod("downloadReady", null)
+                        }
                     }
                 }
             }
