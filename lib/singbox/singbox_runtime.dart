@@ -11,6 +11,13 @@ import 'package:meow_client/platform/windows/desktop_preferences.dart';
 import 'package:meow_client/platform/windows/windows_runtime_adapter.dart';
 import 'package:meow_client/platform/windows/method_channel_desktop_transport.dart';
 
+// BasicMessageChannel/Pigeon reports a missing handler differently from a
+// MethodChannel. Only explicitly optional operations use this fallback; a
+// missing required command must still be reported to its caller.
+bool _isUnavailableHost(Object error) =>
+    error is MissingPluginException ||
+    (error is PlatformException && error.code == 'channel-error');
+
 @visibleForTesting
 List<Map<String, dynamic>> normalizePigeonMapListForTest(Object? value) {
   return SingboxRuntime.instance._normalizeMapList(value);
@@ -93,6 +100,7 @@ class NetworkInterfaceSnapshot {
 class SingboxRuntime {
   SingboxRuntime._()
     : _windowsOverride = false,
+      _androidHostOverride = null,
       _windows = WindowsRuntimeAdapter(
         client: Platform.isWindows
             ? DesktopRuntimeClient(transport: MethodChannelDesktopTransport())
@@ -104,11 +112,26 @@ class SingboxRuntime {
     required DesktopRuntimeClient client,
     required DesktopModePreferences Function() modes,
   }) : _windowsOverride = true,
+       _androidHostOverride = null,
        _windows = WindowsRuntimeAdapter(client: client, modes: modes);
 
+  // Exercise the real Android facade against a mock BinaryMessenger on the
+  // Flutter test host, without requiring an Android device or a second API.
+  @visibleForTesting
+  SingboxRuntime.androidForTesting(pigeon.SingboxHostApi hostApi)
+    : _windowsOverride = false,
+      _androidHostOverride = hostApi,
+      _windows = WindowsRuntimeAdapter(
+        client: DesktopRuntimeClient.unavailable(),
+        modes: () => DesktopModePreferences.defaults,
+      );
+
   final bool _windowsOverride;
+  final pigeon.SingboxHostApi? _androidHostOverride;
   WindowsRuntimeAdapter _windows;
-  bool get _isWindows => _windowsOverride || Platform.isWindows;
+  bool get _isWindows =>
+      _androidHostOverride == null && (_windowsOverride || Platform.isWindows);
+  bool get _isAndroid => _androidHostOverride != null || Platform.isAndroid;
   DesktopRuntimeClient get windowsClient => _windows.client;
   bool _eventsAccessed = false;
   void bindWindowsRuntime({
@@ -133,7 +156,8 @@ class SingboxRuntime {
 
   static final SingboxRuntime instance = SingboxRuntime._();
 
-  static final pigeon.SingboxHostApi _hostApi = pigeon.SingboxHostApi();
+  static final pigeon.SingboxHostApi _defaultHostApi = pigeon.SingboxHostApi();
+  pigeon.SingboxHostApi get _hostApi => _androidHostOverride ?? _defaultHostApi;
   static const EventChannel _events = EventChannel(
     'meow_client/singbox_events',
   );
@@ -186,7 +210,7 @@ class SingboxRuntime {
       }
       return true;
     }
-    if (!Platform.isAndroid) {
+    if (!_isAndroid) {
       return !requiresVpn;
     }
     return _hostApi.prepareVpn(requiresVpn);
@@ -197,7 +221,7 @@ class SingboxRuntime {
       return !_windows.modes.tunEnabled ||
           (await _windows.client.snapshot()).capabilities.tun;
     }
-    if (!Platform.isAndroid) {
+    if (!_isAndroid) {
       return true;
     }
     final value = _normalizeMap(await _hostApi.vpnPermissionStatus());
@@ -210,7 +234,7 @@ class SingboxRuntime {
     int? expectedExternalStopRevision,
   }) {
     if (_isWindows) return _windowsVoid('start', {'config': config});
-    if (!Platform.isAndroid) {
+    if (!_isAndroid) {
       return Future<void>.value();
     }
     return _hostApi.start(config, useVpn, expectedExternalStopRevision);
@@ -221,7 +245,7 @@ class SingboxRuntime {
     int? expectedExternalStopRevision,
   }) {
     if (_isWindows) return _windowsVoid('startPrepared', {});
-    if (!Platform.isAndroid) {
+    if (!_isAndroid) {
       return Future<void>.value();
     }
     return _hostApi.startPrepared(useVpn, expectedExternalStopRevision);
@@ -229,13 +253,13 @@ class SingboxRuntime {
 
   Future<void> startProbe(String config) {
     if (_isWindows) return _windowsVoid('startProbe', {'config': config});
-    if (!Platform.isAndroid) return Future<void>.value();
+    if (!_isAndroid) return Future<void>.value();
     return _hostApi.startProbe(config);
   }
 
   Future<void> stopProbe() {
     if (_isWindows) return _windowsVoid('stopProbe', {});
-    if (!Platform.isAndroid) return Future<void>.value();
+    if (!_isAndroid) return Future<void>.value();
     return _hostApi.stopProbe();
   }
 
@@ -251,7 +275,7 @@ class SingboxRuntime {
         'restartCore': restartCore,
       });
     }
-    if (!Platform.isAndroid) {
+    if (!_isAndroid) {
       return Future<void>.value();
     }
     return _hostApi.applyConfig(
@@ -270,7 +294,7 @@ class SingboxRuntime {
     if (_isWindows) {
       return _windowsVoid('applyPreparedConfig', {'restartCore': restartCore});
     }
-    if (!Platform.isAndroid) {
+    if (!_isAndroid) {
       return Future<void>.value();
     }
     return _hostApi.applyPreparedConfig(
@@ -284,20 +308,21 @@ class SingboxRuntime {
     if (_isWindows) {
       return (await _windows.invoke('getConfigPath', {}))['path'] as String?;
     }
-    if (!Platform.isAndroid) {
+    if (!_isAndroid) {
       return null;
     }
     try {
       final value = await _hostApi.getConfigPath();
       final normalized = value.trim();
       return normalized.isEmpty ? null : normalized;
-    } on MissingPluginException {
+    } on Object catch (error) {
+      if (!_isUnavailableHost(error)) rethrow;
       return null;
     }
   }
 
   Future<RuntimeFlags> getRuntimeFlags() async {
-    if (!Platform.isAndroid) {
+    if (!_isAndroid) {
       return const RuntimeFlags();
     }
     try {
@@ -321,7 +346,7 @@ class SingboxRuntime {
     int? networkHeartbeatIntervalSeconds,
     bool? memoryLimitEnabled,
   }) async {
-    if (!Platform.isAndroid) {
+    if (!_isAndroid) {
       return;
     }
     try {
@@ -340,25 +365,26 @@ class SingboxRuntime {
 
   Future<void> reload() {
     if (_isWindows) return _windowsVoid('reload', {});
-    if (!Platform.isAndroid) {
+    if (!_isAndroid) {
       return Future<void>.value();
     }
     return _hostApi.reload();
   }
 
   Future<void> setRuntimeUiForeground(bool foreground) async {
-    if (!Platform.isAndroid) {
+    if (!_isAndroid) {
       return;
     }
     try {
       await _hostApi.setRuntimeUiForeground(foreground);
-    } on MissingPluginException {
+    } on Object catch (error) {
+      if (!_isUnavailableHost(error)) rethrow;
       // Keep non-Android and incomplete development hosts non-fatal.
     }
   }
 
   Future<bool> ensureNotificationPermission() async {
-    if (!Platform.isAndroid) {
+    if (!_isAndroid) {
       return true;
     }
     try {
@@ -389,7 +415,7 @@ class SingboxRuntime {
     required String refreshLabel,
     required String stopLabel,
   }) async {
-    if (!Platform.isAndroid) {
+    if (!_isAndroid) {
       return;
     }
     final normalizedTrafficDisplayMode = switch (trafficDisplayMode) {
@@ -422,14 +448,15 @@ class SingboxRuntime {
           stopLabel: stopLabel,
         ),
       );
-    } on MissingPluginException {
+    } on Object catch (error) {
+      if (!_isUnavailableHost(error)) rethrow;
       // Keep non-Android and incomplete development hosts non-fatal.
     }
   }
 
   Future<void> stop({String reason = 'unspecified'}) {
     if (_isWindows) return _windowsVoid('stop', {'reason': reason});
-    if (!Platform.isAndroid) {
+    if (!_isAndroid) {
       return Future<void>.value();
     }
     return _hostApi.stop(reason);
@@ -445,7 +472,7 @@ class SingboxRuntime {
         'outboundTag': outboundTag,
       });
     }
-    if (!Platform.isAndroid) {
+    if (!_isAndroid) {
       return Future<void>.value();
     }
     return _hostApi.selectOutbound(groupTag, outboundTag);
@@ -455,7 +482,7 @@ class SingboxRuntime {
     required List<String> tags,
     required int runtimeGeneration,
   }) {
-    if (!Platform.isAndroid || _isWindows) {
+    if (!_isAndroid || _isWindows) {
       return Future.error(
         UnsupportedError('Live server exclusions require Android'),
       );
@@ -497,7 +524,7 @@ class SingboxRuntime {
         'startupLeaseToken': startupLeaseToken,
       });
     }
-    if (!Platform.isAndroid) {
+    if (!_isAndroid) {
       return Future<void>.value();
     }
     return _hostApi.urlTest(
@@ -530,7 +557,7 @@ class SingboxRuntime {
         'targetOutboundTag': targetOutboundTag,
       });
     }
-    if (!Platform.isAndroid) {
+    if (!_isAndroid) {
       return Future<void>.value();
     }
     return _hostApi.cancelUrlTest(groupTag, targetOutboundTag);
@@ -546,7 +573,7 @@ class SingboxRuntime {
         'coveredTags': coveredTags,
       });
     }
-    if (!Platform.isAndroid) return const {};
+    if (!_isAndroid) return const {};
     try {
       return _normalizeMap(
         await _hostApi.prepareStartupUrlTest(runtimeGeneration, coveredTags),
@@ -558,7 +585,7 @@ class SingboxRuntime {
 
   Future<Map<String, dynamic>> status() async {
     if (_isWindows) return _windows.invoke('status', {});
-    if (!Platform.isAndroid) {
+    if (!_isAndroid) {
       return const {};
     }
     try {
@@ -570,7 +597,7 @@ class SingboxRuntime {
 
   Future<Map<String, dynamic>> querySelectedOutbounds() async {
     if (_isWindows) return const {};
-    if (!Platform.isAndroid) return const {};
+    if (!_isAndroid) return const {};
     return _normalizeMap(await _hostApi.querySelectedOutbounds());
   }
 
@@ -582,7 +609,7 @@ class SingboxRuntime {
         'outboundTag': outboundTag.trim(),
       });
     }
-    if (!Platform.isAndroid) {
+    if (!_isAndroid) {
       return const {};
     }
     final normalizedTag = outboundTag.trim();
@@ -593,7 +620,8 @@ class SingboxRuntime {
       return _normalizeMap(
         await _hostApi.lookupOutboundExternalInfo(normalizedTag),
       );
-    } on MissingPluginException {
+    } on Object catch (error) {
+      if (!_isUnavailableHost(error)) rethrow;
       return const {};
     }
   }
@@ -614,7 +642,7 @@ class SingboxRuntime {
         'timeoutMillis': timeout.inMilliseconds,
       });
     }
-    if (!Platform.isAndroid) {
+    if (!_isAndroid) {
       throw UnsupportedError(
         'Outbound HTTP fetch is only available on Android.',
       );
@@ -653,7 +681,7 @@ class SingboxRuntime {
         updatedAtMillis: (value['updatedAtMillis'] as num?)?.toInt() ?? 0,
       );
     }
-    if (!Platform.isAndroid) {
+    if (!_isAndroid) {
       return NetworkInterfaceSnapshot.unavailable;
     }
     try {
@@ -682,18 +710,19 @@ class SingboxRuntime {
   }) => _hostApi.exportLogs(content, suggestedName);
 
   Future<bool> canInstallApks() async {
-    if (!Platform.isAndroid) {
+    if (!_isAndroid) {
       return false;
     }
     try {
       return await _hostApi.canInstallApks();
-    } on MissingPluginException {
+    } on Object catch (error) {
+      if (!_isUnavailableHost(error)) rethrow;
       return false;
     }
   }
 
   Future<void> openApkInstallSettings() async {
-    if (!Platform.isAndroid) {
+    if (!_isAndroid) {
       return;
     }
     try {
@@ -704,7 +733,7 @@ class SingboxRuntime {
   }
 
   Future<void> installDownloadedApk() async {
-    if (!Platform.isAndroid) {
+    if (!_isAndroid) {
       return;
     }
     // Native code deliberately selects the sole APK from private files/updates.
@@ -713,7 +742,7 @@ class SingboxRuntime {
   }
 
   Future<Map<String, dynamic>> inspectDownloadedApk(String path) async {
-    if (!Platform.isAndroid) {
+    if (!_isAndroid) {
       return const <String, dynamic>{'valid': true};
     }
     final normalizedPath = path.trim();
@@ -741,7 +770,7 @@ class SingboxRuntime {
     required int maxBytes,
     required Duration timeout,
   }) async {
-    if (!Platform.isAndroid) {
+    if (!_isAndroid) {
       throw UnsupportedError(
         'Underlying-network HTTP is only available on Android.',
       );
@@ -780,7 +809,7 @@ class SingboxRuntime {
     required Duration responseStartTimeout,
     required Duration idleTimeout,
   }) async {
-    if (!Platform.isAndroid) {
+    if (!_isAndroid) {
       throw UnsupportedError(
         'Underlying-network downloads are only available on Android.',
       );
@@ -828,7 +857,7 @@ class SingboxRuntime {
     required String host,
     Duration timeout = const Duration(seconds: 3),
   }) async {
-    if (!Platform.isAndroid) {
+    if (!_isAndroid) {
       throw UnsupportedError(
         'Underlying-network DNS is only available on Android.',
       );
@@ -849,7 +878,7 @@ class SingboxRuntime {
   }
 
   Future<String> getAndroidId() async {
-    if (!Platform.isAndroid) {
+    if (!_isAndroid) {
       return '';
     }
     try {
@@ -860,7 +889,7 @@ class SingboxRuntime {
   }
 
   Future<Map<String, dynamic>> getSubscriptionRequestDeviceInfo() async {
-    if (!Platform.isAndroid) {
+    if (!_isAndroid) {
       return const {};
     }
     try {
@@ -871,18 +900,19 @@ class SingboxRuntime {
   }
 
   Future<Map<String, dynamic>> getPlatformDeviceInfo() async {
-    if (!Platform.isAndroid) {
+    if (!_isAndroid) {
       return const {};
     }
     try {
       return _normalizeMap(await _hostApi.getPlatformDeviceInfo());
-    } on MissingPluginException {
+    } on Object catch (error) {
+      if (!_isUnavailableHost(error)) rethrow;
       return const {};
     }
   }
 
   Future<AppVersionInfo> getAppVersionInfo() async {
-    if (!Platform.isAndroid) {
+    if (!_isAndroid) {
       return const AppVersionInfo(
         packageName: '',
         versionName: '0.2.3',
@@ -907,14 +937,15 @@ class SingboxRuntime {
 
   Future<String?> getCoreVersion() async {
     if (_isWindows) return (await _windows.client.snapshot()).coreVersion;
-    if (!Platform.isAndroid) {
+    if (!_isAndroid) {
       return null;
     }
     try {
       final value = await _hostApi.getCoreVersion();
       final normalized = value.trim();
       return normalized.isEmpty ? null : normalized;
-    } on MissingPluginException {
+    } on Object catch (error) {
+      if (!_isUnavailableHost(error)) rethrow;
       return null;
     }
   }
@@ -928,7 +959,7 @@ class SingboxRuntime {
         return LibboxCapabilities.incompatible;
       }
     }
-    if (!Platform.isAndroid) {
+    if (!_isAndroid) {
       return LibboxCapabilities.bundledLegacy;
     }
     try {
@@ -947,25 +978,26 @@ class SingboxRuntime {
 
   Future<void> checkConfig(String config) {
     if (_isWindows) return _windowsVoid('checkConfig', {'config': config});
-    if (!Platform.isAndroid) {
+    if (!_isAndroid) {
       return Future<void>.value();
     }
     return _hostApi.checkConfig(config);
   }
 
   Future<Map<String, dynamic>> getPerformanceSnapshot() async {
-    if (!Platform.isAndroid) {
+    if (!_isAndroid) {
       return const {};
     }
     try {
       return _normalizeMap(await _hostApi.getPerformanceSnapshot());
-    } on MissingPluginException {
+    } on Object catch (error) {
+      if (!_isUnavailableHost(error)) rethrow;
       return const {};
     }
   }
 
   Future<void> startRuntimeMeasurement({required int durationSeconds}) async {
-    if (!Platform.isAndroid) return;
+    if (!_isAndroid) return;
     final normalizedDuration = durationSeconds.clamp(15, 3600).toInt();
     try {
       await _hostApi.startRuntimeMeasurement(normalizedDuration);
@@ -975,7 +1007,7 @@ class SingboxRuntime {
   }
 
   Future<void> stopRuntimeMeasurement() async {
-    if (!Platform.isAndroid) return;
+    if (!_isAndroid) return;
     try {
       await _hostApi.stopRuntimeMeasurement();
     } on MissingPluginException {
@@ -984,26 +1016,28 @@ class SingboxRuntime {
   }
 
   Future<Map<String, dynamic>> getRuntimeMeasurement() async {
-    if (!Platform.isAndroid) return const {};
+    if (!_isAndroid) return const {};
     try {
       return _normalizeMap(await _hostApi.getRuntimeMeasurement());
-    } on MissingPluginException {
+    } on Object catch (error) {
+      if (!_isUnavailableHost(error)) rethrow;
       return const {};
     }
   }
 
   Future<String> getRuntimeMeasurementReport() async {
-    if (!Platform.isAndroid) return '';
+    if (!_isAndroid) return '';
     try {
       final value = await _hostApi.getRuntimeMeasurementReport();
       return value.trim();
-    } on MissingPluginException {
+    } on Object catch (error) {
+      if (!_isUnavailableHost(error)) rethrow;
       return '';
     }
   }
 
   Future<Map<String, dynamic>> getHappCrypt5Support() async {
-    if (!Platform.isAndroid) {
+    if (!_isAndroid) {
       return const {
         'supported': false,
         'detail': 'This platform is not supported.',
@@ -1011,7 +1045,8 @@ class SingboxRuntime {
     }
     try {
       return _normalizeMap(await _hostApi.getHappCrypt5Support());
-    } on MissingPluginException {
+    } on Object catch (error) {
+      if (!_isUnavailableHost(error)) rethrow;
       return const {
         'supported': false,
         'detail': 'Android bridge is unavailable.',
@@ -1020,7 +1055,7 @@ class SingboxRuntime {
   }
 
   Future<List<Map<String, dynamic>>> getInstalledApps() async {
-    if (!Platform.isAndroid) {
+    if (!_isAndroid) {
       return const <Map<String, dynamic>>[];
     }
     try {
@@ -1045,7 +1080,7 @@ class SingboxRuntime {
     String packageName, {
     int sizePx = 48,
   }) async {
-    if (!Platform.isAndroid || packageName.trim().isEmpty) {
+    if (!_isAndroid || packageName.trim().isEmpty) {
       return null;
     }
     try {
@@ -1061,13 +1096,14 @@ class SingboxRuntime {
   }
 
   Future<void> setQuickSettingsTileLabel(String? label) async {
-    if (!Platform.isAndroid) {
+    if (!_isAndroid) {
       return;
     }
     try {
       final normalizedLabel = label?.trim() ?? '';
       await _hostApi.setQuickSettingsTileLabel(normalizedLabel);
-    } on MissingPluginException {
+    } on Object catch (error) {
+      if (!_isUnavailableHost(error)) rethrow;
       // Ignore on builds without the Android platform bridge.
     }
   }
