@@ -1276,7 +1276,9 @@ class MeowBoxService(
             registerRuntimeReceiver()
             MeowDefaultNetworkMonitor.start()
             requestRuntimeRecovery("existing_runtime:$source")
-            showForeground("Connected", token)
+            // ACTION_START cleared the notification's runtime even though the
+            // unchanged config lets us keep the existing command server.
+            publishNetworkForeground(available = true, startToken = token)
             MeowApplication.writeServiceState(mode)
             MeowQuickSettingsTileService.requestRefresh(service)
             return

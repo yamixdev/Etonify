@@ -96,6 +96,20 @@ class ForegroundNotificationRecoveryTest {
         assertFalse(notification.requiresTrafficSamples())
     }
 
+    @Test fun `a repeated start resumes samples for the same runtime after it is ready`() {
+        fun total() = MeowForegroundNotification::class.java.getDeclaredField("uplinkTotal").let {
+            it.isAccessible = true
+            it.getLong(notification)
+        }
+        notification.buildForForeground("Starting")
+        notification.updateTraffic(10L, 20L, 100L, 200L, true, runtimeGeneration = 7L)
+        assertEquals(0L, total())
+        notification.buildForForeground("Connected")
+        notification.onRuntimeReady(7L, 3L, false)
+        notification.updateTraffic(10L, 20L, 110L, 220L, true, runtimeGeneration = 7L)
+        assertEquals(110L, total())
+    }
+
     @Test fun `stale runtime traffic never updates replacement notification totals`() {
         fun total(name: String): Long = MeowForegroundNotification::class.java.getDeclaredField(name).let {
             it.isAccessible = true
