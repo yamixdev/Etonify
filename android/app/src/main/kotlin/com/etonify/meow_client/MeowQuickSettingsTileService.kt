@@ -2,6 +2,7 @@ package com.etonify.meow_client
 
 import android.annotation.SuppressLint
 import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.Icon
@@ -23,8 +24,27 @@ import com.etonify.meow_client.singbox.MeowVpnService
 import com.etonify.meow_client.singbox.NetworkServerProfile
 import com.etonify.meow_client.singbox.RuntimeServiceModeResolver
 import com.etonify.meow_client.singbox.SingboxController
-import java.lang.ref.WeakReference
 import org.json.JSONObject
+
+// Active tiles get one publication per listening window. SystemUI can merge
+// a request with the binding it is already closing. Retry that change after
+// unbinding, unless a newer binding has already published the latest state.
+internal class QuickTileRefresh(private val requestListening: () -> Unit) {
+    private var pending = false
+
+    fun request() {
+        pending = true
+        requestListening()
+    }
+
+    fun onListening() {
+        pending = false
+    }
+
+    fun onStopped() {
+        if (pending) requestListening()
+    }
+}
 
 class MeowQuickSettingsTileService : TileService() {
     companion object {
@@ -32,12 +52,20 @@ class MeowQuickSettingsTileService : TileService() {
         private const val TILE_LABEL = "Etonify"
         private const val MAX_LABEL_LENGTH = 18
 
-        // A visible, non-active tile can receive more than one update per binding.
-        private var listening: WeakReference<MeowQuickSettingsTileService>? = null
+        private val refresh = QuickTileRefresh {
+            val app = MeowApplication.application
+            try {
+                TileService.requestListeningState(app, ComponentName(app, MeowQuickSettingsTileService::class.java))
+            } catch (error: RuntimeException) {
+                // SystemUI can reject a request during a user/profile switch.
+                Log.w("MeowQuickTile", "Tile refresh unavailable", error)
+            }
+        }
         private var queuedStart: Long? = null
+        private var stoppingGeneration: Long? = null
 
         fun requestRefresh(context: Context) {
-            Handler(context.mainLooper).post { listening?.get()?.updateTile() }
+            Handler(context.mainLooper).post { refresh.request() }
         }
 
         internal fun enqueueStart(context: Context, mode: String) {
@@ -82,17 +110,20 @@ class MeowQuickSettingsTileService : TileService() {
         }
     }
 
-    private var stoppingGeneration: Long? = null
+    override fun onTileAdded() {
+        super.onTileAdded()
+        requestRefresh(this)
+    }
 
     override fun onStartListening() {
         super.onStartListening()
-        listening = WeakReference(this)
+        refresh.onListening()
         updateTile()
     }
 
     override fun onStopListening() {
-        if (listening?.get() === this) listening = null
         super.onStopListening()
+        refresh.onStopped()
     }
 
     private fun startQueued(): Boolean =
@@ -108,7 +139,7 @@ class MeowQuickSettingsTileService : TileService() {
         if (activeMode != null || startQueued()) {
             if (SingboxController.running) stoppingGeneration = SingboxController.activeRuntimeGeneration
             stopRuntime()
-            updateTile()
+            requestRefresh(this)
             return
         }
 
@@ -229,6 +260,9 @@ class MeowQuickSettingsTileService : TileService() {
             starting -> getString(R.string.quick_tile_starting)
             active -> formatActiveLabel(readActiveTileLabel()) ?: TILE_LABEL
             else -> TILE_LABEL
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            tile.subtitle = getString(if (active) R.string.quick_tile_on else R.string.quick_tile_off)
         }
         tile.updateTile()
     }

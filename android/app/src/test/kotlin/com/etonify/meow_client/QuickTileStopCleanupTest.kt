@@ -40,15 +40,33 @@ class QuickTileStopCleanupTest {
     }
 
     @Test
-    fun visibleTileTracksConfirmedChangesAndRebinds() {
+    fun refreshRequestsSurviveDetachedTilesAndChangesDuringUnbind() {
+        var requests = 0
+        val refresh = QuickTileRefresh { requests++ }
+        refresh.request()
+        assertEquals(1, requests)
+        refresh.onListening()
+        refresh.request()
+        assertEquals(2, requests)
+        refresh.onStopped()
+        assertEquals(3, requests)
+        refresh.onListening()
+        refresh.onStopped()
+        assertEquals(3, requests)
+    }
+
+    @Test
+    fun activeTileTracksConfirmedChangesAcrossListeningWindows() {
         tile.onStartListening()
         val state = requireNotNull(tile.qsTile)
         assertEquals(Tile.STATE_INACTIVE, state.state)
         for (mode in listOf("vpn", "proxy", "probe", "vpn")) {
+            tile.onStopListening()
             ReflectionHelpers.setField(SingboxController, "serviceMode", mode)
             ReflectionHelpers.setField(SingboxController, "running", true)
             MeowQuickSettingsTileService.requestRefresh(tile)
             shadowOf(Looper.getMainLooper()).idle()
+            tile.onStartListening()
             assertEquals(if (mode == "probe") Tile.STATE_INACTIVE else Tile.STATE_ACTIVE, state.state)
         }
         tile.onStopListening()
@@ -62,12 +80,41 @@ class QuickTileStopCleanupTest {
     }
 
     @Test
+    @Config(sdk = [33])
+    fun stoppedTileClearsHighlightAndSubtitleAfterEachStopSource() {
+        for (source in listOf("notification", "client", "tile")) {
+            ReflectionHelpers.setField(SingboxController, "serviceMode", "vpn")
+            ReflectionHelpers.setField(SingboxController, "running", true)
+            tile.onStartListening()
+            val state = requireNotNull(tile.qsTile)
+            assertEquals(Tile.STATE_ACTIVE, state.state)
+            assertEquals(tile.getString(R.string.quick_tile_on), state.subtitle)
+            tile.onStopListening()
+            when (source) {
+                "notification" -> SingboxController.recordExternalStop("notification_stop")
+                "tile" -> tile.onClick()
+            }
+            // Both the client and the notification ultimately report the
+            // completed stop here. Rebind only after the runtime has stopped.
+            SingboxController.setRunning(false)
+            shadowOf(Looper.getMainLooper()).idle()
+            tile.onStartListening()
+            assertEquals(Tile.STATE_INACTIVE, state.state)
+            assertEquals(tile.getString(R.string.quick_tile_off), state.subtitle)
+            assertEquals("Etonify", state.label)
+            tile.onStopListening()
+        }
+    }
+
+    @Test
     fun secondTapCancelsQueuedStartBeforeAndroidDispatch() {
         MeowApplication.configFile.writeText("""{"inbounds":[{"type":"tun"}]}""")
         ShadowVpnService.setPrepareResult(null)
         tile.onStartListening()
         tile.onClick()
         shadowOf(Looper.getMainLooper()).idle()
+        tile.onStopListening()
+        tile.onStartListening()
         val queued = requireNotNull(shadowOf(MeowApplication.application).nextStartedService)
         assertEquals(MeowBoxService.ACTION_START, queued.action)
         val revision = queued.getLongExtra(MeowBoxService.EXTRA_EXPECTED_EXTERNAL_STOP_REVISION, -1)
@@ -77,6 +124,9 @@ class QuickTileStopCleanupTest {
         assertEquals(tile.getString(R.string.quick_tile_starting), state.label)
         tile.onClick()
         assertFalse(SingboxController.externalStopRevision == revision)
+        shadowOf(Looper.getMainLooper()).idle()
+        tile.onStopListening()
+        tile.onStartListening()
         assertEquals(Tile.STATE_INACTIVE, state.state)
         assertEquals("Etonify", state.label)
         assertNull(shadowOf(MeowApplication.application).nextStartedService)

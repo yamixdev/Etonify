@@ -19,6 +19,8 @@ class MeowApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         application = this
+        // Reconcile SystemUI's cached state after process death or an upgrade.
+        MeowQuickSettingsTileService.requestRefresh(this)
         runtimeFlagsPrefs.edit().remove(LEGACY_FLAG_PERFORMANCE_MODE).apply()
         installUncaughtExceptionLogger()
         val processName = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {

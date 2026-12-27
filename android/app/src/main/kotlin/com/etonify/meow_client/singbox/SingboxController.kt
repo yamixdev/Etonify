@@ -694,8 +694,7 @@ object SingboxController {
         error: String? = null,
         eventRuntimeGeneration: Long? = null,
     ) {
-        val (snapshot, modeChanged) = synchronized(this) {
-            val previousMode = serviceMode
+        val snapshot = synchronized(this) {
             val nextStatusGeneration = if (value) activeRuntimeGeneration else 0L
             statusEvents.invalidate()
             if (!value || nextStatusGeneration != statusRuntimeGeneration) {
@@ -713,13 +712,13 @@ object SingboxController {
             stateRevision.incrementAndGet()
             running = value
             serviceMode = if (value) mode else ""
-            runtimeStateSnapshot() to (previousMode != serviceMode)
+            runtimeStateSnapshot()
         }
         MeowDiagnostics.log(TAG, "setRunning value=$value mode=$serviceMode error=$error")
         emitCurrentState(error, eventRuntimeGeneration, snapshot)
-        if (modeChanged) {
-            MeowQuickSettingsTileService.requestRefresh(MeowApplication.application)
-        }
+        // A failed/cancelled start also needs to clear the pending tile, even
+        // when there was no confirmed mode change.
+        MeowQuickSettingsTileService.requestRefresh(MeowApplication.application)
         emitCurrentStatus()
         if (value) {
             // Keep the native stream alive with the foreground VPN service.
