@@ -38,6 +38,9 @@ import com.etonify.meow_client.singbox.MeowProbeService
 import com.etonify.meow_client.singbox.MeowVpnPlatformInterface
 import com.etonify.meow_client.singbox.MeowVpnService
 import com.etonify.meow_client.singbox.NetworkServerProfile
+import com.etonify.meow_client.singbox.OfflineProbeLaunchLease
+import com.etonify.meow_client.singbox.OfflineProbeStart
+import com.etonify.meow_client.singbox.OfflineProbeStartFailure
 import com.etonify.meow_client.singbox.OwnProcessMemory
 import com.etonify.meow_client.singbox.PersistentDnsCache
 import com.etonify.meow_client.singbox.RuntimeMeasurement
@@ -77,9 +80,7 @@ import java.nio.charset.CodingErrorAction
 import java.security.MessageDigest
 import java.time.Instant
 import java.util.concurrent.Executors
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicReference
 
 class MainActivity : FlutterFragmentActivity() {
     companion object {
@@ -99,13 +100,13 @@ class MainActivity : FlutterFragmentActivity() {
     private val batteryOptimizationMethodChannelName = "meow_client/battery_optimization"
     private var subscriptionRefreshChannel: MethodChannel? = null
     private var speedTestChannel: SpeedTestChannel? = null
-    private var pendingPrepareResult: MethodChannel.Result? = null
+    private val vpnPermissionRequest = ActivityResultRequest<MethodChannel.Result>()
     private var pendingExportResult: MethodChannel.Result? = null
     private var pendingExportContent: ByteArray? = null
     private var exportDocumentOpen = false
-    private var pendingInstallSettingsResult: MethodChannel.Result? = null
+    private val installSettingsRequest = ActivityResultRequest<MethodChannel.Result>()
     private val apkInstallRequest = ApkInstallRequestGate<MethodChannel.Result>()
-    private var pendingNotificationPermissionResult: MethodChannel.Result? = null
+    private val notificationPermissionRequest = ActivityResultRequest<MethodChannel.Result>()
     private var deepLinkEventSink: EventChannel.EventSink? = null
     private var pendingDeepLinkPayload: Map<String, Any?>? = null
     @Volatile
@@ -117,7 +118,20 @@ class MainActivity : FlutterFragmentActivity() {
     private val statusTasks = CallbackTaskExecutor(statusExecutor) { command -> mainHandler.post(command) }
     private var startupTasks: StartupTaskRunner? = null
     private val subscriptionNetworkExecutor = Executors.newFixedThreadPool(2)
-    private val underlyingDownloads = ConcurrentHashMap<String, UnderlyingDownloadAbort>()
+    @Volatile private var engineGeneration = 0L
+    private var probeStartLease: String? = null
+    private val pendingConfigDispatches = mutableSetOf<MethodChannel.Result>()
+    private val downloadAbortExecutor = Executors.newSingleThreadExecutor()
+    private val underlyingDownloads = UnderlyingDownloadQueue<UnderlyingNetworkDownloadResponseMessage>(
+        worker = subscriptionNetworkExecutor,
+        delivery = { command ->
+            if (Looper.myLooper() == mainHandler.looper) command.run() else mainHandler.post(command)
+        },
+        disconnect = { connection ->
+            runCatching { downloadAbortExecutor.execute { runCatching { connection.disconnect() } } }
+                .onFailure { MeowDiagnostics.log(TAG, "Could not schedule native download abort", it) }
+        },
+    )
     private val endpointDnsExecutor = Executors.newFixedThreadPool(2)
     private val appIconExecutor = Executors.newFixedThreadPool(3)
     private var lastPerformanceSnapshotUptimeMs = 0L
@@ -125,9 +139,11 @@ class MainActivity : FlutterFragmentActivity() {
 
     private val vpnPermissionLauncher: ActivityResultLauncher<Intent> =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-            val result = pendingPrepareResult
-            pendingPrepareResult = null
-            result?.success(VpnService.prepare(this) == null)
+            vpnPermissionRequest.complete()?.let { result ->
+                runCatching { VpnService.prepare(this) == null }
+                    .onSuccess(result::success)
+                    .onFailure { result.error("vpn_permission_failed", it.message, null) }
+            }
         }
 
     private val exportDocumentLauncher: ActivityResultLauncher<String> =
@@ -137,33 +153,38 @@ class MainActivity : FlutterFragmentActivity() {
 
     private val installSettingsLauncher: ActivityResultLauncher<Intent> =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-            val result = pendingInstallSettingsResult
-            pendingInstallSettingsResult = null
-            result?.success(canRequestApkInstalls())
+            installSettingsRequest.complete()?.let { result ->
+                runCatching(::canRequestApkInstalls)
+                    .onSuccess(result::success)
+                    .onFailure { result.error("install_settings_failed", it.message, null) }
+            }
         }
 
     private val notificationPermissionLauncher: ActivityResultLauncher<String> =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            val result = pendingNotificationPermissionResult
-            pendingNotificationPermissionResult = null
-            result?.success(granted)
+            notificationPermissionRequest.complete()?.success(granted)
         }
 
     private class PigeonMethodResult<T>(
         private val callback: (Result<T>) -> Unit,
         private val transform: (Any?) -> T,
     ) : MethodChannel.Result {
+        private val completed = AtomicBoolean()
+
         override fun success(result: Any?) {
+            if (!completed.compareAndSet(false, true)) return
             runCatching { transform(result) }
                 .onSuccess { callback(Result.success(it)) }
                 .onFailure { callback(Result.failure(it)) }
         }
 
         override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) {
+            if (!completed.compareAndSet(false, true)) return
             callback(Result.failure(PigeonFlutterError(errorCode, errorMessage, errorDetails)))
         }
 
         override fun notImplemented() {
+            if (!completed.compareAndSet(false, true)) return
             callback(
                 Result.failure(
                     PigeonFlutterError(
@@ -339,7 +360,7 @@ class MainActivity : FlutterFragmentActivity() {
             result.success(true)
             return
         }
-        if (pendingNotificationPermissionResult != null) {
+        if (!notificationPermissionRequest.begin(result)) {
             result.error(
                 "notification_permission_in_progress",
                 "A notification permission request is already active.",
@@ -347,17 +368,16 @@ class MainActivity : FlutterFragmentActivity() {
             )
             return
         }
-        pendingNotificationPermissionResult = result
         runCatching {
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }.onFailure { error ->
-            pendingNotificationPermissionResult = null
+            notificationPermissionRequest.complete()
             result.error("notification_permission_launch_failed", error.message, null)
         }
     }
 
     private fun launchVpnPermission(intent: Intent, result: MethodChannel.Result) {
-        if (pendingPrepareResult != null) {
+        if (!vpnPermissionRequest.begin(result)) {
             result.error(
                 "vpn_permission_in_progress",
                 "A VPN permission request is already active.",
@@ -365,16 +385,15 @@ class MainActivity : FlutterFragmentActivity() {
             )
             return
         }
-        pendingPrepareResult = result
         runCatching { vpnPermissionLauncher.launch(intent) }
             .onFailure { error ->
-                pendingPrepareResult = null
+                vpnPermissionRequest.complete()
                 result.error("vpn_permission_launch_failed", error.message, null)
             }
     }
 
     private fun openApkInstallSettings(result: MethodChannel.Result) {
-        if (pendingInstallSettingsResult != null) {
+        if (!installSettingsRequest.begin(result)) {
             result.error(
                 "install_settings_in_progress",
                 "APK install settings are already open.",
@@ -382,14 +401,14 @@ class MainActivity : FlutterFragmentActivity() {
             )
             return
         }
-        val intent = Intent(
-            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-            Uri.parse("package:$packageName"),
-        )
-        pendingInstallSettingsResult = result
-        runCatching { installSettingsLauncher.launch(intent) }
+        runCatching {
+            installSettingsLauncher.launch(Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:$packageName"),
+            ))
+        }
             .onFailure { error ->
-                pendingInstallSettingsResult = null
+                installSettingsRequest.complete()
                 result.error("open_install_settings_failed", error.message, null)
             }
     }
@@ -727,15 +746,6 @@ class MainActivity : FlutterFragmentActivity() {
         }
     }
 
-    private class UnderlyingDownloadAbort {
-        val cancelled = AtomicBoolean()
-        val connection = AtomicReference<HttpURLConnection>()
-
-        fun check() {
-            if (cancelled.get()) throw java.io.IOException("download_cancelled")
-        }
-    }
-
     private fun downloadUrlOnUnderlyingNetwork(
         rawUrl: String,
         headers: Map<String, String>,
@@ -979,7 +989,8 @@ class MainActivity : FlutterFragmentActivity() {
         setIntent(Intent(Intent.ACTION_MAIN).setClass(this, MainActivity::class.java))
     }
 
-    private fun writeConfigAtomically(config: String) {
+    private fun writeConfigAtomically(config: String, checkCurrent: () -> Unit = {}) {
+        checkCurrent()
         val target = MeowApplication.configFile
         val directory = target.parentFile ?: throw IllegalStateException("Config directory missing")
         directory.mkdirs()
@@ -990,6 +1001,9 @@ class MainActivity : FlutterFragmentActivity() {
         try {
             output = atomicFile.startWrite()
             output.write(config.toByteArray(Charsets.UTF_8))
+            // A detached caller must not intentionally commit its old config.
+            // AtomicFile's own fsync/rename is still outside this lease check.
+            checkCurrent()
             atomicFile.finishWrite(output)
         } catch (error: Throwable) {
             output?.let(atomicFile::failWrite)
@@ -1018,37 +1032,64 @@ class MainActivity : FlutterFragmentActivity() {
         result: MethodChannel.Result,
         onSuccess: () -> Unit,
     ) {
-        ioExecutor.execute {
-            val error = runCatching {
-                writeConfigAtomically(config)
-            }.exceptionOrNull()
-            mainHandler.post {
-                if (error != null) {
-                    result.error("write_config_failed", error.message, null)
-                    return@post
-                }
-                onSuccess()
-            }
+        val generation = engineGeneration
+        prepareConfigAndDispatch(result, "write_config_failed", {
+            writeConfigAtomically(config) { requireConfigDispatchGeneration(generation) }
+        }, onSuccess)
+    }
+
+    private fun requireConfigDispatchGeneration(generation: Long) {
+        if (generation != engineGeneration) {
+            throw PigeonFlutterError("runtime_dispatch_cancelled", "The runtime screen has closed.", null)
         }
     }
 
     private fun withPreparedConfig(
         result: MethodChannel.Result,
         onSuccess: () -> Unit,
+    ) = prepareConfigAndDispatch(result, "empty_config", {
+        val target = MeowApplication.configFile
+        check(target.exists() && target.length() > 0L) { "Config is empty" }
+    }, onSuccess)
+
+    private fun prepareConfigAndDispatch(
+        result: MethodChannel.Result,
+        prepareError: String,
+        prepare: () -> Unit,
+        dispatch: () -> Unit,
     ) {
-        ioExecutor.execute {
-            val error = runCatching {
-                val target = MeowApplication.configFile
-                if (!target.exists() || target.length() <= 0L) {
-                    error("Config is empty")
+        val generation = engineGeneration
+        pendingConfigDispatches.add(result)
+        ioTasks.prepareAndDispatch(
+            checkCurrent = { requireConfigDispatchGeneration(generation) },
+            prepare = prepare,
+            onPrepareFailure = { error ->
+                if (pendingConfigDispatches.remove(result) && generation == engineGeneration) {
+                    if (error is PigeonFlutterError) {
+                        result.error(error.code, error.message, error.details)
+                    } else {
+                        result.error(prepareError, error.message, null)
+                    }
                 }
-            }.exceptionOrNull()
-            mainHandler.post {
-                if (error != null) {
-                    result.error("empty_config", error.message, null)
-                    return@post
+            },
+            onDispatchFailure = { error ->
+                MeowDiagnostics.log(TAG, "Runtime service dispatch failed", error)
+                if (generation == engineGeneration) {
+                    if (error is PigeonFlutterError) {
+                        result.error(error.code, error.message, error.details)
+                    } else {
+                        result.error("runtime_dispatch_failed", error.message ?: error.toString(), null)
+                    }
                 }
-                onSuccess()
+            },
+        ) {
+            // File I/O may finish after an Activity/engine has detached. Do
+            // not dispatch the old caller's command into a new engine.
+            if (!pendingConfigDispatches.remove(result) || generation != engineGeneration) return@prepareAndDispatch
+            if (isDestroyed) {
+                result.error("runtime_dispatch_cancelled", "The runtime screen has closed.", null)
+            } else {
+                dispatch()
             }
         }
     }
@@ -1058,6 +1099,7 @@ class MainActivity : FlutterFragmentActivity() {
         if (controllerMode == "vpn" || controllerMode == "proxy" || controllerMode == "probe") {
             return controllerMode
         }
+        MeowBoxService.pendingRuntimeMode()?.let { return it }
         val recordedMode = MeowApplication.readServiceState()?.mode?.trim()?.lowercase().orEmpty()
         return when (recordedMode) {
             "proxy" -> "proxy"
@@ -1326,37 +1368,44 @@ class MainActivity : FlutterFragmentActivity() {
                     .putExtra(MeowBoxService.EXTRA_STOP_REASON, "mode_switch_to_$targetMode"),
             )
             SingboxController.awaitStopped { stopped ->
-                if (expectedExternalStopRevision != null &&
-                    expectedExternalStopRevision != SingboxController.externalStopRevision
-                ) return@awaitStopped
-                if (!stopped) {
-                    val cleaned = cleanupStoppedRuntimeState(
-                        reason = "mode_switch_to_$targetMode",
-                        source = "await_timeout",
-                        stopRequestedAtMillis = stopRequestedAtMillis,
-                        targets = cleanupTargets,
-                        force = true,
-                    )
-                    if (!cleaned) {
-                        SingboxController.log(
-                            "error",
-                            "mode switch aborted: previous VPN stop was not confirmed target=$targetMode",
+                runCatching {
+                    if (expectedExternalStopRevision != null &&
+                        expectedExternalStopRevision != SingboxController.externalStopRevision
+                    ) return@awaitStopped
+                    if (!stopped) {
+                        val cleaned = cleanupStoppedRuntimeState(
+                            reason = "mode_switch_to_$targetMode",
+                            source = "await_timeout",
+                            stopRequestedAtMillis = stopRequestedAtMillis,
+                            targets = cleanupTargets,
+                            force = true,
                         )
-                        MeowDiagnostics.log(
-                            TAG,
-                            "mode switch start blocked target=$targetMode running=${SingboxController.running} " +
-                                "activeOwner=${MeowBoxService.hasActiveRuntimeOwner()}",
-                        )
-                        return@awaitStopped
+                        if (!cleaned) {
+                            SingboxController.log(
+                                "error",
+                                "mode switch aborted: previous VPN stop was not confirmed target=$targetMode",
+                            )
+                            MeowDiagnostics.log(
+                                TAG,
+                                "mode switch start blocked target=$targetMode running=${SingboxController.running} " +
+                                    "activeOwner=${MeowBoxService.hasActiveRuntimeOwner()}",
+                            )
+                            return@awaitStopped
+                        }
                     }
+                    val serviceIntent = runtimeStartIntent(targetService, expectedExternalStopRevision)
+                    Log.i(TAG, "starting target service after mode switch target=${targetService.simpleName} stopped=$stopped")
+                    MeowDiagnostics.log(
+                        TAG,
+                        "starting target service after mode switch target=${targetService.simpleName} stopped=$stopped",
+                    )
+                    startForegroundService(serviceIntent)
+                }.onFailure { error ->
+                    // The mode switch request has already been acknowledged.
+                    // Report the native failure, not a second RPC response.
+                    SingboxController.log("error", "mode switch service start failed: ${error.message}")
+                    MeowDiagnostics.log(TAG, "mode switch service start failed target=$targetMode", error)
                 }
-                val serviceIntent = runtimeStartIntent(targetService, expectedExternalStopRevision)
-                Log.i(TAG, "starting target service after mode switch target=${targetService.simpleName} stopped=$stopped")
-                MeowDiagnostics.log(
-                    TAG,
-                    "starting target service after mode switch target=${targetService.simpleName} stopped=$stopped",
-                )
-                startForegroundService(serviceIntent)
             }
         } else {
             val serviceIntent = runtimeStartIntent(targetService, expectedExternalStopRevision)
@@ -1755,6 +1804,7 @@ class MainActivity : FlutterFragmentActivity() {
                         callback(errorResult("empty_config", "Config is empty"))
                         return
                     }
+                    OfflineProbeLaunchLease.shared.invalidate()
                     val result = unitResult(callback)
                     val stopRevision = expectedExternalStopRevision ?: SingboxController.externalStopRevision
                     writeConfigAndDispatch(config, result) {
@@ -1763,6 +1813,7 @@ class MainActivity : FlutterFragmentActivity() {
                 }
 
                 override fun startPrepared(useVpn: Boolean, expectedExternalStopRevision: Long?, callback: (Result<Unit>) -> Unit) {
+                    OfflineProbeLaunchLease.shared.invalidate()
                     val result = unitResult(callback)
                     val stopRevision = expectedExternalStopRevision ?: SingboxController.externalStopRevision
                     withPreparedConfig(result) {
@@ -1771,39 +1822,63 @@ class MainActivity : FlutterFragmentActivity() {
                 }
 
                 override fun startProbe(config: String, callback: (Result<Unit>) -> Unit) {
-                    if (config.isBlank()) {
-                        callback(errorResult("empty_config", "Probe config is empty"))
-                        return
-                    }
-                    val inboundCount = runCatching {
-                        JSONObject(config).optJSONArray("inbounds")?.length() ?: 0
-                    }.getOrElse {
-                        callback(errorResult("invalid_probe_config", it.message))
-                        return
-                    }
-                    if (inboundCount != 0) {
-                        callback(errorResult("invalid_probe_config", "Probe must have no inbounds"))
-                        return
-                    }
-                    if (SingboxController.running || MeowBoxService.hasActiveRuntimeOwner()) {
-                        callback(errorResult("runtime_busy", "Another native runtime owns the service"))
-                        return
-                    }
+                    val generation = engineGeneration
+                    val lease = OfflineProbeLaunchLease.shared.issue()
+                    probeStartLease = lease
+                    val stopRevision = SingboxController.externalStopRevision
+                    val probe = OfflineProbeStart(
+                        isCurrent = {
+                            generation == engineGeneration &&
+                                OfflineProbeLaunchLease.shared.isCurrent(lease) &&
+                                stopRevision == SingboxController.externalStopRevision
+                        },
+                        runtimeBusy = {
+                            SingboxController.running ||
+                                MeowBoxService.hasActiveRuntimeOwner() ||
+                                MeowBoxService.pendingRuntimeMode() != null
+                        },
+                    )
                     val result = unitResult(callback)
-                    writeConfigAndDispatch(config, result) {
-                        runCatching {
-                            startForegroundService(
-                                runtimeStartIntent(MeowProbeService::class.java, null),
-                            )
-                        }.onSuccess {
-                            result.success(true)
-                        }.onFailure {
-                            result.error("probe_start_failed", it.message, null)
+                    fun stage(action: () -> Unit) {
+                        try {
+                            action()
+                        } catch (error: OfflineProbeStartFailure) {
+                            throw PigeonFlutterError(error.code, error.message, null)
                         }
                     }
+                    prepareConfigAndDispatch(
+                        result = result,
+                        prepareError = "probe_start_failed",
+                        prepare = {
+                            stage {
+                                probe.prepare(
+                                    config = config,
+                                    validate = {
+                                        val inboundCount = JSONObject(it).optJSONArray("inbounds")?.length() ?: 0
+                                        require(inboundCount == 0) { "Probe must have no inbounds" }
+                                    },
+                                    writeConfig = { value ->
+                                        writeConfigAtomically(value, probe::requireAvailableForCommit)
+                                    },
+                                )
+                            }
+                        },
+                        dispatch = {
+                            stage {
+                                probe.launch {
+                                    startForegroundService(
+                                        runtimeStartIntent(MeowProbeService::class.java, stopRevision)
+                                            .putExtra(OfflineProbeLaunchLease.EXTRA, lease),
+                                    )
+                                }
+                            }
+                            result.success(true)
+                        },
+                    )
                 }
 
                 override fun stopProbe(callback: (Result<Unit>) -> Unit) {
+                    OfflineProbeLaunchLease.shared.invalidate()
                     val mode = currentRuntimeModeForStop()
                     if (mode != "probe" &&
                         (SingboxController.running || MeowBoxService.hasActiveRuntimeOwner())
@@ -1832,6 +1907,7 @@ class MainActivity : FlutterFragmentActivity() {
                         callback(errorResult("empty_config", "Config is empty"))
                         return
                     }
+                    OfflineProbeLaunchLease.shared.invalidate()
                     val result = unitResult(callback)
                     val stopRevision = expectedExternalStopRevision ?: SingboxController.externalStopRevision
                     writeConfigAndDispatch(config, result) {
@@ -1845,6 +1921,7 @@ class MainActivity : FlutterFragmentActivity() {
                     expectedExternalStopRevision: Long?,
                     callback: (Result<Unit>) -> Unit,
                 ) {
+                    OfflineProbeLaunchLease.shared.invalidate()
                     val result = unitResult(callback)
                     val stopRevision = expectedExternalStopRevision ?: SingboxController.externalStopRevision
                     withPreparedConfig(result) {
@@ -1935,6 +2012,7 @@ class MainActivity : FlutterFragmentActivity() {
                 }
 
                 override fun stop(reason: String, callback: (Result<Unit>) -> Unit) {
+                    OfflineProbeLaunchLease.shared.invalidate()
                     dispatchStopRuntime(reason) { stopped ->
                         if (stopped) {
                             callback(Result.success(Unit))
@@ -2205,13 +2283,10 @@ class MainActivity : FlutterFragmentActivity() {
                     val idleTimeoutMs = request.idleTimeoutMillis
                         .coerceIn(1_000L, 60_000L)
                         .toInt()
-                    val abort = UnderlyingDownloadAbort()
-                    if (underlyingDownloads.putIfAbsent(destinationPath, abort) != null) {
-                        callback(errorResult("download_in_progress", "The destination already has an active download"))
-                        return
-                    }
-                    subscriptionNetworkExecutor.execute {
-                        val result = runCatching {
+                    val generation = engineGeneration
+                    val accepted = underlyingDownloads.submit(
+                        destination = destinationPath,
+                        task = { abort ->
                             underlyingNetworkDownloadResponse(
                                 downloadUrlOnUnderlyingNetwork(
                                     url,
@@ -2223,30 +2298,28 @@ class MainActivity : FlutterFragmentActivity() {
                                     abort,
                                 ),
                             )
-                        }
-                        underlyingDownloads.remove(destinationPath, abort)
-                        result.onSuccess { response ->
-                            mainHandler.post { callback(Result.success(response)) }
-                        }.onFailure { error ->
-                            mainHandler.post {
-                                callback(
-                                    errorResult(
-                                        "underlying_download_failed",
-                                        error.message ?: error.toString(),
-                                    ),
-                                )
+                        },
+                        cleanupCancelledResult = { response ->
+                            if (response.statusCode in 200L..299L) {
+                                val target = requirePrivateDownloadTarget(destinationPath)
+                                check(!target.exists() || target.delete()) { "Could not remove cancelled download" }
                             }
+                        },
+                    ) { result ->
+                        if (generation == engineGeneration) {
+                            result.onSuccess { callback(Result.success(it)) }
+                                .onFailure { error ->
+                                    callback(errorResult("underlying_download_failed", error.message ?: error.toString()))
+                                }
                         }
+                    }
+                    if (!accepted) {
+                        callback(errorResult("download_in_progress", "The destination already has an active download"))
                     }
                 }
 
                 override fun cancelUnderlyingNetworkDownload(destinationPath: String) {
-                    val abort = underlyingDownloads[destinationPath.trim()] ?: return
-                    if (abort.cancelled.compareAndSet(false, true)) {
-                        abort.connection.get()?.let { connection ->
-                            ioExecutor.execute { runCatching { connection.disconnect() } }
-                        }
-                    }
+                    underlyingDownloads.cancel(destinationPath.trim())
                 }
 
                 override fun resolveHostOnUnderlyingNetwork(
@@ -2439,6 +2512,9 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        OfflineProbeLaunchLease.shared.invalidateIfCurrent(probeStartLease)
+        probeStartLease = null
+        engineGeneration++
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         startupTasks?.close()
         val startup = StartupTaskRunner { command -> mainHandler.post(command) }
@@ -2584,7 +2660,11 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        OfflineProbeLaunchLease.shared.invalidateIfCurrent(probeStartLease)
+        probeStartLease = null
         cancelActivityFileOperations()
+        underlyingDownloads.cancelAll()
+        engineGeneration++
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         subscriptionRefreshChannel?.let(SubscriptionRefreshJobs::unregister)
         speedTestChannel?.close()
@@ -2624,7 +2704,12 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     override fun onDestroy() {
+        OfflineProbeLaunchLease.shared.invalidateIfCurrent(probeStartLease)
+        probeStartLease = null
         cancelActivityFileOperations()
+        underlyingDownloads.cancelAll()
+        engineGeneration++
+        downloadAbortExecutor.shutdown()
         startupTasks?.close()
         startupTasks = null
         clearSingboxEventSink()
@@ -2646,5 +2731,11 @@ class MainActivity : FlutterFragmentActivity() {
         pendingExportContent = null
         install?.error("install_apk_failed", "The update screen has closed.", null)
         export?.error("export_logs_failed", "The log export screen has closed.", null)
+        vpnPermissionRequest.cancelCaller()?.error("vpn_permission_cancelled", "The runtime screen has closed.", null)
+        notificationPermissionRequest.cancelCaller()?.error("notification_permission_cancelled", "The runtime screen has closed.", null)
+        installSettingsRequest.cancelCaller()?.error("install_settings_cancelled", "The update screen has closed.", null)
+        val configDispatches = pendingConfigDispatches.toList()
+        pendingConfigDispatches.clear()
+        configDispatches.forEach { it.error("runtime_dispatch_cancelled", "The runtime screen has closed.", null) }
     }
 }
