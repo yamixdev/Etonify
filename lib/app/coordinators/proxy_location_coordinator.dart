@@ -200,8 +200,8 @@ class ProxyLocationCoordinator {
   final Queue<Completer<bool>> _locationLookupWaiters =
       Queue<Completer<bool>>();
   String _lastLocationLookupSignature = '';
-  final Map<String, Future<Map<String, dynamic>>> _externalInfoLookups =
-      <String, Future<Map<String, dynamic>>>{};
+  final Map<(int, String, String, Object?), Future<Map<String, dynamic>>>
+  _externalInfoLookups = {};
   bool _disposed = false;
 
   void invalidateSignature() {
@@ -318,6 +318,7 @@ class ProxyLocationCoordinator {
         subscriptionId: activeSubscription.id,
         generation: generation,
         expectedOutboundKeys: expectedOutboundKeys,
+        profileToken: profileToken,
       );
       if (resolvedByTag.isEmpty ||
           _disposed ||
@@ -331,10 +332,7 @@ class ProxyLocationCoordinator {
       }
       await _onApplyResolvedInfos(
         subscriptionId: activeSubscription.id,
-        resolvedByTag: {
-          for (final entry in resolvedByTag.entries)
-            entry.key: entry.value.forProfile(profileToken),
-        },
+        resolvedByTag: resolvedByTag,
         expectedOutboundKeys: expectedOutboundKeys,
       );
     } finally {
@@ -359,6 +357,7 @@ class ProxyLocationCoordinator {
     required String subscriptionId,
     required int generation,
     required Map<String, String> expectedOutboundKeys,
+    required Object profileToken,
   }) async {
     final resolvedByTag = <String, ResolvedExternalIpInfo>{};
     var nextIndex = 0;
@@ -368,7 +367,11 @@ class ProxyLocationCoordinator {
       while (!_disposed &&
           _isConnected() &&
           generation == _locationLookupGeneration &&
-          _getActiveSubscription()?.id == subscriptionId) {
+          _getActiveSubscription()?.id == subscriptionId &&
+          SubscriptionStore.isCurrentLatestPingWriteToken(
+            subscriptionId,
+            profileToken,
+          )) {
         final index = nextIndex;
         nextIndex++;
         if (index >= outboundTags.length) {
@@ -378,6 +381,7 @@ class ProxyLocationCoordinator {
         final resolved = await fetchExternalIpInfo(
           outboundTag: tag,
           outboundIdentityKey: expectedOutboundKeys[tag] ?? '',
+          profileToken: profileToken,
         );
         if (resolved != null) {
           resolvedByTag[tag] = resolved;
@@ -394,6 +398,7 @@ class ProxyLocationCoordinator {
     String outboundIdentityKey = '',
     bool highPriority = false,
     bool Function()? shouldStart,
+    Object? profileToken,
   }) async {
     if (shouldStart?.call() == false) return null;
     LocationLookupSlot? slot;
@@ -410,6 +415,7 @@ class ProxyLocationCoordinator {
     final lookup = _sharedExternalInfoLookup(
       outboundTag,
       outboundIdentityKey: outboundIdentityKey,
+      profileToken: profileToken,
     );
     if (slot != null) {
       unawaited(
@@ -419,10 +425,11 @@ class ProxyLocationCoordinator {
     try {
       final timeoutSeconds = _getLocationLookupTimeoutSeconds();
       final response = await lookup.timeout(Duration(seconds: timeoutSeconds));
-      return ResolvedExternalIpInfo.fromResponse(
+      final result = ResolvedExternalIpInfo.fromResponse(
         response,
         normalizeCountryCode: ResolvedExternalIpInfo.normalizeCountryCode,
       );
+      return profileToken == null ? result : result?.forProfile(profileToken);
     } on TimeoutException {
       AppLogStore.debug(
         'proxy',
@@ -442,10 +449,15 @@ class ProxyLocationCoordinator {
   Future<Map<String, dynamic>> _sharedExternalInfoLookup(
     String outboundTag, {
     required String outboundIdentityKey,
+    required Object? profileToken,
   }) {
     final normalizedTag = outboundTag.trim();
-    final key =
-        '${_getDiagnosticGeneration()}\n$normalizedTag\n$outboundIdentityKey';
+    final key = (
+      _getDiagnosticGeneration(),
+      normalizedTag,
+      outboundIdentityKey,
+      profileToken,
+    );
     final existing = _externalInfoLookups[key];
     if (existing != null) {
       return existing;

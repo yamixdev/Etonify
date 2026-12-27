@@ -60,6 +60,53 @@ void main() {
   });
 
   group('ProxyLocationCoordinator', () {
+    test('recreated profile does not reuse an old location request', () async {
+      final oldLookup = Completer<Map<String, dynamic>>();
+      final newLookup = Completer<Map<String, dynamic>>();
+      var calls = 0;
+      final coordinator = ProxyLocationCoordinator(
+        runtime: _FakeSingboxRuntime(
+          (_) => ++calls == 1 ? oldLookup.future : newLookup.future,
+        ),
+        getLocationLookupLimit: () => 5,
+        getLocationLookupTimeoutSeconds: () => 5,
+        getLocationLookupConcurrency: () => 2,
+        isConnected: () => true,
+        isForegroundLifecycleActive: () => true,
+        isMarkAllServersRussia: () => false,
+        isProxyPanelInteractionActive: () => false,
+        getDiagnosticGeneration: () => 1,
+        getActiveSubscription: () => null,
+        getBestOutbounds: () => const [],
+        hasResolvedExternalLocation: (_) => false,
+        getEffectiveOutboundLatency: (_) => 100,
+        onApplyResolvedInfos:
+            ({
+              required subscriptionId,
+              required resolvedByTag,
+              required expectedOutboundKeys,
+            }) async {},
+      );
+      addTearDown(coordinator.dispose);
+      final oldToken = Object(), newToken = Object();
+      final old = coordinator.fetchExternalIpInfo(
+        outboundTag: 'same',
+        outboundIdentityKey: 'same-config',
+        profileToken: oldToken,
+        highPriority: true,
+      );
+      final fresh = coordinator.fetchExternalIpInfo(
+        outboundTag: 'same',
+        outboundIdentityKey: 'same-config',
+        profileToken: newToken,
+        highPriority: true,
+      );
+      expect(calls, 2);
+      newLookup.complete({'ip': '2.2.2.2'});
+      oldLookup.complete({'ip': '1.1.1.1'});
+      expect((await fresh)?.ip, '2.2.2.2');
+      expect((await old)?.ip, '1.1.1.1');
+    });
     test(
       'new outbound identity never reuses old in-flight IP lookup',
       () async {

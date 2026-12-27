@@ -11285,14 +11285,20 @@ class _MeowClientState extends ConsumerState<MeowClient>
   Future<ActiveProxyIpResolveResult?> _resolveActiveProxyIp(
     String outboundTag,
   ) async {
+    final subscription = _activeSubscription;
     final outbound = _currentResolvedActiveOutbound();
-    if (outbound == null || outbound.tag != outboundTag) return null;
+    if (subscription == null ||
+        outbound == null ||
+        outbound.tag != outboundTag) {
+      return null;
+    }
     final resolved = await _proxyLocationCoordinator.fetchExternalIpInfo(
       outboundTag: outboundTag,
       outboundIdentityKey: SubscriptionStore.outboundIdentityKey(
         outbound.config,
       ),
       highPriority: true,
+      profileToken: SubscriptionStore.latestPingWriteToken(subscription.id),
     );
     if (resolved == null) {
       return null;
@@ -11356,8 +11362,9 @@ class _MeowClientState extends ConsumerState<MeowClient>
     final updates = <String, OutboundInfo>{};
     for (final entry in resolvedByTag.entries) {
       if (entry.value.profileToken != null &&
-          !identical(entry.value.profileToken, profileToken))
+          !identical(entry.value.profileToken, profileToken)) {
         continue;
+      }
       final outbound = _activeOutboundByTagLookup[entry.key];
       if (outbound == null ||
           expectedOutboundKeys[entry.key] !=
@@ -11394,8 +11401,9 @@ class _MeowClientState extends ConsumerState<MeowClient>
     if (!SubscriptionStore.isCurrentLatestPingWriteToken(
       subscriptionId,
       profileToken,
-    ))
+    )) {
       return;
+    }
     if (!identical(_activeSubscription, latestSubscription)) {
       if (retryAllowed && _activeSubscription?.id == subscriptionId) {
         await _applyResolvedExternalIpInfos(
@@ -11476,6 +11484,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
       final resolved = await _proxyLocationCoordinator.fetchExternalIpInfo(
         outboundTag: tag,
         outboundIdentityKey: outboundIdentityKey,
+        profileToken: profileToken,
         shouldStart: () =>
             _connected &&
             _foregroundLifecycleActive &&
@@ -11495,7 +11504,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
       _visibleLocationResultBatcher.add(
         subscriptionId: subscription.id,
         outboundTag: tag,
-        info: resolved.forProfile(profileToken),
+        info: resolved,
         outboundIdentityKey: outboundIdentityKey,
       );
     } finally {
