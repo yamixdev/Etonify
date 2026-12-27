@@ -2819,6 +2819,8 @@ class _MeowClientState extends ConsumerState<MeowClient>
 
   @override
   void dispose() {
+    _installedAppsCacheGeneration++;
+    _installedAppsWarmupFuture = null;
     SubscriptionBackgroundUpdates.onDownloadReady = null;
     _vpnLifecycleCommands.unbind();
     _appSettingsCommands.unbindRoutingHandlers();
@@ -7518,27 +7520,26 @@ class _MeowClientState extends ConsumerState<MeowClient>
   }
 
   Future<List<Map<String, dynamic>>> _warmInstalledApps() {
-    final inFlight = _installedAppsWarmupFuture;
-    if (inFlight != null) {
-      return inFlight;
+    return _installedAppsWarmupFuture ??= _loadInstalledApps(
+      _installedAppsCacheGeneration,
+    );
+  }
+
+  Future<List<Map<String, dynamic>>> _loadInstalledApps(int generation) async {
+    try {
+      final items = await _singboxRuntime.getInstalledApps();
+      if (mounted && generation == _installedAppsCacheGeneration) {
+        _installedAppsCache = items;
+        ref.read(installedAppsCacheProvider.notifier).update(items);
+      }
+      return items;
+    } finally {
+      // Memory pressure can invalidate one request while its replacement is
+      // already running. A stale completion must not release that new lease.
+      if (generation == _installedAppsCacheGeneration) {
+        _installedAppsWarmupFuture = null;
+      }
     }
-    final generation = _installedAppsCacheGeneration;
-    final future = _singboxRuntime
-        .getInstalledApps()
-        .then((items) {
-          if (generation == _installedAppsCacheGeneration) {
-            _installedAppsCache = items;
-            ref.read(installedAppsCacheProvider.notifier).update(items);
-          }
-          _installedAppsWarmupFuture = null;
-          return items;
-        })
-        .catchError((Object error) {
-          _installedAppsWarmupFuture = null;
-          throw error;
-        });
-    _installedAppsWarmupFuture = future;
-    return future;
   }
 
   void _clearInstalledAppsCache() {
