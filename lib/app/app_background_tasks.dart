@@ -15,7 +15,9 @@ import 'package:meow_client/data/routing/traffic_rule_preset.dart';
 import 'package:meow_client/data/subscription/outbound_schema.dart';
 import 'package:meow_client/data/subscription/outbound_support.dart';
 import 'package:meow_client/models/app_view_models.dart';
+import 'package:meow_client/models/proxy_outbound_lookup.dart';
 import 'package:meow_client/models/subscription.dart';
+import 'package:meow_client/models/subscription_ping_snapshot.dart';
 import 'package:meow_client/models/xray_provider_profile.dart';
 import 'package:meow_client/models/core_settings.dart';
 import 'package:meow_client/singbox/singbox_config_builder.dart';
@@ -68,9 +70,10 @@ class ProxyServerCatalogCache {
       return _tags = const {};
     }
     final previous = _source?.target;
-    if (previous?.id != source.id ||
-        !identical(previous?.outbounds, source.outbounds) ||
-        !identical(previous?.groups, source.groups)) {
+    if (!subscriptionPingSnapshotsHaveSameStructure(previous, source) &&
+        (previous?.id != source.id ||
+            !identical(previous?.outbounds, source.outbounds) ||
+            !identical(previous?.groups, source.groups))) {
       _tags = source.concreteServerTags;
     }
     _source = WeakReference(source);
@@ -297,14 +300,10 @@ class ProxyCacheBuildResult {
 }
 
 class ProxyMetadataReplacement {
-  const ProxyMetadataReplacement(
-    this.subscription,
-    this.visibleOutbounds,
-    this.outboundByTag,
-  );
+  const ProxyMetadataReplacement(this.subscription, this.outboundByTag);
   final Subscription subscription;
-  final List<Outbound> visibleOutbounds;
-  final Map<String, Outbound> outboundByTag;
+  final ProxyOutboundLookup outboundByTag;
+  Iterable<Outbound> get visibleOutbounds => outboundByTag.visibleOutbounds;
 }
 
 Future<ProxyMetadataReplacement> replaceProxyMetadataInBackground(
@@ -318,17 +317,10 @@ Future<ProxyMetadataReplacement> replaceProxyMetadataInBackground(
       else
         outbound,
   ];
-  final visible = <Outbound>[];
-  final byTag = <String, Outbound>{};
-  for (final outbound in outbounds) {
-    if (outbound.info.deleted) continue;
-    byTag[outbound.tag] = outbound;
-    if (outbound.config['_group_only'] != true) visible.add(outbound);
-  }
+  final updated = source.copyWith(outbounds: outbounds);
   return ProxyMetadataReplacement(
-    source.copyWith(outbounds: outbounds),
-    visible,
-    byTag,
+    updated,
+    ProxyOutboundLookup.forSubscription(updated),
   );
 }, debugName: 'etonify-proxy-metadata');
 

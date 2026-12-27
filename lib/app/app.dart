@@ -111,9 +111,11 @@ import 'package:meow_client/logging/app_log_store.dart';
 import 'package:meow_client/models/app_view_models.dart';
 import 'package:meow_client/models/core_integration_diagnostics.dart';
 import 'package:meow_client/models/proxy_exclusion_rules.dart';
+import 'package:meow_client/models/proxy_outbound_lookup.dart';
 import 'package:meow_client/models/proxy_runtime_visual_state.dart';
 import 'package:meow_client/models/server_connection_info.dart';
 import 'package:meow_client/models/subscription.dart';
+import 'package:meow_client/models/subscription_ping_snapshot.dart';
 import 'package:meow_client/models/url_test_progress.dart';
 import 'package:meow_client/platform/network_server_settings.dart';
 import 'package:meow_client/platform/quick_settings_tile_installer.dart';
@@ -328,8 +330,10 @@ class _MeowClientState extends ConsumerState<MeowClient>
   bool _fullProxyListCacheReady = false;
   bool _fullProxyListCacheRequested = false;
   Subscription? _activeLookupSubscription;
-  List<Outbound> _activeVisibleOutboundsLookup = const [];
-  Map<String, Outbound> _activeOutboundByTagLookup = const {};
+  ProxyOutboundLookup _activeOutboundByTagLookup =
+      ProxyOutboundLookup.forSubscription(null);
+  Iterable<Outbound> get _activeVisibleOutboundsLookup =>
+      _activeOutboundByTagLookup.visibleOutbounds;
   Map<String, SubscriptionGroup> _activeGroupByTagLookup = const {};
   Map<String, String> _tileGroupLabels = const {};
   final Map<String, String> _unselectedGroupProtocolLabels = {};
@@ -400,9 +404,29 @@ class _MeowClientState extends ConsumerState<MeowClient>
 
   void _ensureExclusionCache(Subscription? subscription) {
     final rules = _exclusionsFor(subscription);
-    if (identical(subscription, _exclusionCacheSource) &&
-        identical(rules, _exclusionCacheRules)) {
-      return;
+    final previous = _exclusionCacheSource;
+    if (identical(rules, _exclusionCacheRules)) {
+      if (identical(previous, subscription)) return;
+      if (previous != null &&
+          subscription != null &&
+          subscriptionPingSnapshotsHaveSameStructure(previous, subscription)) {
+        final eligible = _eligibleSubscriptionCache!;
+        final runtime = _runtimeSubscriptionCache!;
+        _eligibleSubscriptionCache = refreshSubscriptionProjectionPings(
+          eligible,
+          previous,
+          subscription,
+        );
+        _runtimeSubscriptionCache = identical(eligible, runtime)
+            ? _eligibleSubscriptionCache
+            : refreshSubscriptionProjectionPings(
+                runtime,
+                previous,
+                subscription,
+              );
+        _exclusionCacheSource = subscription;
+        return;
+      }
     }
     _exclusionCacheSource = subscription;
     _exclusionCacheRules = rules;
@@ -788,7 +812,7 @@ class _MeowClientState extends ConsumerState<MeowClient>
 
   Outbound? _lowestSelectedOutbound(
     String lowestTag,
-    List<Outbound> visibleOutbounds,
+    Iterable<Outbound> visibleOutbounds,
   ) {
     final runtimeSelectedTag = _runtimeLowestOutboundTagFor(lowestTag);
     if (runtimeSelectedTag != null && runtimeSelectedTag.isNotEmpty) {
@@ -2238,35 +2262,23 @@ class _MeowClientState extends ConsumerState<MeowClient>
       return;
     }
     _activeLookupSubscription = subscription;
+    _activeOutboundByTagLookup = _activeOutboundByTagLookup.forSnapshot(
+      subscription,
+    );
     if (subscription == null) {
       _unselectedGroupProtocolLabels.clear();
-      _activeVisibleOutboundsLookup = const [];
-      _activeOutboundByTagLookup = const {};
       _activeGroupByTagLookup = const {};
       _tileGroupLabels = const {};
       return;
     }
-    if (previous != null &&
-        identical(previous.outbounds, subscription.outbounds) &&
-        identical(previous.groups, subscription.groups)) {
+    if (subscriptionPingSnapshotsHaveSameStructure(previous, subscription) ||
+        previous != null &&
+            identical(previous.outbounds, subscription.outbounds) &&
+            identical(previous.groups, subscription.groups)) {
       return;
     }
     _unselectedGroupProtocolLabels.clear();
-    final visibleOutbounds = <Outbound>[];
-    final outboundByTag = <String, Outbound>{};
-    for (final outbound in subscription.outbounds) {
-      if (outbound.info.deleted) {
-        continue;
-      }
-      outboundByTag[outbound.tag] = outbound;
-      if (_isGroupOnlyOutbound(outbound)) {
-        continue;
-      }
-      visibleOutbounds.add(outbound);
-    }
-    _activeVisibleOutboundsLookup = visibleOutbounds;
     _tileGroupLabels = proxyTileGroupLabels(subscription.groups);
-    _activeOutboundByTagLookup = outboundByTag;
     _activeGroupByTagLookup = {
       for (final group in subscription.groups) group.tag: group,
     };
@@ -11426,7 +11438,6 @@ class _MeowClientState extends ConsumerState<MeowClient>
     _syncLiveExclusionPolicy();
     _activeLookupSubscription = updatedSubscription;
     _activeOutboundByTagLookup = replacement.outboundByTag;
-    _activeVisibleOutboundsLookup = replacement.visibleOutbounds;
     if (!setEquals(previousExclusions, _userExcludedTags)) {
       _rebuildDerivedCaches();
     }

@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:meow_client/data/subscription/subscription_store.dart';
 import 'package:meow_client/models/subscription.dart';
+import 'package:meow_client/models/subscription_ping_snapshot.dart';
 
 class SubscriptionCatalogState {
   const SubscriptionCatalogState({
@@ -70,25 +71,16 @@ class SubscriptionCatalogNotifier extends Notifier<SubscriptionCatalogState> {
     final index = state.subscriptions.indexWhere((s) => s.id == profileId);
     if (index < 0) return;
     final subscription = state.subscriptions[index];
-    List<Outbound>? updated;
-    for (var i = 0; i < subscription.outbounds.length; i++) {
-      final outbound = subscription.outbounds[i];
-      final ping = pings[outbound.tag];
-      if (ping == null ||
-          ping <= 0 ||
-          outbound.info.latestPing == ping ||
-          expectedOutboundKeys[outbound.tag] !=
-              SubscriptionStore.outboundIdentityKey(outbound.config)) {
-        continue;
-      }
-      updated ??= List<Outbound>.of(subscription.outbounds);
-      updated[i] = outbound.copyWith(
-        info: outbound.info.copyWith(latestPing: ping),
-      );
-    }
-    if (updated == null) return;
+    final next = updateSubscriptionPingSnapshot(
+      subscription,
+      pings,
+      (outbound) =>
+          expectedOutboundKeys[outbound.tag] ==
+          SubscriptionStore.outboundIdentityKey(outbound.config),
+    );
+    if (next == null) return;
     final subscriptions = List<Subscription>.of(state.subscriptions);
-    subscriptions[index] = subscription.copyWith(outbounds: updated);
+    subscriptions[index] = next;
     // Retain catalogRevision: only the ping changed, not the profile or its
     // configuration. The runtime visual store already notified the ping row.
     state = state.copyWith(subscriptions: subscriptions);
