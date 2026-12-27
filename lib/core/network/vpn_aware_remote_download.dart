@@ -806,7 +806,7 @@ class VpnAwareRemoteDownloader {
       }
       var completed = append ? partial!.offset : 0;
       if (partial != null) onProgress?.call(completed, declaredLength);
-      final sink = destination.openWrite(
+      final output = await destination.open(
         mode: append ? FileMode.append : FileMode.write,
       );
       final chunks = StreamIterator(
@@ -827,16 +827,18 @@ class VpnAwareRemoteDownloader {
               maximumBytes: maximumBytes,
             );
           }
-          sink.add(chunk);
+          // Don't read another network chunk until the file accepts this one.
+          // Await open/write directly so disk errors reach the transfer's caller.
+          await output.writeFrom(chunk);
+          cancellation?.throwIfCancelled();
           onProgress?.call(completed, declaredLength > 0 ? declaredLength : 0);
         }
         cancellation?.throwIfCancelled();
-        await sink.flush();
       } finally {
         try {
           await chunks.cancel();
         } finally {
-          await sink.close();
+          await output.close();
         }
       }
       if (partial != null &&
